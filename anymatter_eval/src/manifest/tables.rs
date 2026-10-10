@@ -9,7 +9,7 @@ const GENERATOR: &str = "anymatter_eval render";
 /// Readers gate on table presence, not this value: a manifest whose
 /// shape changed is re-rendered from the world, never migrated in
 /// place (see score::truth's MissingMentionsTable).
-const SCHEMA_VERSION: &str = "2";
+const SCHEMA_VERSION: &str = "4";
 
 /// The manifest's full schema, single-sourced: the writer creates these
 /// tables and every fixture that needs a manifest-shaped database
@@ -68,6 +68,7 @@ CREATE TABLE value_tables (
     thread_id TEXT NOT NULL,
     position INTEGER NOT NULL,
     key TEXT NOT NULL,
+    kind TEXT NOT NULL,
     value TEXT NOT NULL
 );
 CREATE TABLE queries (
@@ -76,7 +77,8 @@ CREATE TABLE queries (
     lookup_rule TEXT NOT NULL,
     tie_break TEXT,
     expected_refusal INTEGER NOT NULL,
-    answer_shape TEXT
+    answer_shape TEXT,
+    drawer INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE answers (
     query_id TEXT PRIMARY KEY,
@@ -87,7 +89,7 @@ CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-PRAGMA user_version = 2;
+PRAGMA user_version = 4;
 ";
 
 pub(super) struct Fill {
@@ -661,7 +663,8 @@ fn insert_value_tables(
     thread_ids: &HashSet<&str>,
 ) -> Result<(), ManifestError> {
     let mut stmt = conn.prepare_cached(
-        "INSERT INTO value_tables (thread_id, position, key, value) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO value_tables (thread_id, position, key, kind, value)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for table in &world.value_tables {
         if !thread_ids.contains(table.thread.as_str()) {
@@ -675,7 +678,8 @@ fn insert_value_tables(
                 table.thread,
                 entry.position as i64,
                 table.key,
-                entry.value
+                entry.value.kind(),
+                entry.value.canonical()
             ])?;
         }
     }
@@ -684,8 +688,8 @@ fn insert_value_tables(
 
 fn insert_queries(conn: &Connection, world: &World) -> Result<usize, ManifestError> {
     let mut stmt = conn.prepare_cached(
-        "INSERT INTO queries (id, question, lookup_rule, tie_break, expected_refusal, answer_shape)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO queries (id, question, lookup_rule, tie_break, expected_refusal, answer_shape, drawer)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
     for query in &world.queries {
         let tie_break = if matches!(query.tie_break.rule, TieBreakRule::None) {
@@ -704,7 +708,8 @@ fn insert_queries(conn: &Connection, world: &World) -> Result<usize, ManifestErr
             serde_json::to_string(&query.lookup)?,
             tie_break,
             query.expected_refusal as i64,
-            shape
+            shape,
+            query.drawer as i64
         ])?;
     }
     Ok(world.queries.len())

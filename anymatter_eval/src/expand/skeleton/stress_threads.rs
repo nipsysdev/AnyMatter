@@ -134,7 +134,9 @@ pub(super) fn mint_chain_thread(
             .iter()
             .map(|position| ValueAt {
                 position: *position,
-                value: dates[*position].format("%Y-%m-%d").to_string(),
+                value: TypedValue::Date {
+                    date: dates[*position],
+                },
             })
             .collect(),
     });

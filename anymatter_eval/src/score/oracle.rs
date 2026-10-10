@@ -202,8 +202,9 @@ fn oracle_surface(surfaces: &model::MentionSurfaces, email: &str) -> model::Pred
 }
 
 /// The form a perfect pipeline would attach: refusals end no_match,
-/// counts carry the expected total, name answers carry one row per
-/// expected name, everything else is a plain answered form.
+/// counts carry the expected total, and every strict projection
+/// (name, org, or joint pair) carries one row per expected display,
+/// everything else is a plain answered form.
 fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
     if query.refusal {
         return model::AskForm {
@@ -221,17 +222,13 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
             rows: Vec::new(),
         };
     }
-    let rows = query
-        .answer_json
-        .as_ref()
-        .and_then(|json| json.get("name"))
-        .and_then(|value| value.as_str())
-        .map(|name| {
-            vec![model::AskFormRow {
-                sender_display: Some(name.to_string()),
-            }]
+    let rows: Vec<model::AskFormRow> = [&query.expected_name, &query.expected_org]
+        .into_iter()
+        .flatten()
+        .map(|display| model::AskFormRow {
+            sender_display: Some(display.clone()),
         })
-        .unwrap_or_default();
+        .collect();
     model::AskForm {
         outcome: "answered".to_string(),
         lang: None,
@@ -333,30 +330,22 @@ mod tests {
                 },
             ],
             queries: vec![
-                model::TruthQuery {
-                    query_id: "q-count".to_string(),
-                    refusal: false,
-                    expected_count: Some(2),
-                    answer_json: None,
-                },
-                model::TruthQuery {
-                    query_id: "q-refusal".to_string(),
-                    refusal: true,
-                    expected_count: None,
-                    answer_json: Some(serde_json::json!({ "entity": "P" })),
-                },
-                model::TruthQuery {
-                    query_id: "q-name".to_string(),
-                    refusal: false,
-                    expected_count: None,
-                    answer_json: Some(serde_json::json!({ "name": "Priya Nair" })),
-                },
-                model::TruthQuery {
-                    query_id: "q-prose".to_string(),
-                    refusal: false,
-                    expected_count: None,
-                    answer_json: None,
-                },
+                model::TruthQuery::from_answer(
+                    "q-count".to_string(),
+                    false,
+                    Some(serde_json::json!({ "count": 2 })),
+                ),
+                model::TruthQuery::from_answer(
+                    "q-refusal".to_string(),
+                    true,
+                    Some(serde_json::json!({ "entity": "P" })),
+                ),
+                model::TruthQuery::from_answer(
+                    "q-name".to_string(),
+                    false,
+                    Some(serde_json::json!({ "name": "Priya Nair" })),
+                ),
+                model::TruthQuery::from_answer("q-prose".to_string(), false, None),
             ],
         }
     }
@@ -427,7 +416,7 @@ mod tests {
         assert_eq!(ask.strict_total, 3);
         assert_eq!(ask.strict_correct, ask.strict_total);
         assert_eq!(ask.no_path, 0);
-        assert_eq!(ask.prose, 1);
+        assert_eq!(ask.recorded, 1);
         assert_eq!(ask.no_match_literal, 1, "the refusal form lands no_match");
 
         let trust = &card.trust;

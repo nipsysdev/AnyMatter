@@ -78,9 +78,9 @@ internal notes. v1 bodies are text-only English + French.
 
 ## Timeline (mutable facts)
 
-2024-01 studio anniversary → 2024-06 Kestrel kickoff → 2025-02-28 Halcyon
-kickoff → **2025-03-10 Meridian wire cutoff 2pm→noon** → 2025-03 Halcyon
-deadline slips (20th→27th) → 2025-04/05 Fondation cycle → 2025-09 Jonah
+2024-01 studio anniversary → 2024-01 Halcyon deadline slips
+(31 Dec 2023 → 6 Jan 2024) → 2024-06 Kestrel kickoff → 2025-02-28 Halcyon
+kickoff → **2025-03-10 Meridian wire cutoff 2pm→noon** → 2025-04/05 Fondation cycle → 2025-09 Jonah
 starts → 2026-03 conference invite → 2026-06 Ledgerly price change.
 
 ## Calibration targets (from the 11.9k-inbox card)

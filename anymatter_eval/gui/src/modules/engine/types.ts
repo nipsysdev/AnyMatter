@@ -77,7 +77,8 @@ export interface QuestionDoc {
 export interface CoverageDoc {
   strict: number;
   strict_correct: number;
-  prose: number;
+  /** Recorded-tier questions: visible, unscored. */
+  recorded: number;
   no_path: number;
   no_match_literal: number;
   total: number;

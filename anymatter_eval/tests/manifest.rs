@@ -3,7 +3,8 @@ use anymatter_eval::lookup::{self, LookupError, Value, Views};
 use anymatter_eval::manifest::{self, answer_json, ManifestError, ManifestMeta};
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::{
-    Lookup, LookupStep, Participant, ProjectField, Query, TieBreak, TieBreakRule, World,
+    Lookup, LookupStep, Participant, ProjectField, Query, TieBreak, TieBreakRule, TypedValue,
+    ValueAt, ValueTable, World,
 };
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -76,6 +77,8 @@ fn query(id: &str, steps: Vec<LookupStep>, expected_refusal: bool) -> Query {
         tie_break: no_tie(),
         answer_shape: None,
         expected_refusal,
+        difficulty: None,
+        drawer: false,
     }
 }
 
@@ -170,6 +173,20 @@ fn assert_manifest_matches_world(conn: &Connection, world: &World) {
                 assert!(q.expected_refusal, "{}", q.id);
                 assert_eq!(refusal, 1, "{}", q.id);
                 assert_eq!(answer, serde_json::json!({ "entity": entity }), "{}", q.id);
+            }
+            // The presupposition refusal: world-side execution dead-ends
+            // on the missing referent and the manifest answers the
+            // refusal.
+            Err(
+                error @ (LookupError::UnresolvableAlias { .. } | LookupError::UnknownRef { .. }),
+            ) => {
+                assert!(
+                    q.expected_refusal,
+                    "{}: unexpected lookup failure {error:?}",
+                    q.id
+                );
+                assert_eq!(refusal, 1, "{}", q.id);
+                assert_eq!(answer, serde_json::json!({ "missing": true }), "{}", q.id);
             }
             Err(other) => panic!("{}: unexpected lookup failure {other:?}", q.id),
         }
@@ -345,10 +362,10 @@ fn tables_carry_the_world() {
     assert_eq!(
         col(
             &conn,
-            "SELECT position || '=' || value FROM value_tables
+            "SELECT position || '=' || kind || '=' || value FROM value_tables
              WHERE thread_id = 'T001' AND key = 'deadline' ORDER BY position"
         ),
-        vec!["0=2025-03-20", "1=2025-03-27"]
+        vec!["0=date=2025-03-20", "1=date=2025-03-27"]
     );
 
     let (rule, tie): (String, Option<String>) = conn
@@ -376,7 +393,7 @@ fn tables_carry_the_world() {
 
     for (key, want) in [
         ("scenario_id", "minimal-fixture"),
-        ("schema_version", "2"),
+        ("schema_version", "4"),
         ("generator", "anymatter_eval render"),
         ("realifier_severity", "nominal"),
         ("bodies_vintage", "2"),
@@ -388,7 +405,7 @@ fn tables_carry_the_world() {
     assert_eq!(hash.len(), 16, "world_hash is 16 hex digits: {hash}");
     assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
 
-    assert_eq!(scalar(&conn, "PRAGMA user_version"), 2);
+    assert_eq!(scalar(&conn, "PRAGMA user_version"), 4);
 
     assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
     assert!(!PathBuf::from(format!("{}-shm", db.display())).exists());
@@ -507,6 +524,387 @@ fn frozen_northlight_answers_match_world_lookups() {
     );
     assert_manifest_matches_world(&conn, &world);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM meta"), 4);
+    let _ = std::fs::remove_file(&db);
+}
+
+/// One lookup chain per new verb, derived from the manifest's SQL and
+/// from the world-backed views on the same fixture: identical answers
+/// are the whole contract of the dual-substrate DSL.
+#[test]
+fn new_lookup_verbs_answer_identically_on_both_substrates() {
+    let db = temp_db("new-verbs");
+    let _ = std::fs::remove_file(&db);
+    let mut world = minimal();
+    world.queries = vec![
+        query(
+            "QV1",
+            vec![
+                LookupStep::PeopleOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QV2",
+            vec![LookupStep::PeopleOfMatter {
+                matter: "M01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV3",
+            vec![LookupStep::EmailsOfPerson {
+                person: "P04".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV4",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            false,
+        ),
+        query(
+            "QV5",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV6",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::BeforeDate {
+                    date: "2025-03-12".to_owned(),
+                },
+            ],
+            false,
+        ),
+        query(
+            "QV7",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::AfterDate {
+                    date: "2025-03-11".to_owned(),
+                },
+            ],
+            false,
+        ),
+        query(
+            "QV8",
+            vec![LookupStep::QuietSince {
+                date: "2025-03-15".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QV9",
+            vec![LookupStep::MentionsIn {
+                email: "E001".to_owned(),
+            }],
+            false,
+        ),
+    ];
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect("manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    assert_manifest_matches_world(&conn, &world);
+
+    // Pin one answer's exact JSON so the yielded change shape (date +
+    // value fields, RFC 3339 timestamp) cannot drift silently.
+    let (answer, _) = answer_row(&conn, "QV5");
+    assert_eq!(
+        answer,
+        serde_json::json!({
+            "list": [
+                { "date": "2025-03-12T14:02:00+00:00", "value": "2025-03-27" }
+            ]
+        })
+    );
+    let (quiet, _) = answer_row(&conn, "QV8");
+    assert_eq!(
+        quiet,
+        serde_json::json!({
+            "list": [ { "entity": "P02" }, { "entity": "P04" } ]
+        })
+    );
+    let _ = std::fs::remove_file(&db);
+}
+
+/// The same per-verb parity check on the frozen corpus's real data:
+/// the scenario files stay untouched, the queries are swapped in on the
+/// parsed world only.
+#[test]
+fn frozen_northlight_new_verbs_answer_identically_on_both_substrates() {
+    let db = temp_db("frozen-new-verbs");
+    let _ = std::fs::remove_file(&db);
+    let mut world = northlight();
+    let mentioned = world
+        .emails
+        .iter()
+        .find(|email| !email.mentions.is_empty())
+        .map(|email| email.id.clone())
+        .expect("the frozen corpus names entities in prose");
+    world.queries = vec![
+        query(
+            "QF1",
+            vec![
+                LookupStep::PeopleOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QF2",
+            vec![LookupStep::PeopleOfMatter {
+                matter: "M01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF3",
+            vec![LookupStep::EmailsOfPerson {
+                person: "P01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF4",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            false,
+        ),
+        query(
+            "QF5",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF6",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::BeforeDate {
+                    date: "2024-07-01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QF7",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::AfterDate {
+                    date: "2024-07-01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QF8",
+            vec![LookupStep::QuietSince {
+                date: "2024-07-01".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QF9",
+            vec![LookupStep::MentionsIn { email: mentioned }],
+            false,
+        ),
+    ];
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &frozen_bodies(),
+        ManifestMeta::default(),
+    )
+    .expect("frozen manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    assert_manifest_matches_world(&conn, &world);
+
+    // The frozen value table's own shape: positions 2 and 3 both change
+    // (position 1 is a gap covered by the position-0 value), announced
+    // by the thread's third and fourth emails.
+    let (changes, _) = answer_row(&conn, "QF5");
+    let items = changes
+        .get("list")
+        .and_then(|list| list.as_array())
+        .expect("value_changed yields a list");
+    assert_eq!(items.len(), 2, "{changes}");
+    let _ = std::fs::remove_file(&db);
+}
+
+/// One value table per kind (date from the fixture, text and number
+/// minted here on T002): value_at and value_changed must answer
+/// identically on both substrates and serialize each kind to the same
+/// canonical string.
+#[test]
+fn typed_value_tables_answer_identically_on_both_substrates() {
+    let db = temp_db("typed-tables");
+    let _ = std::fs::remove_file(&db);
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        positions: vec![
+            ValueAt {
+                position: 0,
+                value: TypedValue::Text {
+                    text: "discovery".to_owned(),
+                },
+            },
+            ValueAt {
+                position: 2,
+                value: TypedValue::Text {
+                    text: "final delivery".to_owned(),
+                },
+            },
+        ],
+    });
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "budget".to_owned(),
+        positions: vec![
+            ValueAt {
+                position: 0,
+                value: TypedValue::Number { number: 500.0 },
+            },
+            ValueAt {
+                position: 2,
+                value: TypedValue::Number { number: 1840.5 },
+            },
+        ],
+    });
+    world.queries = vec![
+        query(
+            "QT1",
+            vec![LookupStep::ValueAt {
+                thread: "T002".to_owned(),
+                key: "stage".to_owned(),
+                position: 2,
+            }],
+            false,
+        ),
+        query(
+            "QT2",
+            vec![LookupStep::ValueChanged {
+                thread: "T002".to_owned(),
+                key: "stage".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QT3",
+            vec![LookupStep::ValueAt {
+                thread: "T002".to_owned(),
+                key: "budget".to_owned(),
+                position: 1,
+            }],
+            false,
+        ),
+        query(
+            "QT4",
+            vec![LookupStep::ValueChanged {
+                thread: "T002".to_owned(),
+                key: "budget".to_owned(),
+            }],
+            false,
+        ),
+        query(
+            "QT5",
+            vec![LookupStep::ValueAt {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+                position: 1,
+            }],
+            false,
+        ),
+        query(
+            "QT6",
+            vec![LookupStep::ValueChanged {
+                thread: "T001".to_owned(),
+                key: "deadline".to_owned(),
+            }],
+            false,
+        ),
+    ];
+    manifest::write(
+        &world,
+        &db,
+        &BTreeMap::new(),
+        &plain_bodies(&world),
+        ManifestMeta::default(),
+    )
+    .expect("manifest writes");
+    let conn = Connection::open(&db).expect("open manifest");
+    assert_manifest_matches_world(&conn, &world);
+
+    // The stored form carries the kind explicitly.
+    assert_eq!(
+        col(
+            &conn,
+            "SELECT position || '=' || kind || '=' || value FROM value_tables
+             WHERE thread_id = 'T002' ORDER BY key, position"
+        ),
+        vec![
+            "0=number=500",
+            "2=number=1840.5",
+            "0=text=discovery",
+            "2=text=final delivery"
+        ]
+    );
+
+    // One exact JSON per kind: value_at yields the canonical string,
+    // value_changed pairs it with the change email's RFC 3339 date.
+    let (text_at, _) = answer_row(&conn, "QT1");
+    assert_eq!(text_at, serde_json::json!({ "value": "final delivery" }));
+    let (number_at, _) = answer_row(&conn, "QT3");
+    assert_eq!(number_at, serde_json::json!({ "value": "500" }));
+    let (date_at, _) = answer_row(&conn, "QT5");
+    assert_eq!(date_at, serde_json::json!({ "value": "2025-03-27" }));
+    let (number_changes, _) = answer_row(&conn, "QT4");
+    assert_eq!(
+        number_changes,
+        serde_json::json!({
+            "list": [
+                { "date": "2025-03-05T16:45:00+00:00", "value": "1840.5" }
+            ]
+        })
+    );
     let _ = std::fs::remove_file(&db);
 }
 
@@ -966,19 +1364,19 @@ fn frozen_mentions_carry_distinctive_pins_and_region_rows() {
     // pass inside a loose threshold.
     assert_eq!(
         count("greeting"),
-        60,
+        62,
         "greeting rows: {}",
         count("greeting")
     );
     assert_eq!(
         count("sign_off"),
-        113,
+        120,
         "sign_off rows: {}",
         count("sign_off")
     );
-    assert_eq!(count("header"), 333, "header rows: {}", count("header"));
-    assert_eq!(count("prose"), 70);
-    assert_eq!(rows.len(), 576, "total mention rows: {}", rows.len());
+    assert_eq!(count("header"), 347, "header rows: {}", count("header"));
+    assert_eq!(count("prose"), 77);
+    assert_eq!(rows.len(), 606, "total mention rows: {}", rows.len());
     assert!(
         !rows.iter().any(|row| row.contains("/P14/")
             || row.contains("/P15/")
@@ -1080,8 +1478,29 @@ fn answer_json_maps_terminal_values_to_scored_keys() {
         serde_json::json!({ "count": 3 })
     );
     assert_eq!(
-        answer_json(&Value::Str("2025-03-27".into()), None).unwrap(),
+        answer_json(
+            &Value::Typed(TypedValue::Date {
+                date: chrono::NaiveDate::from_ymd_opt(2025, 3, 27).unwrap()
+            }),
+            None
+        )
+        .unwrap(),
         serde_json::json!({ "value": "2025-03-27" })
+    );
+    assert_eq!(
+        answer_json(&Value::Typed(TypedValue::Number { number: 1840.0 }), None).unwrap(),
+        serde_json::json!({ "value": "1840" }),
+        "integral numbers drop the trailing .0"
+    );
+    assert_eq!(
+        answer_json(
+            &Value::Typed(TypedValue::Text {
+                text: "final delivery".into()
+            }),
+            None
+        )
+        .unwrap(),
+        serde_json::json!({ "value": "final delivery" })
     );
     assert_eq!(
         answer_json(&Value::Email("E001".into()), None).unwrap(),
@@ -1095,4 +1514,39 @@ fn answer_json_maps_terminal_values_to_scored_keys() {
         answer_json(&Value::Fields(bare), Some(&missing)).unwrap_err(),
         ManifestError::ShapeKey(_)
     ));
+}
+
+#[test]
+fn queries_table_carries_no_authoring_annotations() {
+    // The difficulty label is design-only: it must never reach the
+    // manifest the scorer reads, so the column set is pinned here and
+    // a new annotation column fails loudly instead of leaking into
+    // grading. `drawer` is the one behavioral marker: it gates run
+    // inclusion, so it must be present.
+    let db = temp_db("query-columns");
+    let _ = std::fs::remove_file(&db);
+    let world = write_minimal(&db, &BTreeMap::new(), full_meta());
+    let conn = Connection::open(&db).expect("open manifest");
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('queries') ORDER BY cid")
+        .expect("prepare");
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("rows");
+    assert_eq!(
+        columns,
+        vec![
+            "id",
+            "question",
+            "lookup_rule",
+            "tie_break",
+            "expected_refusal",
+            "answer_shape",
+            "drawer"
+        ],
+        "the queries table carries exactly the scorer-facing columns"
+    );
+    let _ = &world;
 }

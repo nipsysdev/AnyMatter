@@ -130,8 +130,8 @@ impl Message {
     }
 
     /// `Date:` rendered in the sender's home timezone (cast
-    /// geography; domain strings resolve to the local default).
-    pub fn date(&mut self, instant: DateTime<Utc>, zone: impl Into<ZoneId>) -> &mut Self {
+    /// geography).
+    pub fn date(&mut self, instant: DateTime<Utc>, zone: ZoneId) -> &mut Self {
         self.raw_header("Date", &dates::rfc5322_date(instant, zone))
     }
 

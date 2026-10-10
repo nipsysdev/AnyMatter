@@ -22,7 +22,7 @@ use enrichment::{
 };
 pub(crate) use filler::padded_min;
 use filler::{slot, solve_filler, CensusBase};
-use queries::{mint_french_question, templated_queries};
+use queries::{mint_french_question, mint_projection_org_evidence, templated_queries};
 use service_mail::{
     add_bulletin_trio, add_list_confirm_purpose, add_ooo_purposes, add_purpose_email,
     build_org_purposes, mint_dsn_wrapped_sent, mint_list_post, mint_recent_service_mail,
@@ -487,7 +487,17 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // minted here (the model writes the question); the target
     // francophone's roster name rides along via the persona hints.
     let french_target = mint_french_question(&world, &persona_hints, &mut slots);
-    world.queries = templated_queries(&world, french_target);
+    // The gated scenario appends the authored richness set (frozen ids
+    // Q11-Q35) and the frozen artifact reserves Q36-Q42 for the locked
+    // drawer, so its templated rows number above that band and both
+    // families keep their pinned ids; fresh worlds number from Q01.
+    let id_base = if name == "northlight-machine" {
+        queries::AUTHORED_ID_RESERVE
+    } else {
+        0
+    };
+    world.queries = templated_queries(&world, french_target, id_base);
+    let templated_count = world.queries.len();
     world.coverage = queries::derive_coverage(&world);
     // The final structural act: fresh service mail near the corpus
     // tail, dated behind the newest existing mail so recent-window
@@ -513,9 +523,16 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // email-by-email answer key, applied AFTER every pass that reads
     // membership for corpus semantics so threads/emails/notes keep
     // their minted shape and only the gold moves. Other scenarios
-    // keep the mint's cast matters.
+    // keep the mint's cast matters. The affiliation gold and the
+    // authored richness set ride the same gate — they name the planted
+    // threads' tables, the rulebook matters, and the final cast, none
+    // of which exist in another scenario's mint. They run before the
+    // evidence dial and the projection-evidence mint so a
+    // dial-bearing world covers every query it now serves.
     if name == "northlight-machine" {
+        plantings::anchor_disambiguation_affiliation(&mut world, roster)?;
         gold::apply(&mut world)?;
+        world.queries.extend(queries::authored_queries());
     }
     // The evidence dial runs over the FINAL matters: the gold layer
     // replaces world.matters wholesale, so per-matter profiles and
@@ -525,6 +542,15 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // left non-evidenced never do.
     enrichment::apply_evidence_dial(&mut world, &mut slots);
     enrichment::complete_matter_mentions(roster, &person_ids, &org_ids, &mut world, &slots);
+    // The organization-projection queries' org-mention evidence: runs
+    // after the plantings and the gold layer so an already-planted
+    // co-mention counts, and before the clocks so every structural
+    // read of the email set stays ahead of the final instant moves.
+    mint_projection_org_evidence(&mut world, &mut slots);
+    // The mentions question reads the COMPLETED mention surface —
+    // completion and projection evidence included — so it mints after
+    // both passes, continuing the templated numbering past the drawer.
+    queries::mint_mentions_query(&mut world, id_base + templated_count + 1);
     // The last structural act: project every minted day into its
     // sender's local sending window. Runs after every pass that reads
     // dates (horizons, calendar events, the recent tail) so those

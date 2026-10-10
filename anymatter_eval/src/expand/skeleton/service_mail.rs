@@ -264,6 +264,8 @@ pub(super) fn purpose_context(purpose: &str, class: &EmailClass) -> String {
         "trio_notice" => "the notification leg of the same-sender trio (account notice)",
         "trio_digest" => "the newsletter leg of the same-sender trio (digest)",
         "signage_order" => "a shopfront-signage vendor's order confirmation for studio client work",
+        "signage_status" => "a signage vendor's production-status update for studio client work",
+        "balance_reminder" => "a payment reminder from the billing system for an outstanding invoice",
         "wise_in" => "a money-received notification from the transfer service",
         "wise_out" => "a money-sent notification from the transfer service",
         "occasion_invite" => "an institution's recurring calendar invitation, next year's occurrence of an annual series",

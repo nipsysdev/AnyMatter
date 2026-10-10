@@ -111,8 +111,8 @@ export const compareDocFixture: CompareDoc = {
     },
     {
       qid: "Q05",
-      verdicts_a: ["prose", "prose", "prose"],
-      verdicts_b: ["prose", "correct", "prose"],
+      verdicts_a: ["recorded", "recorded", "recorded"],
+      verdicts_b: ["recorded", "correct", "recorded"],
     },
   ],
 };

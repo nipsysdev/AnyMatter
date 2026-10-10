@@ -280,11 +280,10 @@ fn gate_is_wired_into_the_lint_run_and_the_answer_key_gate() {
 
 /// The projection lane: a [resolve_alias, project(organization)]
 /// query must find the entity and its canonical org together in one
-/// email, with the org as a designated mention. Findings ship at WARN
-/// severity until the skeleton mints org-mention evidence for
-/// collision queries — promotion to ERROR happens together with that
-/// minting — so these pin the rule's red/green, not lint-run
-/// blocking.
+/// email, with the org as a designated mention. The skeleton mints
+/// that mention for the projection shapes it serves, so the lane runs
+/// at ERROR severity — an organization answer that exists only in the
+/// world file blocks the run — and these pin the rule's red/green.
 mod projection {
     use super::*;
 
@@ -343,7 +342,7 @@ mod projection {
     }
 
     #[test]
-    fn ambiguous_alias_form_emits_its_own_warning() {
+    fn ambiguous_alias_form_emits_its_own_error() {
         let yaml = projection_yaml(false).replacen(
             "        - {form: \"Sarah Chen\", kind: display_name, emails: []}\n",
             "        - {form: \"Sarah Chen\", kind: display_name, emails: []}\n        - {form: \"Marc Tremblay\", kind: display_name, emails: []}\n",
@@ -360,7 +359,7 @@ mod projection {
     }
 
     #[test]
-    fn unresolvable_alias_form_emits_its_own_warning() {
+    fn unresolvable_alias_form_emits_its_own_error() {
         let yaml = projection_yaml(false).replacen(
             "        - {op: resolve_alias, form: \"Marc Tremblay\"}\n",
             "        - {op: resolve_alias, form: \"Nobody Atall\"}\n",
@@ -376,26 +375,19 @@ mod projection {
         );
     }
 
-    /// The lane warns without blocking: WARN severity in the lint run,
-    /// no ERROR-severity projection finding, and nothing from the
-    /// projection lane in the answer-key gate.
+    /// The lane blocks: ERROR severity in the lint run, and still
+    /// nothing from the projection lane in the answer-key gate (the
+    /// gate judges key correctness, the lane judges corpus evidence).
     #[test]
-    fn projection_gate_warns_without_blocking_the_lint_run() {
+    fn projection_gate_errors_and_blocks_the_lint_run() {
         let world = parse_world(&projection_yaml(false)).expect("projection fixture parses");
         let findings = lint::run(&world);
         assert!(
             findings
                 .iter()
                 .any(|finding: &Finding| finding.check == "projection-evidence"
-                    && finding.severity == lint::Severity::Warn
+                    && finding.severity == lint::Severity::Error
                     && finding.target == "Q01"),
-            "{findings:?}"
-        );
-        assert!(
-            findings
-                .iter()
-                .all(|finding: &Finding| !(finding.check == "projection-evidence"
-                    && finding.severity == lint::Severity::Error)),
             "{findings:?}"
         );
         let lines = lookup::answer_key_gate(&world);

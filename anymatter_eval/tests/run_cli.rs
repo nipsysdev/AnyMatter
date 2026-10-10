@@ -239,11 +239,11 @@ fn happy_path_single_repeat() {
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
     assert_eq!(repeat["status"], json!("ok"));
-    // Both corpus files ingest: corpus.mbox as archive (155) and the
-    // owner's sent.mbox as sent (13) — every count below sees the
-    // full 168-email manifest.
-    assert_eq!(repeat["ingest"]["messages"], json!(155));
-    assert_eq!(repeat["sent_ingest"]["messages"], json!(13));
+    // Both corpus files ingest: corpus.mbox as archive (161) and the
+    // owner's sent.mbox as sent (14) — every count below sees the
+    // full 175-email manifest.
+    assert_eq!(repeat["ingest"]["messages"], json!(161));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(14));
     // notes is skip-serialized when empty — a present, empty, or
     // absent array both mean "nothing to report".
     assert!(repeat["notes"].as_array().is_none_or(Vec::is_empty));
@@ -269,14 +269,14 @@ fn happy_path_single_repeat() {
         (skipped_no_model && embedded == 0) || embedded > 0,
         "embeddings must either embed messages or skip with no model"
     );
-    // The manifest maps 156 of 168 emails (OOO trio + calendar stay
+    // The manifest maps 163 of 175 emails (OOO trio + calendar stay
     // unseeded) and every mid resolves against the imported rows.
-    assert_eq!(repeat["seed"]["resolved"], json!(156));
+    assert_eq!(repeat["seed"]["resolved"], json!(163));
     assert_eq!(repeat["seed"]["unknown"], json!(0));
     assert_eq!(repeat["seed"]["unknown_mids"], json!([]));
     assert_eq!(
         repeat["labels"]["messages"].as_array().map(Vec::len),
-        Some(168),
+        Some(175),
         "labels cover every ingested message"
     );
     let seeded_sender_classes = repeat["labels"]["facts"]
@@ -289,9 +289,17 @@ fn happy_path_single_repeat() {
                 && fact["model_id"] == json!("builtin/eval-seed-v1")
         })
         .count();
-    assert_eq!(seeded_sender_classes, 156);
+    assert_eq!(seeded_sender_classes, 163);
     let asks = repeat["asks"].as_array().unwrap();
-    assert_eq!(asks.len(), expected.queries.len());
+    // A default run asks the core set alone: the locked drawer
+    // (Q36-Q42) only joins with --with-drawer, so the record carries
+    // exactly the non-drawer questions no matter how the manifest
+    // grows.
+    assert_eq!(
+        asks.len(),
+        expected.queries.iter().filter(|q| !q.drawer).count(),
+        "a default run asks the core set alone — the drawer stays locked"
+    );
     for ask in asks {
         assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
         assert_eq!(ask["status"], json!("ok"));
@@ -303,18 +311,18 @@ fn happy_path_single_repeat() {
         let outcome = ask["form"]["outcome"].as_str().unwrap();
         assert!(["answered", "no_match"].contains(&outcome));
         if ask["form"]["counts"].is_object() {
-            assert_eq!(ask["form"]["counts"]["total"], json!(168));
+            assert_eq!(ask["form"]["counts"]["total"], json!(175));
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    // Q01 asks who the inbox owner is; her sent.mbox mail grounds
-    // the who-is search.
-    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
-    assert_eq!(
-        by_id("Q09")["form"]["rows"].as_array().map(Vec::len),
-        Some(3),
-        "french who-is question answers as person rows"
-    );
+    // The de-echoed who-is questions route differently: Q01's nickname
+    // anchor still parses as a who-is name, but the deterministic
+    // backstop finds no person rows for it and the question lands as
+    // the zero-hit refusal; Q09's work-descriptor anchor is no longer
+    // a who-is shape at all (article-opening), so the fake model's
+    // count_mail route answers it. The trap refusal keeps its shape.
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("no_match"));
+    assert_eq!(by_id("Q09")["form"]["outcome"], json!("answered"));
     assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
     assert!(by_id("Q10")["form"]["rows"].as_array().unwrap().is_empty());
 
@@ -351,6 +359,91 @@ fn happy_path_single_repeat() {
         !record_path.with_extension("report.txt").exists(),
         "no report beside the record for a failed scoring"
     );
+
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--with-drawer` opens the locked drawer end to end: the record
+/// carries the full manifest set (core plus the seven checkpoint
+/// rows), every drawer ask flows through the same typed envelope as
+/// the core, and the drawer rows' deterministic fake-router outcomes
+/// stay pinned without a real model. The strict/recorded grading of
+/// an opted-in drawer is the scorer's own contract, pinned by its
+/// unit tests; this test pins the run-mode half.
+#[test]
+fn with_drawer_run_unlocks_the_locked_drawer() {
+    let dir = scratch_dir("drawer");
+    let runs = dir.join("runs");
+    let port = spawn_fake_swiftlm();
+    let outcome = finish_eval(
+        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
+            "--repeats",
+            "1",
+            "--with-drawer",
+        ]),
+    );
+    assert_success(&outcome);
+
+    let (record_path, record) = single_record(&runs);
+    let expected =
+        anymatter_eval::expected::read(&scenario_dir().join("manifest_eval.db")).unwrap();
+    let repeat = &record["repeats"].as_array().unwrap()[0];
+    let asks = repeat["asks"].as_array().unwrap();
+    // The whole set rides: one ask per manifest query, core and
+    // drawer alike, in query-id order — 42 on the frozen corpus.
+    assert_eq!(
+        asks.len(),
+        expected.queries.len(),
+        "--with-drawer asks every manifest question"
+    );
+    let ask_ids: Vec<&str> = asks
+        .iter()
+        .map(|ask| ask["query_id"].as_str().unwrap())
+        .collect();
+    let expected_ids: Vec<&str> = expected.queries.iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(ask_ids, expected_ids, "drawer rows join in query-id order");
+
+    for ask in asks {
+        assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
+        assert_eq!(ask["status"], json!("ok"));
+        // The typed envelope survives identically for drawer rows:
+        // the fake router's count route answers with the whole-corpus
+        // count, and the deterministic backstop owns the who-is rows.
+        let outcome = ask["form"]["outcome"].as_str().unwrap();
+        assert!(["answered", "no_match"].contains(&outcome));
+        if ask["form"]["counts"].is_object() {
+            assert_eq!(ask["form"]["counts"]["total"], json!(175));
+        }
+    }
+    let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
+    // The drawer's deterministic fake-router outcomes. Q36 carries the
+    // canonical who-is shape, so the backstop rescues the count route
+    // into a sender-scoped search and the mirror answers with the
+    // contact's own mail. Q42's presupposition shape ("Do we know who
+    // … is?") is not a who-is form, so it rides the count route like
+    // Q37-Q41 — the fake router cannot specialize any of them; the
+    // trap refusal itself is proven against a real model.
+    assert_eq!(by_id("Q36")["form"]["outcome"], json!("answered"));
+    let q36_rows = by_id("Q36")["form"]["rows"].as_array().unwrap();
+    assert_eq!(
+        q36_rows.len(),
+        3,
+        "the backstop search finds the contact's mail: {q36_rows:?}"
+    );
+    for id in ["Q37", "Q38", "Q39", "Q40", "Q41", "Q42"] {
+        assert_eq!(by_id(id)["form"]["outcome"], json!("answered"), "{id}");
+        assert_eq!(by_id(id)["form"]["counts"]["total"], json!(175), "{id}");
+    }
+
+    let record_text = std::fs::read_to_string(&record_path).unwrap();
+    for query in &expected.queries {
+        assert!(
+            !record_text.contains(&query.answer_json),
+            "expected answer of {} leaked into the run record",
+            query.id
+        );
+    }
 
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
@@ -573,17 +666,17 @@ fn missing_sent_mbox_skips_with_a_recorded_note() {
     let (_, record) = single_record(&runs);
     let repeat = &record["repeats"][0];
     assert_eq!(repeat["status"], json!("ok"));
-    assert_eq!(repeat["ingest"]["messages"], json!(155));
+    assert_eq!(repeat["ingest"]["messages"], json!(161));
     assert!(repeat.get("sent_ingest").is_none());
     assert_eq!(
         repeat["notes"].as_array().map(|notes| notes[0].clone()),
         Some(json!("sent.mbox absent; sent-mail ingest skipped"))
     );
     // Seeds still run: sent mail is not the seed source, the manifest
-    // is — the thirteen sent-mail mids simply resolve to nothing and land
+    // is — the fourteen sent-mail mids simply resolve to nothing and land
     // in the unknown list (they were never ingested).
-    assert_eq!(repeat["seed"]["resolved"], json!(143));
-    assert_eq!(repeat["seed"]["unknown"], json!(13));
+    assert_eq!(repeat["seed"]["resolved"], json!(149));
+    assert_eq!(repeat["seed"]["unknown"], json!(14));
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -751,8 +844,8 @@ fn door_route_adopts_the_running_sidecar_end_to_end() {
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
     assert_eq!(repeat["status"], json!("ok"));
-    assert_eq!(repeat["ingest"]["messages"], json!(155));
-    assert_eq!(repeat["sent_ingest"]["messages"], json!(13));
+    assert_eq!(repeat["ingest"]["messages"], json!(161));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(14));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
     assert_eq!(
         repeat["health"]["model"]["base_url"],
@@ -765,7 +858,7 @@ fn door_route_adopts_the_running_sidecar_end_to_end() {
         assert_eq!(ask["status"], json!("ok"));
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    assert_eq!(by_id("Q01")["form"]["outcome"], json!("answered"));
+    assert_eq!(by_id("Q01")["form"]["outcome"], json!("no_match"));
     assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
 
     assert!(

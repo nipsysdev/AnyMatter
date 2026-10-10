@@ -557,8 +557,8 @@ value_tables:
   - thread: T001
     key: deadline
     positions:
-      - {position: 0, value: "2025-03-20"}
-      - {position: 1, value: "2025-03-27"}
+      - {position: 0, value: {kind: date, date: "2025-03-20"}}
+      - {position: 1, value: {kind: date, date: "2025-03-27"}}
 
 style:
   length_histogram: {"20-40": 0.25, "40-80": 0.55, "80-150": 0.15, "150-300": 0.05}

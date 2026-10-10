@@ -232,5 +232,64 @@ pub struct ValueTable {
 #[serde(deny_unknown_fields)]
 pub struct ValueAt {
     pub position: usize,
-    pub value: String,
+    pub value: TypedValue,
+}
+
+/// A value-table entry's typed payload: date, text, or number.
+/// Internally tagged by `kind` so the YAML form states the type
+/// explicitly (`{kind: date, date: 2023-12-31}`) and both lookup
+/// substrates reconstruct the same typed value.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TypedValue {
+    Date { date: chrono::NaiveDate },
+    Text { text: String },
+    Number { number: f64 },
+}
+
+impl TypedValue {
+    /// The manifest storage kind ("date" | "text" | "number").
+    pub fn kind(&self) -> &'static str {
+        match self {
+            TypedValue::Date { .. } => "date",
+            TypedValue::Text { .. } => "text",
+            TypedValue::Number { .. } => "number",
+        }
+    }
+
+    /// The canonical string form every consumer (prompts, protected
+    /// body text, answer keys, change entries) renders: ISO dates,
+    /// verbatim text, integral numbers without a trailing .0.
+    pub fn canonical(&self) -> String {
+        match self {
+            TypedValue::Date { date } => date.format("%Y-%m-%d").to_string(),
+            TypedValue::Text { text } => text.clone(),
+            TypedValue::Number { number } => {
+                if number.is_finite() && number.fract() == 0.0 && number.abs() < 1e15 {
+                    format!("{}", *number as i64)
+                } else {
+                    format!("{number}")
+                }
+            }
+        }
+    }
+
+    /// Rebuild a typed value from its manifest (kind, value) pair;
+    /// None for any kind label or literal the writer cannot have
+    /// produced.
+    pub fn parse(kind: &str, value: &str) -> Option<TypedValue> {
+        match kind {
+            "date" => chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .ok()
+                .map(|date| TypedValue::Date { date }),
+            "text" => Some(TypedValue::Text {
+                text: value.to_owned(),
+            }),
+            "number" => value
+                .parse::<f64>()
+                .ok()
+                .map(|number| TypedValue::Number { number }),
+            _ => None,
+        }
+    }
 }

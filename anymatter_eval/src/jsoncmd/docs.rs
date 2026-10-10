@@ -129,11 +129,11 @@ pub struct DimensionDoc {
 pub struct QuestionDoc {
     pub qid: String,
     /// One verdict per scored repeat, in record order: "correct" |
-    /// "incorrect" | "prose" | "no-path".
+    /// "incorrect" | "recorded" | "no-path".
     pub per_repeat_verdicts: Vec<String>,
     /// Stable rationale code from the first scored repeat
     /// (never-answered, no-path-outcome, refusal-form, count-string,
-    /// sole-name-form, ungraded, ...).
+    /// name-form, org-form, pair-form, recorded, ...).
     pub cause: String,
     /// --questions-detail only: the manifest's expected answer JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +142,10 @@ pub struct QuestionDoc {
     /// query as an expected refusal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_refusal: Option<bool>,
+    /// --questions-detail only: whether the query belongs to the
+    /// locked drawer (checkpoint-only, absent from default runs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawer: Option<bool>,
     /// --questions-detail only: each scored repeat's observed answer
     /// text (null when that repeat never answered).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,7 +157,9 @@ pub struct QuestionDoc {
 pub struct CoverageDoc {
     pub strict: u64,
     pub strict_correct: u64,
-    pub prose: u64,
+    /// Recorded-tier questions: visible in every report, zero score
+    /// weight.
+    pub recorded: u64,
     pub no_path: u64,
     pub no_match_literal: u64,
     pub total: u64,
@@ -418,6 +424,7 @@ mod tests {
                 cause: "count-form".into(),
                 expected_answer: Some(r#"{"count": 5}"#.into()),
                 expected_refusal: Some(false),
+                drawer: Some(false),
                 per_repeat_answers: Some(vec![
                     Some("5 messages".into()),
                     Some("7 messages".into()),
@@ -426,7 +433,7 @@ mod tests {
             coverage: CoverageDoc {
                 strict: 4,
                 strict_correct: 3,
-                prose: 5,
+                recorded: 5,
                 no_path: 1,
                 no_match_literal: 0,
                 total: 10,
@@ -489,6 +496,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "cause",
+                "drawer",
                 "expected_answer",
                 "expected_refusal",
                 "per_repeat_answers",
@@ -513,6 +521,7 @@ mod tests {
         .unwrap();
         assert_eq!(doc.questions[0].expected_answer, None);
         assert_eq!(doc.questions[0].expected_refusal, None);
+        assert_eq!(doc.questions[0].drawer, None);
         assert_eq!(doc.questions[0].per_repeat_answers, None);
     }
 

@@ -408,7 +408,7 @@ fn required_anchors(
             anchors.push(Anchor::Value {
                 key: value_ref.key.clone(),
                 thread: value_ref.thread.clone(),
-                exact: exact.to_string(),
+                exact,
             });
         }
     }
@@ -471,7 +471,7 @@ fn anchor_thread_opening_values(
             anchors.push(Anchor::Value {
                 key: table.key.clone(),
                 thread: table.thread.clone(),
-                exact: entry.value.clone(),
+                exact: entry.value.canonical(),
             });
         }
     }
@@ -495,7 +495,7 @@ fn forbidden_anchors(
                 anchors.push(Anchor::Value {
                     key: value_ref.key.clone(),
                     thread: value_ref.thread.clone(),
-                    exact: entry.value.clone(),
+                    exact: entry.value.canonical(),
                 });
             }
         }
@@ -517,21 +517,22 @@ fn forbidden_anchors(
     anchors
 }
 
-/// The table value in force at a position: the last entry at or before it
-/// (a value applies from its position until the next change).
-fn applicable_value<'a>(
-    tables: &[&'a ValueTable],
+/// The table value in force at a position, in its canonical string
+/// form: the last entry at or before it (a value applies from its
+/// position until the next change).
+fn applicable_value(
+    tables: &[&ValueTable],
     thread: &str,
     key: &str,
     position: usize,
-) -> Option<&'a str> {
+) -> Option<String> {
     tables
         .iter()
         .find(|t| t.thread == thread && t.key == key)?
         .positions
         .iter()
         .rfind(|p| p.position <= position)
-        .map(|p| p.value.as_str())
+        .map(|p| p.value.canonical())
 }
 
 fn body_guidance(index: &WorldIndex, email: &Email, required: &[Anchor]) -> Vec<String> {
@@ -1127,10 +1128,7 @@ fn thread_state_lines(
         if let Some(current) =
             applicable_value(&index.value_tables, &table.thread, &table.key, position)
         {
-            lines.push(format!(
-                "{}/{} (current): {}",
-                table.thread, table.key, current
-            ));
+            lines.push(format!("{} (current): {}", table.key, current));
         }
     }
     lines
