@@ -342,9 +342,36 @@ fn resolution_body(line: &ResolutionLine) -> String {
 
 fn ask_body(line: &AskLine) -> String {
     let mut body = format!(
-        "{}/{} deterministic answers correct · recorded {} · no-path {} · no-match literals {}",
+        "{}/{} deterministic answers correct · recorded {} (ungraded) · no-path {} · no-match literals {}",
         line.strict_correct, line.strict_total, line.recorded, line.no_path, line.no_match_literal
     );
+    // Failing list questions surface their set difference as
+    // diagnostics — never credit: the verdict is already 0.
+    for detail in &line.list_diagnostics {
+        body.push_str(&format!(
+            "\n{:width$}  {id} list mismatch: got {got}/{expected} · missed: {missed} · invented: {invented}",
+            "",
+            id = detail.query_id,
+            got = detail.got,
+            expected = detail.expected,
+            missed = display_cap(&detail.missed),
+            invented = display_cap(&detail.invented),
+            width = LABEL_WIDTH
+        ));
+    }
+    // Failing value questions get the same treatment: gold kind and
+    // payload beside what the form actually carried.
+    for detail in &line.value_diagnostics {
+        let observed = detail.observed.as_deref().unwrap_or("no typed value");
+        body.push_str(&format!(
+            "\n{:width$}  {id} value mismatch: expected {expected} · got {observed}",
+            "",
+            id = detail.query_id,
+            expected = detail.expected,
+            observed = observed,
+            width = LABEL_WIDTH
+        ));
+    }
     for item in &line.recorded_items {
         let actual = item.actual.as_deref().unwrap_or(EM_DASH);
         body.push_str(&format!(
@@ -359,6 +386,21 @@ fn ask_body(line: &AskLine) -> String {
     body
 }
 
+/// Diagnostic name lists cap at five entries with the remainder
+/// counted — the card stays one line per question.
+fn display_cap(names: &[String]) -> String {
+    if names.is_empty() {
+        return "—".to_string();
+    }
+    let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
+    let remainder = names.len() - shown.len();
+    if remainder > 0 {
+        format!("{}… (+{} more)", shown.join(", "), remainder)
+    } else {
+        shown.join(", ")
+    }
+}
+
 fn trust_body(line: &TrustLine) -> String {
     let total = line.trap_inventions + line.missed_refusals + line.false_merges;
     format!(
@@ -370,7 +412,7 @@ fn trust_body(line: &TrustLine) -> String {
 fn coverage_body(line: &AskLine) -> String {
     let total = line.strict_total + line.recorded + line.no_path;
     format!(
-        "{} deterministic · {} recorded · {} no-path · {total} total queries",
+        "{} deterministic · {} recorded (ungraded) · {} no-path · {total} total queries",
         line.strict_total, line.recorded, line.no_path
     )
 }
@@ -419,7 +461,7 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::score::dims::{RecordedAsk, SurfaceRecall};
+    use crate::score::dims::{ListDiagnostic, RecordedAsk, SurfaceRecall, ValueDiagnostic};
 
     fn row_str(label: &str, rest: &str) -> String {
         format!("{label:<width$}{rest}", width = LABEL_WIDTH)
@@ -508,6 +550,8 @@ mod tests {
                 no_path: 1,
                 no_match_literal: 0,
                 recorded_items: Vec::new(),
+                list_diagnostics: Vec::new(),
+                value_diagnostics: Vec::new(),
             },
             trust: TrustLine {
                 trap_inventions: 0,
@@ -567,6 +611,8 @@ mod tests {
                 no_path: 1,
                 no_match_literal: 1,
                 recorded_items: Vec::new(),
+                list_diagnostics: Vec::new(),
+                value_diagnostics: Vec::new(),
             },
             trust: TrustLine {
                 trap_inventions: 1,
@@ -651,9 +697,58 @@ mod tests {
         assert!(out.contains(&row_str(
             "Ask Answers:",
             &format!(
-                "4/4 deterministic answers correct · recorded 5 · no-path 1 · no-match literals 0 \
+                "4/4 deterministic answers correct · recorded 5 (ungraded) · no-path 1 · no-match literals 0 \
                  · over 2 runs: mean 0.75, spread 0.50, min{EN_DASH}max 0.50{EN_DASH}1.00"
             )
+        )));
+    }
+
+    /// A failing graded list question surfaces its set difference as
+    /// diagnostic-only detail lines under the ask row.
+    #[test]
+    fn list_mismatch_lines_show_the_set_difference() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        card.ask.list_diagnostics = vec![ListDiagnostic {
+            query_id: "Q30".to_string(),
+            got: 10,
+            expected: 10,
+            missed: vec!["pierre faisal".to_string()],
+            invented: (0..7).map(|index| format!("stranger {index}")).collect(),
+        }];
+        let out = render(&input(vec![card]));
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q30 list mismatch: got 10/10 · missed: pierre faisal · invented: stranger 0, stranger 1, stranger 2, stranger 3, stranger 4… (+2 more)"
+        )));
+    }
+
+    /// A failing graded value question surfaces gold vs observed as a
+    /// diagnostic-only detail line under the ask row, mirroring the
+    /// list mismatch lines.
+    #[test]
+    fn value_mismatch_line_shows_expected_vs_observed() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        card.ask.value_diagnostics = vec![
+            ValueDiagnostic {
+                query_id: "Q41".to_string(),
+                expected: "date 2026-03-02".to_string(),
+                observed: Some("number 1450".to_string()),
+            },
+            ValueDiagnostic {
+                query_id: "Q44".to_string(),
+                expected: "text 490".to_string(),
+                observed: None,
+            },
+        ];
+        let out = render(&input(vec![card]));
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q41 value mismatch: expected date 2026-03-02 · got number 1450"
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}  Q44 value mismatch: expected text 490 · got no typed value"
         )));
     }
 

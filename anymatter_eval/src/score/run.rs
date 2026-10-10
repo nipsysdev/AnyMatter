@@ -1087,6 +1087,7 @@ mod tests {
                 lang: lang.map(str::to_string),
                 rows: Vec::new(),
                 counts: None,
+                value: None,
             }),
         }
     }

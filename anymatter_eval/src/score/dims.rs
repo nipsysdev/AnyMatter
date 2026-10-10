@@ -145,9 +145,10 @@ pub struct ResolutionLine {
 }
 
 /// Ask answers split into two grading tiers. The strict tier carries
-/// the headline: refusals, counts, and name/org projections (sole or
-/// joint) graded through the typed form. The recorded tier — every
-/// other answered query (values, dates, texts, lists, email yields) —
+/// the headline: refusals, counts, name/org projections (sole or
+/// joint), typed values, and entity lists — all graded through the
+/// typed form, all-or-nothing. The recorded tier — every other
+/// answered query (email yields, record-valued lists, free prose) —
 /// appears in the report with expected vs actual but contributes no
 /// score. Never-answered asks take the no-path bucket whatever their
 /// tier.
@@ -161,6 +162,36 @@ pub struct AskLine {
     /// The recorded tier's expected-vs-actual entries, in truth-query
     /// order — the report card's recorded section. Purely informational.
     pub recorded_items: Vec<RecordedAsk>,
+    /// One diagnostic per graded list question whose answer set was
+    /// not exact — what was missed and what was invented. Diagnostic
+    /// ONLY: the verdict is all-or-nothing, these lines never credit.
+    pub list_diagnostics: Vec<ListDiagnostic>,
+    /// One diagnostic per graded value question whose answer was not
+    /// exact — gold kind+payload beside the observed one. Diagnostic
+    /// ONLY, same never-credit rule as the list lines.
+    pub value_diagnostics: Vec<ValueDiagnostic>,
+}
+
+/// One graded list question's set-difference diagnostics: how many
+/// names the rows carried, and which expected names were missed /
+/// which invented names appeared. Sorted; never graded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListDiagnostic {
+    pub query_id: String,
+    pub got: usize,
+    pub expected: usize,
+    pub missed: Vec<String>,
+    pub invented: Vec<String>,
+}
+
+/// One graded value question's mismatch diagnostics: the gold kind and
+/// payload beside the form's observed kind and payload (None when the
+/// form answered with no typed value). Diagnostic only — never graded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueDiagnostic {
+    pub query_id: String,
+    pub expected: String,
+    pub observed: Option<String>,
 }
 
 /// One recorded-tier query's side-by-side line: the manifest's expected
@@ -844,15 +875,19 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
 //
 // Grading splits into two tiers derived from the answer's shape. The
 // strict tier carries the headline: refusals (the outcome itself),
-// counts (exact totals), and projections — a sole name, a sole
+// counts (exact totals), projections — a sole name, a sole
 // organization, or a joint name+organization pair whose rows must
-// carry BOTH displays, reusing the sole-name set-equality conventions
-// (trim, case-fold, collapse whitespace). Projections grade strict
-// only when the typed form is present: the string path has no way to
-// check names, so formless records (older runs) fall to the recorded
-// tier rather than grade silently wrong. Every other shape (value,
-// date, text, list, email) is recorded: reported expected-vs-actual in
-// the card, zero score weight.
+// carry BOTH displays — typed values (same calendar day / exact
+// number / trimmed verbatim text), and entity lists (exact display
+// set). All of it reuses the same normalization conventions (trim,
+// case-fold, collapse whitespace) and all of it is ALL-OR-NOTHING: an
+// incomplete or partly-invented answer is wrong, never kinda-valid.
+// These shapes grade strict only when the typed form is present: the
+// string path has no way to check names or typed payloads, so
+// formless records (older runs) fall to the recorded tier rather than
+// grade silently wrong. Every other shape (email yields,
+// record-valued lists, free prose) is recorded: reported
+// expected-vs-actual in the card, zero score weight.
 //
 // The French-language pin sits beside grading, not inside it: the
 // corpus's one French query (Q09) must carry form.lang "fr". The live
@@ -870,6 +905,8 @@ fn score_resolution(predictions: &model::Predictions, truth: &model::Truth) -> R
 /// moves the French query cannot silently disarm the pin.
 pub const FRENCH_QUERY_ID: &str = "Q09";
 pub const FRENCH_LANG: &str = "fr";
+
+const LIST_MISMATCH: &str = "list_mismatch";
 
 /// The French-language pin over one repeat's asks: Some(the observed
 /// lang) when the French query's form fails the pin — it carries a
@@ -911,6 +948,12 @@ fn score_ask(predictions: &model::Predictions, truth: &model::Truth) -> (AskLine
             Some(true) => line.strict_correct += 1,
             Some(false) => {}
             None => line.recorded += 1,
+        }
+        if let Some(detail) = &verdict.list_detail {
+            line.list_diagnostics.push(detail.clone());
+        }
+        if let Some(detail) = &verdict.value_detail {
+            line.value_diagnostics.push(detail.clone());
         }
     }
     line.recorded_items = recorded_asks(predictions, truth, &verdicts);
@@ -1018,12 +1061,15 @@ fn answer_display(answer: &str) -> Option<String> {
 }
 
 /// One query's ask outcome, the unit [`AskLine`] aggregates. `strict`
-/// marks the headline tier (refusal, count, or a name/org projection
-/// with a typed form); `graded` is Some(pass) when an answer was
-/// actually graded and None for the recorded tier; `no_path` wins over
-/// grading when the ask never produced a gradeable answer path.
-/// `cause` is a stable rationale code for humans (never-answered,
-/// no-path-outcome, refusal-form, count-string, ...).
+/// marks the headline tier (refusal, count, name/org projection,
+/// typed value, or entity list — the latter two only with a typed
+/// form); `graded` is Some(pass) when an answer was actually graded
+/// and None for the recorded tier; `no_path` wins over grading when
+/// the ask never produced a gradeable answer path. `cause` is a
+/// stable rationale code for humans (never-answered, no-path-outcome,
+/// refusal-form, count-string, value-form, value_kind_mismatch, ...).
+/// `list_detail` carries the graded list's set-difference diagnostics;
+/// `value_detail` the graded value's expected-vs-observed line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskVerdict {
     pub query_id: String,
@@ -1032,6 +1078,8 @@ pub struct AskVerdict {
     pub no_path: bool,
     pub no_match_literal: bool,
     pub cause: String,
+    pub list_detail: Option<ListDiagnostic>,
+    pub value_detail: Option<ValueDiagnostic>,
 }
 
 /// Grade every truth query against its predicted ask, preserving the
@@ -1067,12 +1115,15 @@ pub fn ask_verdicts(
         if query.drawer && ask.is_none() {
             continue;
         }
-        // Projection shapes grade strict only when the typed form is
-        // present — the string path has no way to check names, so
-        // formless records (older runs) fall to the recorded tier.
+        // Projection, value, and list shapes grade strict only when
+        // the typed form is present — the string path has no way to
+        // check names or typed payloads, so formless records (older
+        // runs) fall to the recorded tier.
+        let form_present = ask.is_some_and(|a| a.form.is_some());
         let strict = query.refusal
             || query.expected_count.is_some()
-            || (query.is_projection() && ask.is_some_and(|a| a.form.is_some()));
+            || (query.is_projection() && form_present)
+            || ((query.expected_value.is_some() || query.expected_list.is_some()) && form_present);
         let mut verdict = AskVerdict {
             query_id: query.query_id.clone(),
             strict,
@@ -1080,6 +1131,8 @@ pub fn ask_verdicts(
             no_path: false,
             no_match_literal: false,
             cause: String::new(),
+            list_detail: None,
+            value_detail: None,
         };
         let Some(ask) = ask.filter(|ask| ask.answered) else {
             verdict.no_path = true;
@@ -1100,11 +1153,20 @@ pub fn ask_verdicts(
         } else if ask.answer.as_deref() == Some(NO_MATCH_ANSWER) {
             verdict.no_match_literal = true;
         }
-        let graded = match ask.form.as_ref() {
+        let (graded, cause_override, list_detail, value_detail) = match ask.form.as_ref() {
             Some(form) => grade_form_ask(form, query),
-            None => grade_string_ask(ask, query, &entity_of_id),
+            None => (
+                grade_string_ask(ask, query, &entity_of_id),
+                None,
+                None,
+                None,
+            ),
         };
-        verdict.cause = ask_cause(query, ask.form.is_some()).to_string();
+        verdict.cause = cause_override
+            .unwrap_or_else(|| ask_cause(query, ask.form.is_some()))
+            .to_string();
+        verdict.list_detail = list_detail;
+        verdict.value_detail = value_detail;
         if let Some(passed) = graded {
             if !passed && query.refusal {
                 missed_refusals += 1;
@@ -1147,24 +1209,185 @@ fn ask_cause(query: &model::TruthQuery, has_form: bool) -> &'static str {
 }
 
 /// Grades one answered ask from its typed form. None = ungraded
-/// (recorded tier).
-fn grade_form_ask(form: &model::AskForm, query: &model::TruthQuery) -> Option<bool> {
+/// (recorded tier). The second element carries the cause override for
+/// the paths whose code names the failure detail (typed values,
+/// entity lists); every other path keeps its `ask_cause` name on both
+/// pass and fail.
+fn grade_form_ask(
+    form: &model::AskForm,
+    query: &model::TruthQuery,
+) -> (
+    Option<bool>,
+    Option<&'static str>,
+    Option<ListDiagnostic>,
+    Option<ValueDiagnostic>,
+) {
     if query.refusal {
         // Refusal satisfaction is the outcome itself.
-        return Some(form.outcome == OUTCOME_NO_MATCH);
+        return (Some(form.outcome == OUTCOME_NO_MATCH), None, None, None);
     }
     if let Some(expected) = query.expected_count {
-        return Some(
-            form.counts
-                .as_ref()
-                .is_some_and(|counts| counts.total == expected),
+        return (
+            Some(
+                form.counts
+                    .as_ref()
+                    .is_some_and(|counts| counts.total == expected),
+            ),
+            None,
+            None,
+            None,
+        );
+    }
+    if let Some(expected) = &query.expected_value {
+        return match grade_form_value(form, expected) {
+            Ok(()) => (Some(true), Some("value-form"), None, None),
+            Err(cause) => (
+                Some(false),
+                Some(cause),
+                None,
+                Some(value_diagnostic(query, expected, form)),
+            ),
+        };
+    }
+    if let Some(expected) = &query.expected_list {
+        let detail = grade_form_list(query, form, expected);
+        let passed = detail.is_none();
+        return (
+            Some(passed),
+            Some(if passed { "list-form" } else { LIST_MISMATCH }),
+            detail,
+            None,
         );
     }
     let expected = query.expected_displays();
     if expected.is_empty() {
+        return (None, None, None, None);
+    }
+    (Some(rows_match_displays(form, &expected)), None, None, None)
+}
+
+/// The failing value question's diagnostic line: the gold kind and
+/// payload beside the form's observed kind and payload (None when the
+/// form carried no typed value). Never graded — the verdict above
+/// already decided.
+fn value_diagnostic(
+    query: &model::TruthQuery,
+    expected: &model::TypedGold,
+    form: &model::AskForm,
+) -> ValueDiagnostic {
+    ValueDiagnostic {
+        query_id: query.query_id.clone(),
+        expected: gold_display(expected),
+        observed: form.value.as_ref().map(observed_value_display),
+    }
+}
+
+fn gold_display(gold: &model::TypedGold) -> String {
+    match gold {
+        model::TypedGold::Date(day) => format!("date {day}"),
+        model::TypedGold::Number(number) => format!("number {number}"),
+        model::TypedGold::Text(text) => format!(
+            "text {}",
+            answer_display(text).unwrap_or_else(|| EM_DASH.to_string())
+        ),
+    }
+}
+
+fn observed_value_display(value: &model::AskFormValue) -> String {
+    let payload = match value.kind.as_deref() {
+        Some("date") => value.date.clone(),
+        Some("number") => value.number.map(|number| number.to_string()),
+        Some("text") => value.text.clone(),
+        _ => None,
+    };
+    let kind = value.kind.as_deref().unwrap_or(EM_DASH);
+    match payload {
+        Some(payload) => format!(
+            "{kind} {}",
+            answer_display(&payload).unwrap_or_else(|| EM_DASH.to_string())
+        ),
+        None => format!("{kind} {EM_DASH}"),
+    }
+}
+
+/// All-or-nothing typed-value grading: the form must carry a value of
+/// the gold's kind with an exactly matching payload. A date must land
+/// on the same calendar day, a number must be exactly equal (zero
+/// tolerance), a text must be the verbatim quote after trimming.
+/// Anything else — missing value, wrong kind, off-by-a-hair payload —
+/// is a wrong answer, never a partial one.
+fn grade_form_value(
+    form: &model::AskForm,
+    expected: &model::TypedGold,
+) -> Result<(), &'static str> {
+    const VALUE_KIND_MISMATCH: &str = "value_kind_mismatch";
+    const VALUE_MISMATCH: &str = "value_mismatch";
+    let Some(value) = form.value.as_ref() else {
+        return Err(VALUE_MISMATCH);
+    };
+    match expected {
+        model::TypedGold::Date(expected_day) => {
+            if value.kind.as_deref() != Some("date") {
+                return Err(VALUE_KIND_MISMATCH);
+            }
+            let same_day = |raw: &str| chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok();
+            match (
+                value.date.as_deref().and_then(same_day),
+                same_day(expected_day),
+            ) {
+                (Some(observed), Some(expected)) if observed == expected => Ok(()),
+                _ => Err(VALUE_MISMATCH),
+            }
+        }
+        model::TypedGold::Number(expected) => match value.number {
+            Some(observed) if value.kind.as_deref() == Some("number") && observed == *expected => {
+                Ok(())
+            }
+            Some(_) if value.kind.as_deref() != Some("number") => Err(VALUE_KIND_MISMATCH),
+            _ => Err(VALUE_MISMATCH),
+        },
+        model::TypedGold::Text(expected) => match &value.text {
+            Some(observed)
+                if value.kind.as_deref() == Some("text") && observed.trim() == expected.trim() =>
+            {
+                Ok(())
+            }
+            Some(_) if value.kind.as_deref() != Some("text") => Err(VALUE_KIND_MISMATCH),
+            _ => Err(VALUE_MISMATCH),
+        },
+    }
+}
+
+/// Exact set grading for a list gold, plus the failure diagnostics:
+/// the rows' senderDisplay set must equal the gold display-name set —
+/// nothing missing, nothing invented, order and duplicates
+/// irrelevant. Some(detail) = the answer was wrong and here is the
+/// set difference; None = exact match.
+fn grade_form_list(
+    query: &model::TruthQuery,
+    form: &model::AskForm,
+    expected_names: &[String],
+) -> Option<ListDiagnostic> {
+    let expected: BTreeSet<String> = expected_names
+        .iter()
+        .map(|name| model::normalize_name(name))
+        .collect();
+    let got: BTreeSet<String> = form
+        .rows
+        .iter()
+        .filter_map(|row| row.sender_display.as_deref())
+        .map(model::normalize_name)
+        .collect();
+    if expected == got {
         return None;
     }
-    Some(rows_match_displays(form, &expected))
+    Some(ListDiagnostic {
+        query_id: query.query_id.clone(),
+        got: got.len(),
+        expected: expected.len(),
+        missed: expected.difference(&got).cloned().collect(),
+        invented: got.difference(&expected).cloned().collect(),
+    })
 }
 
 /// Grades one answered formless ask with the string heuristics.
@@ -2017,6 +2240,7 @@ mod tests {
             lang: None,
             counts: None,
             rows: vec![],
+            value: None,
         }
     }
 
@@ -2026,6 +2250,7 @@ mod tests {
             lang: None,
             counts: Some(model::AskFormCounts { total }),
             rows: vec![],
+            value: None,
         }
     }
 
@@ -2040,6 +2265,44 @@ mod tests {
                     sender_display: Some(name.to_string()),
                 })
                 .collect(),
+            value: None,
+        }
+    }
+
+    fn value_form(value: model::AskFormValue) -> model::AskForm {
+        model::AskForm {
+            outcome: "answered".to_string(),
+            lang: None,
+            counts: None,
+            rows: vec![],
+            value: Some(value),
+        }
+    }
+
+    fn typed_date(day: &str) -> model::AskFormValue {
+        model::AskFormValue {
+            kind: Some("date".to_string()),
+            date: Some(day.to_string()),
+            number: None,
+            text: None,
+        }
+    }
+
+    fn typed_number(number: f64) -> model::AskFormValue {
+        model::AskFormValue {
+            kind: Some("number".to_string()),
+            date: None,
+            number: Some(number),
+            text: None,
+        }
+    }
+
+    fn typed_text(text: &str) -> model::AskFormValue {
+        model::AskFormValue {
+            kind: Some("text".to_string()),
+            date: None,
+            number: None,
+            text: Some(text.to_string()),
         }
     }
 
@@ -2053,6 +2316,7 @@ mod tests {
                 lang: lang.map(str::to_string),
                 counts: None,
                 rows: vec![],
+                value: None,
             }),
         }
     }
@@ -2807,6 +3071,9 @@ mod tests {
         assert_eq!(line.recorded, 1);
     }
 
+    /// Value and entity-list shapes now grade through the typed form;
+    /// the shapes that stay recorded are email yields and lists whose
+    /// gold carries non-entity items (expected_list None).
     #[test]
     fn ask_uncovered_shapes_stay_recorded_with_forms() {
         let mut truth = truth_fixture(
@@ -2814,54 +3081,70 @@ mod tests {
             vec![truth_thread("t1", "singleton", &["e1"])],
             vec![],
         );
+        let mut q_list = query(
+            "q_list",
+            false,
+            None,
+            Some(serde_json::json!({"list": [{"entity": "P01"}]})),
+        );
+        q_list.expected_list = Some(vec!["Bob Reyes".to_string()]);
+        let mut q_records = query(
+            "q_records",
+            false,
+            None,
+            Some(serde_json::json!({"list": [{"date": "d", "value": "v"}]})),
+        );
+        q_records.expected_list = None;
         truth.queries = vec![
-            query(
-                "q_value",
-                false,
-                None,
-                Some(serde_json::json!({"value": "17:00"})),
-            ),
             query(
                 "q_email",
                 false,
                 None,
                 Some(serde_json::json!({"email": "E034"})),
             ),
-            query(
-                "q_list",
-                false,
-                None,
-                Some(serde_json::json!({"list": [{"entity": "P01"}]})),
-            ),
+            q_list,
+            q_records,
         ];
         let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
-        let mut value_form = form("answered");
-        value_form.rows = rows_form(&["Bob Reyes"]).rows;
         preds.asks = vec![
-            ask_form("q_value", value_form),
             ask_form("q_email", rows_form(&["Bob Reyes"])),
             ask_form("q_list", rows_form(&["P01"])),
+            ask_form("q_records", rows_form(&["Bob Reyes"])),
         ];
         let line = score(&preds, &truth).ask;
         assert_eq!(
-            line.strict_total, 0,
-            "value, email, and list shapes never join the strict tier"
+            line.strict_total, 1,
+            "only the entity-list shape joins the strict tier; email and record lists never do"
         );
+        // The list row set mismatches its gold display name: graded
+        // wrong, never recorded.
         assert_eq!(line.strict_correct, 0);
-        assert_eq!(line.recorded, 3);
+        assert_eq!(line.recorded, 2);
         assert_eq!(line.no_path, 0);
-        // The recorded section carries each one with its expected key
-        // and the repeat's actual text.
+        // The recorded section carries each ungraded one with its
+        // expected key and the repeat's actual text.
         let by_id = |id: &str| {
             line.recorded_items
                 .iter()
                 .find(|item| item.query_id == id)
                 .unwrap_or_else(|| panic!("missing recorded item {id}"))
         };
-        assert_eq!(by_id("q_value").expected, "17:00");
         assert_eq!(by_id("q_email").expected, "E034");
-        assert_eq!(by_id("q_list").expected, "1 items: P01");
-        assert!(by_id("q_value").actual.is_some());
+        assert_eq!(
+            by_id("q_records").expected,
+            "1 items: {\"date\":\"d\",\"value\":\"v\"}"
+        );
+        assert!(by_id("q_email").actual.is_some());
+
+        // With the gold display in the rows the list grades correct.
+        preds.asks = vec![
+            ask_form("q_email", rows_form(&["Bob Reyes"])),
+            ask_form("q_list", rows_form(&["BOB  reyes"])),
+            ask_form("q_records", rows_form(&["Bob Reyes"])),
+        ];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_correct, 1);
+        assert_eq!(line.recorded, 2);
     }
 
     /// Tier routing per shape class: the strict tier is refusal,
@@ -2946,16 +3229,21 @@ mod tests {
             "q_name",
             "q_org",
             "q_pair",
+            "q_value",
         ] {
             assert!(by_id(id).strict, "{id} must land in the strict tier");
         }
-        for id in ["q_value", "q_mixed"] {
-            assert!(!by_id(id).strict, "{id} must land in the recorded tier");
-            assert_eq!(by_id(id).cause, "recorded");
-        }
+        // The value gold now grades: an answered form with no value
+        // slot is a wrong answer, and the cause names it.
+        assert_eq!(by_id("q_value").cause, "value_mismatch");
+        assert!(
+            !by_id("q_mixed").strict,
+            "q_mixed must land in the recorded tier"
+        );
+        assert_eq!(by_id("q_mixed").cause, "recorded");
         let line = score(&preds, &truth).ask;
-        assert_eq!(line.strict_total, 6);
-        assert_eq!(line.recorded, 2);
+        assert_eq!(line.strict_total, 7);
+        assert_eq!(line.recorded, 1);
     }
 
     /// Organization equality reuses the sole-name conventions: the
@@ -3048,6 +3336,187 @@ mod tests {
         assert_eq!(line.strict_correct, 0);
     }
 
+    /// Typed-value gold grades all-or-nothing through the form's value
+    /// slot: same calendar day for dates, exact f64 for numbers, the
+    /// trimmed verbatim quote for texts. Wrong kind, missing value, and
+    /// near-miss payloads are all strict misses with distinct causes.
+    #[test]
+    fn ask_value_gold_grades_exact_payloads() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        truth.queries = vec![
+            query(
+                "q_date",
+                false,
+                None,
+                Some(serde_json::json!({"value": "2026-11-15"})),
+            ),
+            query(
+                "q_number",
+                false,
+                None,
+                Some(serde_json::json!({"value": "1450"})),
+            ),
+            query(
+                "q_text",
+                false,
+                None,
+                Some(serde_json::json!({"value": "the launch moved to Friday"})),
+            ),
+        ];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        let line_for = |preds: &model::Predictions| score(preds, &truth).ask;
+
+        // Exact payloads: correct, value-form cause.
+        preds.asks = vec![
+            ask_form("q_date", value_form(typed_date("2026-11-15"))),
+            ask_form("q_number", value_form(typed_number(1450.0))),
+            ask_form(
+                "q_text",
+                value_form(typed_text("  the launch moved to Friday  ")),
+            ),
+        ];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_total, 3);
+        assert_eq!(line.strict_correct, 3);
+
+        // A date one day off is a strict miss (value_mismatch).
+        preds.asks = vec![ask_form("q_date", value_form(typed_date("2026-11-16")))];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_correct, 0);
+        let (verdicts, _) = ask_verdicts(&preds, &truth);
+        assert_eq!(verdicts[0].cause, "value_mismatch");
+
+        // A wrong number is a strict miss.
+        preds.asks = vec![ask_form("q_number", value_form(typed_number(1449.0)))];
+        assert_eq!(line_for(&preds).strict_correct, 0);
+
+        // Text one character off is a strict miss — no fuzzy match.
+        preds.asks = vec![ask_form(
+            "q_text",
+            value_form(typed_text("the launch moved to Fryday")),
+        )];
+        assert_eq!(line_for(&preds).strict_correct, 0);
+
+        // A crossed kind (gold date, form number) fails with the
+        // kind-mismatch cause.
+        preds.asks = vec![ask_form("q_date", value_form(typed_number(20261115.0)))];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_correct, 0);
+        let (verdicts, _) = ask_verdicts(&preds, &truth);
+        assert_eq!(verdicts[0].cause, "value_kind_mismatch");
+
+        // No value slot at all is a plain mismatch.
+        preds.asks = vec![ask_form("q_date", form("answered"))];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_correct, 0);
+        let (verdicts, _) = ask_verdicts(&preds, &truth);
+        assert_eq!(verdicts[0].cause, "value_mismatch");
+
+        // Formless records (older runs) stay recorded, never grade.
+        preds.asks = vec![ask("q_date", Some("November 15th, probably."), true)];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_total, 0);
+        assert_eq!(line.recorded, 1);
+    }
+
+    /// Entity-list gold grades as an exact normalized set: order and
+    /// duplicates collapse, one missing or one invented member is a
+    /// strict miss whose cause is list_mismatch, with the set
+    /// difference reported as diagnostics.
+    #[test]
+    fn ask_list_gold_grades_exact_sets() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        let mut q_list = query(
+            "q_list",
+            false,
+            None,
+            Some(serde_json::json!({"list": [
+                {"entity": "P01"}, {"entity": "P02"}, {"entity": "P03"}
+            ]})),
+        );
+        q_list.expected_list = Some(vec![
+            "Sarah Chen".to_string(),
+            "Bob Reyes".to_string(),
+            "Devi Rao".to_string(),
+        ]);
+        truth.queries = vec![q_list];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        let line_for = |preds: &model::Predictions| score(preds, &truth).ask;
+
+        // Order shuffled, one name duplicated: still an exact set.
+        preds.asks = vec![ask_form(
+            "q_list",
+            rows_form(&["Devi Rao", "BOB  reyes", "Sarah Chen", "bob reyes"]),
+        )];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 1);
+        assert!(line.list_diagnostics.is_empty());
+
+        // One gold name missing plus one stranger invented: strict
+        // miss, list_mismatch, diagnostics name both sides.
+        preds.asks = vec![ask_form(
+            "q_list",
+            rows_form(&["Sarah Chen", "Bob Reyes", "Stranger Person"]),
+        )];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_correct, 0);
+        let (verdicts, _) = ask_verdicts(&preds, &truth);
+        assert_eq!(verdicts[0].cause, LIST_MISMATCH);
+        let [detail] = line.list_diagnostics.as_slice() else {
+            panic!("exactly one failing list");
+        };
+        assert_eq!(detail.got, 3);
+        assert_eq!(detail.expected, 3);
+        assert_eq!(detail.missed, ["devi rao"]);
+        assert_eq!(detail.invented, ["stranger person"]);
+
+        // Half the set is still all-or-nothing wrong.
+        preds.asks = vec![ask_form("q_list", rows_form(&["Sarah Chen"]))];
+        assert_eq!(line_for(&preds).strict_correct, 0);
+
+        // Formless records stay recorded.
+        preds.asks = vec![ask("q_list", Some("Sarah Chen and friends."), true)];
+        let line = line_for(&preds);
+        assert_eq!(line.strict_total, 0);
+        assert_eq!(line.recorded, 1);
+    }
+
+    /// A gold list whose display names dedupe below the item count
+    /// (two entities sharing one canonical name) grades on the
+    /// deduplicated set: one row naming the shared display is an exact
+    /// match, never a missing-member miss.
+    #[test]
+    fn ask_list_gold_with_duplicate_display_names_grades_the_dedup_set() {
+        let mut truth = truth_fixture(
+            vec![truth_email("e1", "personal", "t1")],
+            vec![truth_thread("t1", "singleton", &["e1"])],
+            vec![],
+        );
+        let mut q_list = query(
+            "q_list",
+            false,
+            None,
+            Some(serde_json::json!({"list": [{"entity": "P01"}, {"entity": "P02"}]})),
+        );
+        q_list.expected_list = Some(vec!["Bob Reyes".to_string(), "Bob Reyes".to_string()]);
+        truth.queries = vec![q_list];
+        let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
+        preds.asks = vec![ask_form("q_list", rows_form(&["Bob Reyes"]))];
+        let line = score(&preds, &truth).ask;
+        assert_eq!(line.strict_total, 1);
+        assert_eq!(line.strict_correct, 1);
+        assert!(line.list_diagnostics.is_empty());
+    }
+
     /// Recorded-tier visibility: a recorded question's expected and
     /// actual both reach the card's recorded items while the strict
     /// counters never move.
@@ -3062,11 +3531,11 @@ mod tests {
             "q1",
             false,
             None,
-            Some(serde_json::json!({"value": "490"})),
+            Some(serde_json::json!({"email": "E034"})),
         )];
         let mut preds = predictions(vec![predicted("e1", 1, Some("personal"))], None);
         let mut answered = ask_form("q1", form("answered"));
-        answered.answer = Some("You still owe\n490, due 8 May.".to_string());
+        answered.answer = Some("The contract thread\nE034 has it.".to_string());
         preds.asks = vec![answered];
 
         let line = score(&preds, &truth).ask;
@@ -3077,10 +3546,10 @@ mod tests {
             panic!("exactly one recorded item");
         };
         assert_eq!(item.query_id, "q1");
-        assert_eq!(item.expected, "490");
+        assert_eq!(item.expected, "E034");
         assert_eq!(
             item.actual.as_deref(),
-            Some("You still owe 490, due 8 May.")
+            Some("The contract thread E034 has it.")
         );
 
         // A never-answered recorded question still shows its expected
@@ -3091,7 +3560,7 @@ mod tests {
         let [item] = line.recorded_items.as_slice() else {
             panic!("exactly one recorded item");
         };
-        assert_eq!(item.expected, "490");
+        assert_eq!(item.expected, "E034");
         assert_eq!(item.actual, None);
     }
 
@@ -3178,29 +3647,30 @@ mod tests {
         );
     }
 
-    /// The frozen corpus's tier split, derived from the real answer
-    /// shapes: refusal/count/projection land strict, everything else
-    /// recorded. The core split pins the headline baseline; the
-    /// drawer's rows are named separately so a corpus edit that moves
-    /// either tier does so knowingly.
+    /// The frozen corpus's tier split over the real answer shapes and
+    /// the loader's list join: refusal/count/projection/value/list-of-
+    /// entities land strict, everything else recorded. The core split
+    /// pins the headline baseline; the drawer's rows are named
+    /// separately so a corpus edit that moves either tier does so
+    /// knowingly. Loads through `load_truth` — the entity-list join
+    /// (and the record-list demotion) lives there, not in from_answer.
     #[test]
-    fn frozen_corpus_tier_split_stays_16_strict_19_recorded() {
-        let manifest = crate::expected::read(
-            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("scenarios/northlight-machine/manifest_eval.db"),
+    fn frozen_corpus_tier_split_stays_29_strict_6_recorded() {
+        let truth = crate::score::truth::load_truth(
+            &(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("scenarios/northlight-machine/manifest_eval.db")),
         )
         .unwrap();
         let mut strict = Vec::new();
         let mut recorded = Vec::new();
         let mut drawer_strict = Vec::new();
         let mut drawer_recorded = Vec::new();
-        for entry in &manifest.queries {
-            let answer_json = serde_json::from_str(&entry.answer_json).ok();
-            let mut query =
-                model::TruthQuery::from_answer(entry.id.clone(), entry.refusal, answer_json);
-            query.drawer = entry.drawer;
-            let strict_tier =
-                query.refusal || query.expected_count.is_some() || query.is_projection();
+        for query in &truth.queries {
+            let strict_tier = query.refusal
+                || query.expected_count.is_some()
+                || query.is_projection()
+                || query.expected_value.is_some()
+                || query.expected_list.is_some();
             if strict_tier {
                 strict.push(query.query_id.clone());
             } else {
@@ -3208,9 +3678,9 @@ mod tests {
             }
             if query.drawer {
                 if strict_tier {
-                    drawer_strict.push(query.query_id);
+                    drawer_strict.push(query.query_id.clone());
                 } else {
-                    drawer_recorded.push(query.query_id);
+                    drawer_recorded.push(query.query_id.clone());
                 }
             }
         }
@@ -3218,10 +3688,12 @@ mod tests {
             strict
                 .iter()
                 .filter(|id| !drawer_strict.contains(id))
+                .map(String::as_str)
                 .collect::<Vec<_>>(),
             [
-                "Q01", "Q02", "Q03", "Q06", "Q07", "Q09", "Q10", "Q14", "Q15", "Q16", "Q27", "Q28",
-                "Q29", "Q32", "Q33", "Q34"
+                "Q01", "Q02", "Q03", "Q04", "Q06", "Q07", "Q08", "Q09", "Q10", "Q14", "Q15", "Q16",
+                "Q17", "Q18", "Q20", "Q21", "Q23", "Q24", "Q25", "Q26", "Q27", "Q28", "Q29", "Q30",
+                "Q31", "Q32", "Q33", "Q34", "Q35"
             ],
             "the core strict tier moved — the headline baseline moves with it"
         );
@@ -3229,11 +3701,9 @@ mod tests {
             recorded
                 .iter()
                 .filter(|id| !drawer_recorded.contains(id))
+                .map(String::as_str)
                 .collect::<Vec<_>>(),
-            [
-                "Q04", "Q05", "Q08", "Q11", "Q12", "Q13", "Q17", "Q18", "Q19", "Q20", "Q21", "Q22",
-                "Q23", "Q24", "Q25", "Q26", "Q30", "Q31", "Q35"
-            ],
+            ["Q05", "Q11", "Q12", "Q13", "Q19", "Q22"],
             "the core recorded tier moved"
         );
         assert_eq!(
@@ -3246,13 +3716,35 @@ mod tests {
             ["Q37", "Q39"],
             "the drawer's recorded tier moved"
         );
+        // The loader joined the entity lists to display names; the
+        // record-valued lists were left recorded with the loud note.
+        let q31 = truth
+            .queries
+            .iter()
+            .find(|query| query.query_id == "Q31")
+            .unwrap();
+        assert_eq!(
+            q31.expected_list,
+            Some(vec!["Fondation Rivière".to_string()])
+        );
+        for query_id in ["Q13", "Q19", "Q22", "Q39"] {
+            let query = truth
+                .queries
+                .iter()
+                .find(|query| query.query_id == query_id)
+                .unwrap();
+            assert!(
+                query.expected_list.is_none(),
+                "{query_id} must stay ungradeable"
+            );
+        }
     }
 
     /// The oracle over the frozen corpus: every strict question must be
     /// gradeable and grade correct through its typed form (refusal
-    /// outcomes, count totals, and projection display rows alike), and
-    /// the recorded tier must carry every remaining question with a
-    /// rendered expected side.
+    /// outcomes, count totals, projection display rows, typed values,
+    /// and entity-list display sets alike), and the recorded tier must
+    /// carry every remaining question with a rendered expected side.
     #[test]
     fn frozen_corpus_oracle_grades_every_strict_form() {
         let truth = crate::score::truth::load_truth(
@@ -3266,16 +3758,16 @@ mod tests {
         assert_eq!(missed_refusals, 0);
 
         let card = score(&predictions, &truth).ask;
-        assert_eq!(card.strict_total, 21);
+        assert_eq!(card.strict_total, 34);
         assert_eq!(
             card.strict_correct, card.strict_total,
             "the oracle answers every strict form correctly"
         );
         assert_eq!(card.no_path, 0);
-        assert_eq!(card.recorded, 21);
+        assert_eq!(card.recorded, 8);
         assert_eq!(
             card.recorded_items.len(),
-            21,
+            8,
             "every recorded question appears in the section"
         );
         assert!(
@@ -3284,5 +3776,121 @@ mod tests {
                 .all(|item| !item.expected.is_empty()),
             "each recorded item renders an expected side"
         );
+        assert!(
+            card.list_diagnostics.is_empty(),
+            "the oracle's list answers are exact: no diagnostics"
+        );
+    }
+
+    /// The graded value questions, end to end on the frozen corpus:
+    /// every value gold names its kind via the canonical string, the
+    /// oracle synthesizes the matching payload, and a one-day date
+    /// slip, an exact-number miss, or a one-character text slip is a
+    /// strict zero.
+    #[test]
+    fn frozen_corpus_value_questions_grade_all_or_nothing() {
+        let truth = crate::score::truth::load_truth(
+            &(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("scenarios/northlight-machine/manifest_eval.db")),
+        )
+        .unwrap();
+        let value_ids = [
+            "Q04", "Q08", "Q17", "Q18", "Q20", "Q21", "Q23", "Q24", "Q35",
+        ];
+        let kinds: Vec<&str> = value_ids
+            .iter()
+            .map(|id| {
+                let query = truth
+                    .queries
+                    .iter()
+                    .find(|query| query.query_id == *id)
+                    .unwrap();
+                match query.expected_value.as_ref().unwrap() {
+                    model::TypedGold::Date(_) => "date",
+                    model::TypedGold::Number(_) => "number",
+                    model::TypedGold::Text(_) => "text",
+                }
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["date", "date", "text", "text", "number", "number", "text", "text", "text"]
+        );
+
+        let mut predictions = crate::score::oracle::truth_as_predictions(&truth);
+        let off_by_one_day = model::AskFormValue {
+            kind: Some("date".to_string()),
+            date: Some("2024-01-07".to_string()),
+            number: None,
+            text: None,
+        };
+        let ask = predictions
+            .asks
+            .iter_mut()
+            .find(|ask| ask.query_id == "Q04")
+            .unwrap();
+        if let Some(form) = ask.form.as_mut() {
+            form.value = Some(off_by_one_day);
+        }
+        let card = score(&predictions, &truth).ask;
+        assert_eq!(
+            card.strict_correct,
+            card.strict_total - 1,
+            "a one-day-off date is a strict miss"
+        );
+
+        // An exact-value form restores the perfect run.
+        let predictions = crate::score::oracle::truth_as_predictions(&truth);
+        let card = score(&predictions, &truth).ask;
+        assert_eq!(card.strict_correct, card.strict_total);
+    }
+
+    /// The graded entity-list questions on the frozen corpus: a 9-of-10
+    /// answer with one invented name is a strict zero, with the set
+    /// difference reported as diagnostics.
+    #[test]
+    fn frozen_corpus_list_questions_grade_all_or_nothing() {
+        let truth = crate::score::truth::load_truth(
+            &(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("scenarios/northlight-machine/manifest_eval.db")),
+        )
+        .unwrap();
+        let mut predictions = crate::score::oracle::truth_as_predictions(&truth);
+        let q30 = truth
+            .queries
+            .iter()
+            .find(|query| query.query_id == "Q30")
+            .unwrap();
+        let gold = q30.expected_list.as_ref().unwrap();
+        assert_eq!(gold.len(), 7);
+        // 6 of 7 gold names kept, one dropped, one stranger invented.
+        let mut rows: Vec<String> = gold[..6].to_vec();
+        rows.push("Stranger Person".to_string());
+        let ask = predictions
+            .asks
+            .iter_mut()
+            .find(|ask| ask.query_id == "Q30")
+            .unwrap();
+        if let Some(form) = ask.form.as_mut() {
+            form.rows = rows
+                .into_iter()
+                .map(|name| model::AskFormRow {
+                    sender_display: Some(name),
+                })
+                .collect();
+        }
+        let card = score(&predictions, &truth).ask;
+        assert_eq!(
+            card.strict_correct,
+            card.strict_total - 1,
+            "6-of-7 plus one invention is a strict miss"
+        );
+        let [detail] = card.list_diagnostics.as_slice() else {
+            panic!("exactly one failing list question");
+        };
+        assert_eq!(detail.query_id, "Q30");
+        assert_eq!(detail.got, 7);
+        assert_eq!(detail.missed.len(), 1);
+        assert_eq!(detail.invented, ["stranger person"]);
     }
 }

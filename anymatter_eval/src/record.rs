@@ -501,6 +501,7 @@ mod tests {
                 lang: Some("fr".to_string()),
                 rows: Vec::new(),
                 counts: None,
+                value: None,
             }),
         };
         let json = serde_json::to_string(&ask).unwrap();

@@ -62,6 +62,14 @@
   color: rgba(0, 0, 0, 0.5);
 }
 
+/* Typed answer value line sitting above the rows (date, number,
+   quoted text) — same secondary voice as the tail lines. */
+.answer-value {
+  margin-bottom: 8px;
+  font-size: 0.9em;
+  color: rgba(0, 0, 0, 0.5);
+}
+
 /* Bridge tail lines: automated-mail sentence, dropped-rows caveat. */
 .answer-tail {
   margin-top: 8px;
@@ -104,6 +112,9 @@
     color: rgba(255, 255, 255, 0.5);
   }
   .answer-tail {
+    color: rgba(255, 255, 255, 0.5);
+  }
+  .answer-value {
     color: rgba(255, 255, 255, 0.5);
   }
   .answer-quiet {

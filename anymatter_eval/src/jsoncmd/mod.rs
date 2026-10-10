@@ -142,7 +142,8 @@ pub fn report_path_of(record_path: &Path) -> PathBuf {
 #[cfg(test)]
 pub(crate) mod fixture {
     use crate::client::docs::{
-        AskFormCountsDoc, AskFormDoc, ClassificationLabel, LabelsDoc, MessageLabel, Versions,
+        AskFormCountsDoc, AskFormDoc, AskFormValueDoc, ClassificationLabel, LabelsDoc,
+        MessageLabel, Versions,
     };
     use crate::manifest::DDL;
     use crate::record::{
@@ -301,6 +302,18 @@ pub(crate) mod fixture {
         .unwrap();
         // Multi-field shape: deliberately ungradable (prose bucket).
         conn.execute(
+            "INSERT INTO queries (id, question, lookup_rule, expected_refusal)
+             VALUES ('q_value', 'When is the invoice due?', '[]', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO answers (query_id, answer, refusal)
+             VALUES ('q_value', '{\"value\": \"2026-03-02\"}', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
             "INSERT INTO answers (query_id, answer, refusal)
              VALUES ('q_prose', '{\"name\": \"Sarah Chen\", \"topic\": \"loft redesign\"}', 0)",
             [],
@@ -373,6 +386,7 @@ pub(crate) mod fixture {
             lang: Some("en".to_string()),
             rows: Vec::new(),
             counts: Some(AskFormCountsDoc { total }),
+            value: None,
         };
         repeat.asks = vec![
             AskRecord {
@@ -394,6 +408,26 @@ pub(crate) mod fixture {
                     lang: Some("en".to_string()),
                     rows: Vec::new(),
                     counts: None,
+                    value: None,
+                }),
+            },
+            AskRecord {
+                query_id: "q_value".to_string(),
+                question: "When is the invoice due?".to_string(),
+                answer: Some("The invoice is due 2026-03-02.".to_string()),
+                status: "ok".to_string(),
+                latency_ms: 45,
+                form: Some(AskFormDoc {
+                    outcome: "answered".to_string(),
+                    lang: Some("en".to_string()),
+                    rows: Vec::new(),
+                    counts: None,
+                    value: Some(AskFormValueDoc {
+                        kind: Some("date".to_string()),
+                        date: Some("2026-03-02".to_string()),
+                        number: None,
+                        text: None,
+                    }),
                 }),
             },
             AskRecord {

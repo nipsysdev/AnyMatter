@@ -133,7 +133,8 @@ pub struct QuestionDoc {
     pub per_repeat_verdicts: Vec<String>,
     /// Stable rationale code from the first scored repeat
     /// (never-answered, no-path-outcome, refusal-form, count-string,
-    /// name-form, org-form, pair-form, recorded, ...).
+    /// name-form, org-form, pair-form, value-form, value_kind_mismatch,
+    /// value_mismatch, list-form, list_mismatch, recorded, ...).
     pub cause: String,
     /// --questions-detail only: the manifest's expected answer JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -158,7 +159,9 @@ pub struct CoverageDoc {
     pub strict: u64,
     pub strict_correct: u64,
     /// Recorded-tier questions: visible in every report, zero score
-    /// weight.
+    /// weight. Since typed values and entity lists moved into the
+    /// graded tier, this bucket is the prose-only answers
+    /// (email yields, record-valued lists, free prose).
     pub recorded: u64,
     pub no_path: u64,
     pub no_match_literal: u64,

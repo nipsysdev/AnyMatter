@@ -276,9 +276,9 @@ pub struct LabelsDoc {
 
 /// The typed answer form the CLI attaches to ask envelopes. Only the
 /// fields scoring reads are mirrored (outcome, lang, rows'
-/// senderDisplay, counts.total); tool, notes, and future additive
-/// fields decode as unknown and drop.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// senderDisplay, counts.total, the typed answer value); tool, notes,
+/// and future additive fields decode as unknown and drop.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AskFormDoc {
     pub outcome: String,
@@ -287,6 +287,20 @@ pub struct AskFormDoc {
     pub lang: Option<String>,
     pub rows: Vec<AskFormRowDoc>,
     pub counts: Option<AskFormCountsDoc>,
+    /// The typed answer value (date/number/text) the form answers
+    /// with — additive; forms stored before the field decode with None.
+    pub value: Option<AskFormValueDoc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskFormValueDoc {
+    /// "date" | "number" | "text"; exactly the matching payload is
+    /// present on a valid envelope.
+    pub kind: Option<String>,
+    pub date: Option<String>,
+    pub number: Option<f64>,
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +316,7 @@ pub struct AskFormCountsDoc {
 }
 
 /// ask_query NEVER sets is_error; failure arrives as `status != "ok"`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AskEnvelope {
     pub schema_version: u32,
@@ -607,6 +621,42 @@ mod tests {
         assert_eq!(form.lang.as_deref(), Some("en"));
         assert_eq!(form.counts.map(|counts| counts.total), Some(5));
         assert!(form.rows.is_empty());
+    }
+
+    /// The typed answer value decodes with its kind and exactly the
+    /// matching payload; forms stored before the field existed decode
+    /// with None.
+    #[test]
+    fn ask_form_value_decodes_per_kind_and_old_forms_stay_formless() {
+        let decode = |value_json: &str| {
+            let envelope: AskEnvelope = serde_json::from_str(&format!(
+                r#"{{"schema_version":1,"answer":"answered","status":"ok",
+                    "form":{{"outcome":"answered","lang":"en","rows":[],
+                            "value":{value_json}}}}}"#
+            ))
+            .unwrap();
+            envelope.form.expect("form decodes").value
+        };
+        let date = decode(r#"{"kind":"date","date":"2026-11-15"}"#).expect("date value");
+        assert_eq!(date.kind.as_deref(), Some("date"));
+        assert_eq!(date.date.as_deref(), Some("2026-11-15"));
+        assert_eq!(date.number, None);
+        assert_eq!(date.text, None);
+        let number = decode(r#"{"kind":"number","number":1450}"#).expect("number value");
+        assert_eq!(number.number, Some(1450.0));
+        let text = decode(r#"{"kind":"text","text":"1,450.00 EUR"}"#).expect("text value");
+        assert_eq!(text.text.as_deref(), Some("1,450.00 EUR"));
+
+        let envelope: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"answered","status":"ok",
+                "form":{"outcome":"answered","lang":"en","rows":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            envelope.form.expect("form decodes").value,
+            None,
+            "pre-value forms decode with None"
+        );
     }
 
     #[test]
