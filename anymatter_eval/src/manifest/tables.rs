@@ -9,7 +9,7 @@ const GENERATOR: &str = "anymatter_eval render";
 /// Readers gate on table presence, not this value: a manifest whose
 /// shape changed is re-rendered from the world, never migrated in
 /// place (see score::truth's MissingMentionsTable).
-const SCHEMA_VERSION: &str = "4";
+const SCHEMA_VERSION: &str = "5";
 
 /// The manifest's full schema, single-sourced: the writer creates these
 /// tables and every fixture that needs a manifest-shaped database
@@ -71,6 +71,14 @@ CREATE TABLE value_tables (
     kind TEXT NOT NULL,
     value TEXT NOT NULL
 );
+CREATE TABLE fact_gold (
+    email_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL
+);
 CREATE TABLE queries (
     id TEXT PRIMARY KEY,
     question TEXT NOT NULL,
@@ -89,7 +97,7 @@ CREATE TABLE meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;
 ";
 
 pub(super) struct Fill {
@@ -130,6 +138,7 @@ pub(super) fn fill(
     insert_traps(conn, world)?;
     insert_email_mentions(conn, world, bodies)?;
     insert_value_tables(conn, world, &thread_ids)?;
+    insert_fact_gold(conn, world, &thread_ids)?;
     let query_count = insert_queries(conn, world)?;
     insert_meta(conn, world, meta, world_hash)?;
     Ok(Fill {
@@ -680,6 +689,67 @@ fn insert_value_tables(
                 table.key,
                 entry.value.kind(),
                 entry.value.canonical()
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+/// Gold fact rows: one per (email, value_ref) pair, resolved to the
+/// value table's exact-position entry. A reference naming a thread
+/// with no table, or a position the table does not carry, is a
+/// derivation defect — refused, never silently dropped. Position-0
+/// statements (the opening email's baseline) carry no value_refs by
+/// the compile rule, so they correctly mint no rows.
+fn insert_fact_gold(
+    conn: &Connection,
+    world: &World,
+    thread_ids: &HashSet<&str>,
+) -> Result<(), ManifestError> {
+    let entries: HashMap<(&str, &str, usize), &crate::schema::TypedValue> = world
+        .value_tables
+        .iter()
+        .flat_map(|table| {
+            table.positions.iter().map(move |entry| {
+                (
+                    (table.thread.as_str(), table.key.as_str(), entry.position),
+                    &entry.value,
+                )
+            })
+        })
+        .collect();
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO fact_gold (email_id, thread_id, position, key, kind, value)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for email in &world.emails {
+        for value_ref in &email.value_refs {
+            if !thread_ids.contains(value_ref.thread.as_str()) {
+                return Err(ManifestError::Dangling {
+                    what: "thread",
+                    id: value_ref.thread.clone(),
+                });
+            }
+            let value = entries
+                .get(&(
+                    value_ref.thread.as_str(),
+                    value_ref.key.as_str(),
+                    value_ref.position,
+                ))
+                .ok_or_else(|| ManifestError::Dangling {
+                    what: "value table entry",
+                    id: format!(
+                        "{}/{}@{}",
+                        value_ref.thread, value_ref.key, value_ref.position
+                    ),
+                })?;
+            stmt.execute(params![
+                email.id,
+                value_ref.thread,
+                value_ref.position as i64,
+                value_ref.key,
+                value.kind(),
+                value.canonical()
             ])?;
         }
     }

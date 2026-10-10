@@ -23,9 +23,9 @@
 //! a closed set of forms (below) to `rule_resolved`; the write
 //! refuses rather than guess on anything else. NOT handled, by
 //! design: bare months without a year except through the until-forms
-//! (which anchor to the message date's year), date ranges, day-month
-//! forms ("14 March"), abbreviated month names, and non-ASCII
-//! apostrophes in "jusqu'en" — richer resolution is the extraction
+//! (which anchor to the message date's year), date ranges, yearless
+//! day-month forms ("14 March"), abbreviated month names, and
+//! non-ASCII apostrophes in "jusqu'en" — richer resolution is the extraction
 //! and correction layers' scope, never the model's.
 //!
 //! POLARITY LAW: polarity is stored exactly as given; detecting
@@ -53,6 +53,18 @@ const ERROR_EVIDENCE: &str = "evidence quote not found in source message";
 const ERROR_DATE: &str = "verbatim date not resolvable";
 const ERROR_READBACK: &str = "fact row missing after insert";
 
+/// The typed-value supersede scope: a new typed value for the same
+/// (entity, kind, predicate) retires earlier live model rows landed
+/// from other messages — latest typed value wins, history kept as
+/// 'superseded' rows with the boundary moved to the new fact's
+/// valid_from.
+const SUPERSEDE_TYPED_ENTITY_SCOPED_SQL: &str = "UPDATE facts
+    SET status = 'superseded', valid_to_unix_ms = ?4
+  WHERE entity_id = ?1 AND kind = ?2 AND predicate = ?3
+    AND source = 'model'
+    AND status IN ('candidate','auto_accepted')
+    AND message_id != ?5";
+
 /// Fact polarity as stored; the caller decides negation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Polarity {
@@ -72,13 +84,18 @@ impl Polarity {
 /// One verified fact bound for the store. `evidence.message_id` is
 /// both the provenance stamp and the message whose body the quote is
 /// re-verified against; `message_date_unix_ms` anchors year-less
-/// until-forms only.
+/// until-forms only. `value_date` (ISO `YYYY-MM-DD`) and
+/// `value_number` (canonical decimal text) are typed by the caller
+/// and stored verbatim; a present typed value turns supersession
+/// entity-scoped for the same key.
 pub(crate) struct VerifiedFactIn<'a> {
     pub(crate) subject_entity_id: Option<i64>,
     pub(crate) subject_address: Option<&'a str>,
     pub(crate) kind: &'a str,
     pub(crate) predicate: &'a str,
     pub(crate) value: &'a str,
+    pub(crate) value_date: Option<&'a str>,
+    pub(crate) value_number: Option<&'a str>,
     pub(crate) polarity: Polarity,
     pub(crate) verbatim_date: Option<&'a str>,
     pub(crate) evidence: EvidenceSpan,
@@ -123,14 +140,27 @@ pub(crate) fn record_verified_fact_tx(
                 input.evidence.message_id
             ],
         )?;
+        if input.value_date.is_some() || input.value_number.is_some() {
+            tx.execute(
+                SUPERSEDE_TYPED_ENTITY_SCOPED_SQL,
+                params![
+                    entity_id,
+                    input.kind,
+                    input.predicate,
+                    valid_from,
+                    input.evidence.message_id
+                ],
+            )?;
+        }
     }
     tx.execute(
         "INSERT INTO facts
             (kind, subject, predicate, value, status, source, model_id,
              extraction_version, message_id, evidence, created_at_unix_ms,
-             entity_id, polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status)
+             entity_id, polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status,
+             value_date, value_number)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10,
-                 ?11, ?12, ?13, ?14, ?15)",
+                 ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             input.kind,
             subject,
@@ -146,7 +176,9 @@ pub(crate) fn record_verified_fact_tx(
             input.polarity.as_str(),
             valid_from,
             valid_to,
-            temporal_status
+            temporal_status,
+            input.value_date,
+            input.value_number
         ],
     )?;
     fact_by_id(tx, tx.last_insert_rowid())?.ok_or_else(|| refused(ERROR_READBACK))
@@ -354,10 +386,44 @@ fn parse_year(token: &str) -> Option<i64> {
     }
 }
 
+fn day_number(token: &str) -> Option<u32> {
+    if (1..=2).contains(&token.len()) && token.chars().all(|c| c.is_ascii_digit()) {
+        token.parse().ok().filter(|day| (1..=31).contains(day))
+    } else {
+        None
+    }
+}
+
+/// Year-bearing day-month tokens: `D Month YYYY` day-first (English
+/// or French month) or `Month D, YYYY` US style (comma required).
+/// The year is part of the form — no anchoring; the day must exist
+/// in its month.
+fn parse_year_bearing_tokens(tokens: &[&str]) -> Option<ParsedDate> {
+    let year = parse_year(tokens[2])?;
+    let month_first = tokens[1]
+        .strip_suffix(',')
+        .and_then(|day_token| month_index(tokens[0]).zip(day_number(day_token)));
+    let (month, day) = match month_first {
+        Some(pair) => pair,
+        None => (month_index(tokens[1])?, day_number(tokens[0])?),
+    };
+    if day > days_in_month(year, month) {
+        return None;
+    }
+    Some(ParsedDate {
+        year,
+        month,
+        day,
+        month_precision: false,
+    })
+}
+
 /// The closed set of date forms, on already-lowercased trimmed text:
 /// strict zero-padded `YYYY-MM-DD` / `YYYY-MM`, `<month> <year>`
-/// with full English or French month names, or — for until-forms
-/// only — a bare month name anchored to `anchor_year`.
+/// with full English or French month names, year-bearing `D Month
+/// YYYY` / `D mois YYYY` day-first and `Month D, YYYY` (comma
+/// required), or — for until-forms only — a bare month name anchored
+/// to `anchor_year`.
 fn parse_date_form(text: &str, anchor_year: i64, allow_bare_month: bool) -> Option<ParsedDate> {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     if tokens.len() == 2 {
@@ -378,6 +444,11 @@ fn parse_date_form(text: &str, anchor_year: i64, allow_bare_month: bool) -> Opti
             day: 1,
             month_precision: true,
         });
+    }
+    if tokens.len() == 3 {
+        if let Some(parsed) = parse_year_bearing_tokens(&tokens) {
+            return Some(parsed);
+        }
     }
     let parts: Vec<&str> = text.split('-').collect();
     if (parts.len() == 2 || parts.len() == 3)
@@ -410,6 +481,21 @@ fn parse_date_form(text: &str, anchor_year: i64, allow_bare_month: bool) -> Opti
         });
     }
     None
+}
+
+/// The typed-facts pass's date-typing seam: day-precision ISO
+/// `YYYY-MM-DD` from a year-bearing form (`D Month YYYY`, `Month D,
+/// YYYY`, strict `YYYY-MM-DD`). Yearless forms — month+year, weekday
+/// names — refuse, so precision-over-recall holds at the caller.
+pub(crate) fn typed_value_date(text: &str) -> Option<String> {
+    let parsed = parse_date_form(&text.trim().to_lowercase(), 0, false)?;
+    if parsed.month_precision {
+        return None;
+    }
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        parsed.year, parsed.month, parsed.day
+    ))
 }
 
 /// The resolved validity window of one verbatim date.
@@ -516,6 +602,8 @@ mod tests {
             kind: "role",
             predicate: "project_role",
             value: "project-lead",
+            value_date: None,
+            value_number: None,
             polarity: Polarity::Positive,
             verbatim_date: None,
             evidence: EvidenceSpan {
@@ -612,6 +700,121 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
+    /// Typed values land verbatim in their own columns beside the
+    /// text value; the row reads back with both.
+    #[test]
+    fn typed_values_store_on_the_fact_row() {
+        let (k, _, _) = book_with_body("vfact-typed-store");
+        k.store
+            .with_conn(|conn| {
+                let mut input = verified("project lead   from April", FactSource::Model);
+                input.kind = "promise";
+                input.predicate = "report_delivery";
+                input.value = "the draft will be delivered";
+                input.value_date = Some("2026-05-08");
+                input.value_number = Some("1840.00");
+                let outcome = record_verified_fact(conn, &input, 5_000, 6_000).unwrap();
+                let stored: (Option<String>, Option<String>) = conn
+                    .query_row(
+                        "SELECT value_date, value_number FROM facts WHERE id = ?1",
+                        params![outcome.id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    stored,
+                    (Some("2026-05-08".to_string()), Some("1840.00".to_string()))
+                );
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The evidence gate runs ahead of typed writes: a typed fact
+    /// whose quote misses refuses with the fixed string and no row.
+    #[test]
+    fn typed_fact_with_missing_evidence_refuses_and_writes_nothing() {
+        let (k, _, _) = book_with_body("vfact-typed-evidence");
+        k.store
+            .with_conn(|conn| {
+                let mut miss = verified("project lead from Decembuary", FactSource::Model);
+                miss.value_date = Some("2026-05-08");
+                miss.value_number = Some("1840.00");
+                let error = match record_verified_fact(conn, &miss, 5_000, 6_000) {
+                    Err(rusqlite::Error::InvalidParameterName(msg)) => msg,
+                    other => panic!("unexpected outcome: {other:?}"),
+                };
+                assert_eq!(error, ERROR_EVIDENCE);
+                assert_eq!(count(conn, "facts"), 0);
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Typed supersession: the same (entity, kind, predicate) typed
+    /// on a later message moves the validity boundary to the new
+    /// fact's valid_from and retires the earlier row as 'superseded';
+    /// both rows are kept.
+    #[test]
+    fn typed_supersession_moves_the_boundary_and_keeps_history() {
+        let (k, _, _) = book_with_body("vfact-typed-supersede");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 11,
+                        message_id: 1002,
+                        sender: Some("alice@halcyon.com"),
+                        date: 200,
+                        ..Default::default()
+                    },
+                );
+                conn.execute(
+                    "UPDATE messages SET body_text = ?1, body_state = 'ready'
+                      WHERE mail_rowid = 11",
+                    params!["The draft will be delivered by 8 May 2026."],
+                )
+                .unwrap();
+
+                let mut earlier_input = verified("project lead   from April", FactSource::Model);
+                earlier_input.kind = "deadline";
+                earlier_input.predicate = "report_delivery";
+                earlier_input.value = "30 April 2026";
+                earlier_input.value_date = Some("2026-04-30");
+                earlier_input.verbatim_date = Some("30 April 2026");
+                let earlier = record_verified_fact(conn, &earlier_input, 5_000, 6_000).unwrap();
+                assert_eq!(earlier.valid_from_unix_ms, Some(1_777_507_200_000));
+
+                let mut later_input = verified("delivered by 8 May 2026", FactSource::Model);
+                later_input.evidence = EvidenceSpan {
+                    message_id: 1002,
+                    span: "delivered by 8 May 2026".to_string(),
+                };
+                later_input.kind = "deadline";
+                later_input.predicate = "report_delivery";
+                later_input.value = "8 May 2026";
+                later_input.value_date = Some("2026-05-08");
+                later_input.verbatim_date = Some("8 May 2026");
+                let later = record_verified_fact(conn, &later_input, 5_000, 7_000).unwrap();
+
+                let earlier_row = fact_by_id(conn, earlier.id).unwrap().unwrap();
+                assert_eq!(earlier_row.status.as_str(), "superseded");
+                assert_eq!(earlier_row.valid_to_unix_ms, Some(1_778_198_400_000));
+
+                let later_row = fact_by_id(conn, later.id).unwrap().unwrap();
+                assert_eq!(later_row.status.as_str(), "auto_accepted");
+                assert_eq!(later_row.valid_from_unix_ms, Some(1_778_198_400_000));
+                assert_eq!(later_row.valid_to_unix_ms, None);
+                assert_eq!(count(conn, "facts"), 2, "history kept");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
     /// The temporal law's unscoped invariant: no verbatim date, NULL
     /// windows, `unscoped` — never the message date, never `now`.
     #[test]
@@ -650,6 +853,11 @@ mod tests {
             ("2027-03", Some(1_803_859_200_000), None),
             ("March 2027", Some(1_803_859_200_000), None),
             ("mars 2027", Some(1_803_859_200_000), None),
+            ("14 March 2027", Some(1_804_982_400_000), None),
+            ("8 may 2026", Some(1_778_198_400_000), None),
+            ("31 december 2023", Some(1_703_980_800_000), None),
+            ("10 avril 2025", Some(1_744_243_200_000), None),
+            ("may 8, 2026", Some(1_778_198_400_000), None),
             ("until March 2027", None, Some(1_806_537_599_999)),
             ("jusqu'en mars 2027", None, Some(1_806_537_599_999)),
             // A bare until-month anchors its year to the message date.
@@ -664,10 +872,12 @@ mod tests {
         }
         for unresolvable in [
             "March",
-            "14 March 2027",
+            "14 March",
             "Mar 2027",
             "2027-3",
             "spring 2027",
+            "31 February 2026",
+            "may 8 2026",
             "",
         ] {
             assert!(

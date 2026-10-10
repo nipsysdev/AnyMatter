@@ -28,10 +28,12 @@ use std::str::FromStr;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod amount;
 pub(crate) mod extraction;
 pub(crate) mod lang;
 pub(crate) mod layer0;
 pub(crate) mod layer1;
+pub(crate) mod typed;
 
 /// Statuses a user decision may land on; the rest belong to the
 /// extraction pipeline.
@@ -1530,7 +1532,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            26
+            27
         );
         assert!(conn
             .execute(

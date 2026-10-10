@@ -34,6 +34,9 @@ use crate::store::facts::extraction::{
     EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError, LlmOk};
+use crate::store::facts::typed::{
+    call_typed_facts_llm, typed_facts_tick, TypedFactsTelemetry, TypedTickOutcome,
+};
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_counts, filing_tick, FilingOutcome};
 use crate::store::{now_unix_ms, Store};
@@ -89,6 +92,16 @@ pub struct PipelineEmbeddingsState {
     pub embedded: u64,
     pub skipped_no_model: bool,
     pub elapsed_ms: u64,
+}
+
+/// Additive (typed-facts stage): counts from the typed-facts sweep.
+/// JSON from builds before the stage decodes with zeros.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PipelineTypedFactsState {
+    pub stamped: u64,
+    pub terminal_failed: u64,
+    pub retryable: u64,
 }
 
 /// The drain phase currently running, as surfaced in
@@ -151,6 +164,10 @@ pub struct PipelineState {
     /// JSON from builds before the stage decodes with zeros.
     #[serde(default)]
     pub embeddings: PipelineEmbeddingsState,
+    /// Additive (typed-facts stage): counts from the typed-facts
+    /// sweep. JSON from builds before the stage decodes with zeros.
+    #[serde(default)]
+    pub typed_facts: PipelineTypedFactsState,
     /// Additive (progress batch): the drain phase currently running.
     /// JSON from builds before the batch decodes with null.
     #[serde(default)]
@@ -516,7 +533,7 @@ impl PipelineRunner {
     }
 
     /// Start a drain run. Counts reset per run; a still-live worker
-    /// from a previous run rejects the call. Both LLMs and the
+    /// from a previous run rejects the call. All three LLMs and the
     /// embedder are injected so tests drain with fakes. `ask_door`
     /// wires the cross-process ask lock: Some(door) makes each tick
     /// pause while any ask holds the door's lock, None runs
@@ -525,6 +542,7 @@ impl PipelineRunner {
         &self,
         model_id: Option<String>,
         llm: Box<PipelineLlm>,
+        typed_llm: Box<PipelineLlm>,
         filing_llm: Box<PipelineFilingLlm>,
         embedder: EmbedderPlan,
         ask_door: Option<FrontDoor>,
@@ -548,7 +566,8 @@ impl PipelineRunner {
         let stop = self.stop.clone();
         *worker = Some(thread::spawn(move || {
             drain(
-                store, state, phase_run, stop, model_id, llm, filing_llm, embedder, ask_door,
+                store, state, phase_run, stop, model_id, llm, typed_llm, filing_llm, embedder,
+                ask_door,
             )
         }));
         Ok(())
@@ -556,8 +575,9 @@ impl PipelineRunner {
 
     /// Start a drain run against the real model endpoint: builds the
     /// non-streaming complete_with_messages network LLMs (extraction +
-    /// filing) and resolves the embedder from the env contract, then
-    /// defers to [`start`]. This is the CLI-facing entry point.
+    /// typed facts + filing) and resolves the embedder from the env
+    /// contract, then defers to [`start`]. This is the CLI-facing
+    /// entry point.
     pub fn start_network(&self, base_url: &str, model: &str) -> Result<(), &'static str> {
         // The ask lock only coordinates consumers of a shared sidecar;
         // an external endpoint is someone else's server and runs
@@ -567,6 +587,7 @@ impl PipelineRunner {
         self.start(
             Some(model.to_string()),
             network_llm(base_url.to_string(), model.to_string()),
+            network_typed_llm(base_url.to_string(), model.to_string()),
             network_filing_llm(base_url.to_string(), model.to_string()),
             EmbedderPlan::EnvResolved,
             ask_door,
@@ -629,6 +650,7 @@ fn drain(
     stop: Arc<AtomicBool>,
     model_id: Option<String>,
     mut llm: Box<PipelineLlm>,
+    mut typed_llm: Box<PipelineLlm>,
     mut filing_llm: Box<PipelineFilingLlm>,
     embedder: EmbedderPlan,
     ask_door: Option<FrontDoor>,
@@ -735,6 +757,21 @@ fn drain(
         // true.
         report.end();
         if !stop.load(Ordering::Acquire) {
+            // The typed-facts sweep mirrors the extraction tick under
+            // the same guards; it runs to its own idle before filing,
+            // which prefers settled bodies either way.
+            if !drain_typed_facts(
+                &store,
+                &state,
+                &stop,
+                model_id.as_deref(),
+                &mut typed_llm,
+                ask_door.as_ref(),
+            ) {
+                break 'drain;
+            }
+        }
+        if !stop.load(Ordering::Acquire) {
             drain_filing(
                 &store,
                 &state,
@@ -760,6 +797,108 @@ fn ask_priority_blocks(ask_door: Option<&FrontDoor>) -> bool {
         Some(door) => !extraction_may_proceed(door),
         None => false,
     }
+}
+
+/// The typed-facts sweep: one message per tick until idle, under the
+/// extraction phase's guards (cross-process ask lock, busy claim,
+/// per-tick panic containment) and its own transport-streak budget.
+/// Returns false when the drain must stop (streak tripped, store
+/// error, panic) — state carries the fixed error code.
+fn drain_typed_facts(
+    store: &Store,
+    state: &Arc<Mutex<PipelineState>>,
+    stop: &AtomicBool,
+    model_id: Option<&str>,
+    typed_llm: &mut Box<PipelineLlm>,
+    ask_door: Option<&FrontDoor>,
+) -> bool {
+    let mut telemetry = TypedFactsTelemetry::default();
+    let mut transport_streak = 0u32;
+    while !stop.load(Ordering::Acquire) {
+        if ask_priority_blocks(ask_door) {
+            thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+            continue;
+        }
+        let _busy = if let Some(door) = ask_door {
+            match BusyClaim::try_claim(door) {
+                Some(claim) => Some(claim),
+                None => {
+                    thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        // Re-check the ask guards inside the claim so a just-arrived
+        // ask never races the server slot against this tick.
+        if ask_priority_blocks(ask_door) {
+            drop(_busy);
+            thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
+            continue;
+        }
+        // SAFETY: same per-tick containment contract — a panicked tick
+        // committed nothing and the next tick re-claims the same
+        // message.
+        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            typed_facts_tick(
+                store,
+                model_id,
+                &mut **typed_llm,
+                &mut telemetry,
+                now_unix_ms(),
+            )
+        }));
+        let outcome = match tick {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => {
+                finish(state, Some("pipeline store error"));
+                return false;
+            }
+            Err(_) => {
+                finish(state, Some("pipeline panic"));
+                return false;
+            }
+        };
+        {
+            let mut g = state.lock().unwrap();
+            match outcome {
+                TypedTickOutcome::Stamped => {
+                    g.typed_facts.stamped += 1;
+                    transport_streak = 0;
+                }
+                TypedTickOutcome::TerminalLength | TypedTickOutcome::TerminalParse => {
+                    g.typed_facts.terminal_failed += 1;
+                    transport_streak = 0;
+                }
+                TypedTickOutcome::TransportTerminal => {
+                    g.typed_facts.terminal_failed += 1;
+                    transport_streak += 1;
+                }
+                TypedTickOutcome::Retryable => {
+                    g.typed_facts.retryable += 1;
+                    transport_streak += 1;
+                }
+                TypedTickOutcome::Idle => break,
+            }
+            if transport_streak >= TRANSPORT_STREAK_LIMIT {
+                g.last_error = Some("pipeline endpoint unavailable".to_string());
+                g.running = false;
+                drop(g);
+                eprintln!(
+                    "[anymatter:cli] typed facts telemetry ({})",
+                    telemetry.line()
+                );
+                return false;
+            }
+        }
+    }
+    // Counts only — safe under the PII rule.
+    eprintln!(
+        "[anymatter:cli] typed facts telemetry ({})",
+        telemetry.line()
+    );
+    true
 }
 
 /// Phase two: the filing drain. Filing prefers settled bodies, so it
@@ -1059,6 +1198,14 @@ pub(crate) fn network_filing_llm(base_url: String, model: String) -> Box<Pipelin
     Box::new(move |request| call_filing_llm(&agent, &base_url, &model, request))
 }
 
+pub(crate) fn network_typed_llm(base_url: String, model: String) -> Box<PipelineLlm> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(EXTRACTION_READ_TIMEOUT)
+        .build();
+    Box::new(move |input, retry| call_typed_facts_llm(&agent, &base_url, &model, input, retry))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1075,6 +1222,15 @@ mod tests {
 
     fn filing_fake() -> Box<PipelineFilingLlm> {
         Box::new(|_| Ok(FILING_CREATE.to_string()))
+    }
+
+    /// The typed sweep in a drain test's crafted store has nothing
+    /// claimable (no KB book, so no sender resolves) — the fake must
+    /// never fire. Tests that DO drive the typed pass build their own.
+    fn typed_idle_fake() -> Box<PipelineLlm> {
+        Box::new(|_, _: Option<&str>| -> Result<LlmOk, LlmCallError> {
+            panic!("the typed sweep must find nothing claimable in this store")
+        })
     }
 
     fn injected_fake() -> EmbedderPlan {
@@ -1106,6 +1262,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -1191,6 +1348,7 @@ mod tests {
                     }
                     Ok(llm_ok(GOOD_JSON))
                 }),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 Some(door.clone()),
@@ -1291,6 +1449,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 Box::new(move |_| {
                     *counting.lock().unwrap() += 1;
                     match order.fetch_add(1, Ordering::SeqCst) {
@@ -1381,6 +1540,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -1418,6 +1578,7 @@ mod tests {
                     extraction_calls.lock().unwrap().push("extraction");
                     Ok(llm_ok(GOOD_JSON))
                 }),
+                typed_idle_fake(),
                 Box::new(move |_| {
                     filing_calls.lock().unwrap().push("filing");
                     Ok(FILING_CREATE.to_string())
@@ -1858,6 +2019,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(25));
                     Ok(llm_ok(GOOD_JSON))
                 }),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -1957,6 +2119,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2000,6 +2163,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 EmbedderPlan::EnvResolved,
                 None,
@@ -2049,6 +2213,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 EmbedderPlan::Injected(Box::new(FailingEmbedder)),
                 None,
@@ -2067,6 +2232,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2100,6 +2266,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2144,6 +2311,7 @@ mod tests {
             .start(
                 Some("test-model".to_string()),
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2179,6 +2347,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(800));
                     Ok(llm_ok(GOOD_JSON))
                 }),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2216,6 +2385,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(20));
                     Ok(llm_ok(GOOD_JSON))
                 }),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2241,6 +2411,7 @@ mod tests {
             .start(
                 None,
                 Box::new(|_, _| Err(LlmCallError::Retryable)),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2274,6 +2445,7 @@ mod tests {
             .start(
                 None,
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 Box::new(|_| Err(LlmCallError::Retryable)),
                 injected_fake(),
                 None,
@@ -2301,6 +2473,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(20));
                     Ok(llm_ok(GOOD_JSON))
                 }),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2310,6 +2483,7 @@ mod tests {
             .start(
                 None,
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,
@@ -2321,6 +2495,7 @@ mod tests {
             .start(
                 None,
                 Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
                 filing_fake(),
                 injected_fake(),
                 None,

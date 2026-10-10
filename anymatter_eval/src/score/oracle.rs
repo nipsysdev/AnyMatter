@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::model;
+use crate::generate::{bare_month_day_forms, prose_dates};
 
 /// Perfect predictions derived from the truth itself — the scorer's
 /// self-test input: every card line must score perfect against it.
@@ -127,13 +128,134 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
         })
         .collect();
 
+    let mut facts = Vec::new();
+    for row in &truth.fact_gold.rows {
+        let Some(kind) = &row.kind else {
+            continue;
+        };
+        let message = match rfc_of.get(row.email_id.as_str()) {
+            Some(rfc) => (*rfc).to_string(),
+            None => continue,
+        };
+        let evidence = match truth.fact_gold.bodies.get(row.email_id.as_str()) {
+            Some(body) => vec![evidence_window(body, &row.gold)],
+            None => vec![gold_surface_form(&row.gold)],
+        };
+        let (value, value_date, value_number) = match &row.gold {
+            model::TypedGold::Date(day) => (day.clone(), Some(day.clone()), None),
+            model::TypedGold::Number(number) => (
+                canonical_number(*number),
+                None,
+                Some(canonical_number(*number)),
+            ),
+            model::TypedGold::Text(text) => (text.clone(), None, None),
+        };
+        facts.push(model::PredictedFact {
+            message,
+            kind: kind.clone(),
+            value,
+            value_date,
+            value_number,
+            evidence,
+        });
+    }
+
     model::Predictions {
         messages,
         mentions,
         matters,
         resolutions: Some(resolutions),
         asks,
+        facts,
     }
+}
+
+/// The typed value's canonical text: integral numbers without a
+/// trailing `.0`, dates ISO, text verbatim.
+fn canonical_number(number: f64) -> String {
+    if number.is_finite() && number.fract() == 0.0 && number.abs() < 1e15 {
+        format!("{}", number as i64)
+    } else {
+        format!("{number}")
+    }
+}
+
+/// The surface forms the corpus bodies render a gold value with:
+/// prose/bare/ISO date forms, the canonical number, the verbatim text.
+fn gold_surface_candidates(gold: &model::TypedGold) -> Vec<String> {
+    match gold {
+        model::TypedGold::Date(day) => {
+            let mut forms = Vec::new();
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+                forms.extend(prose_dates(date));
+                forms.extend(bare_month_day_forms(date));
+            }
+            forms.push(day.clone());
+            forms
+        }
+        model::TypedGold::Number(number) => vec![canonical_number(*number)],
+        model::TypedGold::Text(text) => vec![text.clone()],
+    }
+}
+
+fn gold_surface_form(gold: &model::TypedGold) -> String {
+    gold_surface_candidates(gold)
+        .first()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// A verbatim substring window of `body` containing the value's
+/// surface form: the longest candidate form found (prose date before
+/// bare month-day), ±40 characters. The token-sequence fallback walks
+/// the value's words longest-first so a differently-worded rendering
+/// still pins a window; a value with no findable anchor degrades to
+/// the body's first 80 characters — still a real body substring.
+fn evidence_window(body: &str, gold: &model::TypedGold) -> String {
+    for needle in &gold_surface_candidates(gold) {
+        if needle.is_empty() {
+            continue;
+        }
+        if let Some(start) = body.find(needle.as_str()) {
+            return window_around(body, start, needle.len());
+        }
+    }
+    let surface = gold_surface_form(gold);
+    let mut tokens: Vec<&str> = surface.split_whitespace().collect();
+    tokens.sort_unstable_by_key(|token| std::cmp::Reverse(token.chars().count()));
+    for token in tokens {
+        if token.chars().count() < 3 {
+            continue;
+        }
+        if let Some(start) = body.find(token) {
+            return window_around(body, start, token.len());
+        }
+    }
+    let end = body
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= 80)
+        .last()
+        .unwrap_or(body.len());
+    body[..end].to_string()
+}
+
+fn window_around(body: &str, start: usize, needle_len: usize) -> String {
+    let begin = start.saturating_sub(40);
+    let begin = body
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= begin)
+        .last()
+        .unwrap_or(0);
+    let end = (start + needle_len + 40).min(body.len());
+    let end = body
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= end)
+        .last()
+        .unwrap_or(body.len());
+    body[begin..end].to_string()
 }
 
 fn refusal_answer(
@@ -284,7 +406,7 @@ mod tests {
     use super::*;
     use crate::score::dims;
     use crate::score::metrics::{adjusted_mutual_information, adjusted_rand_index};
-    use std::collections::HashSet;
+    use std::collections::{BTreeMap, HashSet};
 
     const DOMAIN: &str = "oracle.test";
 
@@ -419,6 +541,7 @@ mod tests {
                 },
                 model::TruthQuery::from_answer("q-prose".to_string(), false, None),
             ],
+            fact_gold: model::FactGold::default(),
         }
     }
 
@@ -705,6 +828,106 @@ mod tests {
         assert_eq!(detail.expected, 10);
         assert_eq!(detail.missed, [model::normalize_name(&gold[9])]);
         assert_eq!(detail.invented, ["stranger person"]);
+    }
+
+    /// Fact gold mints a perfect fact set: typed values equal to gold,
+    /// evidence windows that are real body substrings, one fact per
+    /// graded gold row — the facts card must hit perfect on it.
+    #[test]
+    fn fact_gold_oracle_is_perfect() {
+        let mut truth = fixture();
+        truth.fact_gold = model::FactGold {
+            rows: vec![
+                model::TruthFactGold {
+                    email_id: "e1".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 2,
+                    key: "deadline".to_string(),
+                    kind: Some("deadline".to_string()),
+                    gold: model::TypedGold::Date("2026-02-03".to_string()),
+                },
+                model::TruthFactGold {
+                    email_id: "e1".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 1,
+                    key: "balance".to_string(),
+                    kind: Some("amount".to_string()),
+                    gold: model::TypedGold::Number(490.0),
+                },
+                model::TruthFactGold {
+                    email_id: "e2".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 1,
+                    key: "promise".to_string(),
+                    kind: Some("promise".to_string()),
+                    gold: model::TypedGold::Text(
+                        "the launch will move to Friday".to_string(),
+                    ),
+                },
+                model::TruthFactGold {
+                    email_id: "e2".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 2,
+                    key: "status".to_string(),
+                    kind: Some("status".to_string()),
+                    gold: model::TypedGold::Text("design approved".to_string()),
+                },
+                model::TruthFactGold {
+                    email_id: "e1".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 0,
+                    key: "account".to_string(),
+                    kind: None,
+                    gold: model::TypedGold::Text("NL-04412".to_string()),
+                },
+            ],
+            bodies: BTreeMap::from([
+                (
+                    "e1".to_string(),
+                    "Hi,\n\nThe balance on your account is 490 and the first draft is due 3 February 2026.\n\nBye".to_string(),
+                ),
+                (
+                    "e2".to_string(),
+                    "Hello,\n\nThe launch will move to Friday once design approved lands.\n\nBye".to_string(),
+                ),
+            ]),
+        };
+
+        let predictions = truth_as_predictions(&truth);
+        assert_eq!(
+            predictions.facts.len(),
+            4,
+            "the unmapped account row mints nothing"
+        );
+        let deadline = &predictions.facts[0];
+        assert_eq!(deadline.kind, "deadline");
+        assert_eq!(deadline.value_date.as_deref(), Some("2026-02-03"));
+        assert!(
+            truth.fact_gold.bodies["e1"].contains(deadline.evidence[0].as_str()),
+            "the evidence window is a verbatim body substring"
+        );
+        assert!(deadline.evidence[0].contains("3 February 2026"));
+
+        let card = dims::score(&predictions, &truth);
+        let facts = &card.facts;
+        assert!(!facts.dash);
+        for (name, line) in [
+            ("deadline", &facts.deadline),
+            ("amount", &facts.amount),
+            ("promise", &facts.promise),
+            ("status", &facts.status),
+        ] {
+            assert_eq!(line.gold, 1, "{name}");
+            assert_eq!(line.recall_hits, 1, "{name}");
+            assert_eq!(line.exact_value, 1, "{name}");
+            assert_eq!(line.evidence_ok, 1, "{name}");
+            assert_eq!(
+                line.recall_miss + line.structure + line.value_miss + line.evidence_miss,
+                0,
+                "{name}"
+            );
+        }
+        assert_eq!(facts.extraneous, 0);
     }
 
     #[test]

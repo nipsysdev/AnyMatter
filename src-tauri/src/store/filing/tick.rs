@@ -609,6 +609,8 @@ fn write_filed(
                 kind: "entity_mention",
                 predicate: &observation.kind,
                 value: &observation.value,
+                value_date: None,
+                value_number: None,
                 polarity: Polarity::Positive,
                 verbatim_date: None,
                 evidence: EvidenceSpan {

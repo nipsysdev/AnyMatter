@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::facts::layer0::LAYER0_VERSION;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
+use crate::store::facts::typed::TYPED_FACTS_VERSION;
 use crate::store::occasions::list_occasion_tags;
 use crate::store::sync::MIRROR_DERIVATION_VERSION;
 use crate::store::Store;
@@ -25,6 +26,9 @@ pub struct Versions {
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
     pub mirror_derivation_version: u64,
+    /// Stamp of the typed-facts sweep; older payloads decode with 0.
+    #[serde(default)]
+    pub typed_facts: u64,
 }
 
 impl Versions {
@@ -34,6 +38,7 @@ impl Versions {
             layer0_version: LAYER0_VERSION,
             bodies_derivation_version: BODIES_DERIVATION_VERSION,
             mirror_derivation_version: MIRROR_DERIVATION_VERSION,
+            typed_facts: TYPED_FACTS_VERSION,
         }
     }
 }
@@ -85,6 +90,13 @@ pub struct FactLabel {
     pub message_id: Option<i64>,
     pub evidence: Option<serde_json::Value>,
     pub created_at_unix_ms: i64,
+    /// Additive typed payloads (deadline → ISO date, amount →
+    /// canonical decimal text); facts predating the columns
+    /// serialize null and decode as None.
+    #[serde(default)]
+    pub value_date: Option<String>,
+    #[serde(default)]
+    pub value_number: Option<String>,
 }
 
 /// One KB person-book entry: a person or a shared mailbox with its
@@ -175,7 +187,8 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
 
     let mut facts_stmt = conn.prepare(
         "SELECT kind, subject, predicate, value, status, source, model_id,
-                extraction_version, message_id, evidence, created_at_unix_ms
+                extraction_version, message_id, evidence, created_at_unix_ms,
+                value_date, value_number
            FROM facts ORDER BY id",
     )?;
     let facts = facts_stmt
@@ -196,6 +209,8 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
                 message_id: row.get(8)?,
                 evidence,
                 created_at_unix_ms: row.get(10)?,
+                value_date: row.get(11)?,
+                value_number: row.get(12)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -359,10 +374,13 @@ mod tests {
     use super::*;
     use crate::import::testdata::two_message_mbox;
     use crate::import::{import_mbox_bytes, MailboxKind};
-    use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactStatus};
+    use crate::store::facts::{record_aggregate_facts, EvidenceSpan, Fact, FactSource, FactStatus};
+    use crate::store::kb::facts::{record_verified_fact, Polarity, VerifiedFactIn};
+    use crate::store::kb::rebuild_kb;
     use crate::store::ledger::{set_classification, ClassificationKind, ClassificationSource};
     use crate::store::occasions::create_occasion_tag;
     use crate::store::testutil::scratch;
+    use crate::store::testutil::{crafted, ready_row};
     use std::path::PathBuf;
 
     fn labeled_store(tag: &str) -> (Store, PathBuf) {
@@ -435,6 +453,7 @@ mod tests {
                 layer0_version: LAYER0_VERSION,
                 bodies_derivation_version: BODIES_DERIVATION_VERSION,
                 mirror_derivation_version: MIRROR_DERIVATION_VERSION,
+                typed_facts: TYPED_FACTS_VERSION,
             }
         );
 
@@ -507,6 +526,121 @@ mod tests {
         assert_eq!(
             fact.evidence,
             Some(serde_json::json!([{ "message_id": 1, "span": "Ann One" }]))
+        );
+        assert_eq!(fact.value_date, None, "legacy facts carry no typed value");
+        assert_eq!(fact.value_number, None);
+        let fact_json = &serde_json::to_value(&doc).unwrap()["facts"][0];
+        assert!(
+            fact_json.as_object().unwrap().contains_key("value_date"),
+            "typed fields serialize present-as-null, never skipped"
+        );
+        assert_eq!(fact_json["value_date"], serde_json::Value::Null);
+        assert_eq!(fact_json["value_number"], serde_json::Value::Null);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stored typed fact rides the wire: the deadline's ISO date and
+    /// the amount's canonical decimal surface as value_date /
+    /// value_number, the versions block carries the typed-facts stamp,
+    /// and the schema_version stays untouched.
+    #[test]
+    fn snapshot_surfaces_typed_fact_values_additively() {
+        let (store, dir) = crafted("labels-typed-facts");
+        ready_row(
+            &store,
+            1,
+            101,
+            "The annual-report draft will be delivered by 8 May 2026. \
+             The outstanding balance is $1,840.00.",
+        );
+        store
+            .with_conn(|conn| rebuild_kb(conn, 1_000))
+            .unwrap()
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                record_verified_fact(
+                    conn,
+                    &VerifiedFactIn {
+                        subject_entity_id: None,
+                        subject_address: Some("someone@example.test"),
+                        kind: "deadline",
+                        predicate: "annual-report.delivery-date",
+                        value: "8 May 2026",
+                        value_date: Some("2026-05-08"),
+                        value_number: None,
+                        polarity: Polarity::Positive,
+                        verbatim_date: Some("8 May 2026"),
+                        evidence: EvidenceSpan {
+                            message_id: 101,
+                            span: "by 8 May 2026".to_string(),
+                        },
+                        source: FactSource::Model,
+                        model_id: Some("test-model"),
+                    },
+                    0,
+                    2_000,
+                )
+                .unwrap();
+                record_verified_fact(
+                    conn,
+                    &VerifiedFactIn {
+                        subject_entity_id: None,
+                        subject_address: Some("someone@example.test"),
+                        kind: "amount",
+                        predicate: "account.balance",
+                        value: "USD 1840.00",
+                        value_date: None,
+                        value_number: Some("1840.00"),
+                        polarity: Polarity::Positive,
+                        verbatim_date: None,
+                        evidence: EvidenceSpan {
+                            message_id: 101,
+                            span: "$1,840.00".to_string(),
+                        },
+                        source: FactSource::Model,
+                        model_id: Some("test-model"),
+                    },
+                    0,
+                    2_100,
+                )
+                .unwrap();
+                Ok::<_, rusqlite::Error>(())
+            })
+            .unwrap()
+            .unwrap();
+
+        let doc = eval_labels_snapshot(&store).unwrap();
+        assert_eq!(doc.schema_version, 1, "additive fields never bump it");
+        assert_eq!(
+            doc.versions.typed_facts, TYPED_FACTS_VERSION,
+            "the versions block carries the typed-facts stamp"
+        );
+
+        assert_eq!(doc.facts.len(), 2);
+        let deadline = doc.facts.iter().find(|f| f.kind == "deadline").unwrap();
+        assert_eq!(
+            deadline.value_date.as_deref(),
+            Some("2026-05-08"),
+            "the ISO date rides through"
+        );
+        assert_eq!(deadline.value_number, None);
+        let amount = doc.facts.iter().find(|f| f.kind == "amount").unwrap();
+        assert_eq!(
+            amount.value_number.as_deref(),
+            Some("1840.00"),
+            "the canonical decimal rides through"
+        );
+        assert_eq!(amount.value_date, None);
+
+        let json = serde_json::to_value(&doc).unwrap();
+        assert_eq!(
+            json["facts"][0]["value_date"],
+            serde_json::json!("2026-05-08")
+        );
+        assert_eq!(
+            json["facts"][1]["value_number"],
+            serde_json::json!("1840.00")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

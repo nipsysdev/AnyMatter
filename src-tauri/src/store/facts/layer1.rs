@@ -17,7 +17,7 @@ use std::fmt;
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::mlx::json::{parse_model_json, LadderRung};
+use crate::mlx::json::{parse_model_json, strip_markdown_fences, strip_think_spans, LadderRung};
 use crate::store::facts::{EvidenceSpan, Fact, FactStatus};
 use crate::store::ledger::{GESTURE_CATEGORIES, TYPE_CATEGORIES};
 
@@ -693,6 +693,277 @@ impl ExtractionTelemetry {
             self.finish_unrecognized
         )
     }
+}
+
+// ---- typed facts (story: typed facts at ingest) ----
+
+pub(crate) const TYPED_KIND_DEADLINE: &str = "deadline";
+pub(crate) const TYPED_KIND_AMOUNT: &str = "amount";
+pub(crate) const TYPED_KIND_PROMISE: &str = "promise";
+pub(crate) const TYPED_KIND_STATUS: &str = "status";
+pub(crate) const TYPED_KINDS: [&str; 4] = [
+    TYPED_KIND_DEADLINE,
+    TYPED_KIND_AMOUNT,
+    TYPED_KIND_PROMISE,
+    TYPED_KIND_STATUS,
+];
+
+/// The typed pass's own generation budget: one array of four-field
+/// candidates runs longer than layer1's single object.
+pub(crate) const TYPED_FACTS_MAX_TOKENS: u32 = 768;
+pub(crate) const TYPED_FACTS_TEMPERATURE: f32 = 0.0;
+
+const TYPED_SPAN_CAP: usize = 500;
+const TYPED_VALUE_TEXT_CAP: usize = 200;
+
+const TYPED_SYSTEM_PROMPT: &str = "\
+You extract typed facts from one email message. Reply with a single JSON array (possibly empty) of objects of exactly this shape:
+
+[{\"kind\": \"deadline\", \"subject\": \"statement\", \"predicate\": \"balance\", \"span\": \"Your April statement shows a remaining balance of $1,840.00.\", \"value_text\": \"$1,840.00\"}]
+
+Field semantics:
+- kind: one of \"deadline\", \"amount\", \"promise\", \"status\". deadline = the message states WHEN something is due or will happen, as a full date with its year. amount = a money figure the message states (balance, price, invoice total, refund). promise = a clause where the writer or another party commits to doing something. status = a clause stating the current state of a thing or effort (approved, shipped, delayed, resolved).
+- subject: a short stable label naming WHAT the fact is about — 1 to 3 words, lowercase letters, digits and hyphens only (\"statement\", \"annual-report\", \"rent\"). Use the same label for the same thing throughout a thread.
+- predicate: a short stable label naming WHICH aspect of the subject the fact carries — same charset (\"due-date\", \"balance\", \"delivery\"). Keep it consistent across a thread: the same aspect keeps the same label.
+- span: a verbatim substring copied word for word from the message body — the clause that states the fact, including its punctuation. Never paraphrase, never assemble from pieces.
+- value_text: the exact value phrase inside the span. For a deadline: the date exactly as written (\"8 May 2026\", \"10 avril 2025\"). For an amount: the figure with its currency exactly as written (\"$1,840.00\", \"1 250,50 €\"). For a promise or status: the few words that carry the commitment or the state.
+
+Rules:
+- Extract only what the message explicitly states; never invent. When nothing qualifies, reply [].
+- A deadline's date must include its year — skip yearless dates (\"by Friday\", \"next week\", \"avant vendredi\").
+- The span must appear in the body exactly as you copy it; anything else is refused.
+- Prefer the message's own new statements over text quoted from earlier mail in the thread.
+
+Output only the raw JSON array. No markdown fences, no backticks, no commentary.";
+
+const TYPED_FEWSHOT_BANK_USER: &str = "\
+From: billing@meridianbank.example
+Subject: Your April statement is ready
+
+Hello Alex,
+
+Your April statement shows a remaining balance of $1,840.00. Please settle it by 8 May 2026 to avoid late fees.
+
+Meridian Bank Billing";
+
+const TYPED_FEWSHOT_BANK_ASSISTANT: &str = r#"[{"kind":"deadline","subject":"statement","predicate":"due-date","span":"Please settle it by 8 May 2026 to avoid late fees.","value_text":"8 May 2026"},{"kind":"amount","subject":"statement","predicate":"balance","span":"Your April statement shows a remaining balance of $1,840.00.","value_text":"$1,840.00"}]"#;
+
+const TYPED_FEWSHOT_PROMISE_USER: &str = "\
+From: lea@martin.example
+Subject: RE: Contrat de location — signature
+
+Bonjour,
+
+Le brouillon du rapport annuel sera livré avant le 8 mai 2026, comme convenu.
+
+Cordialement,
+Léa Martin";
+
+const TYPED_FEWSHOT_PROMISE_ASSISTANT: &str = r#"[{"kind":"promise","subject":"rapport-annuel","predicate":"livraison","span":"Le brouillon du rapport annuel sera livré avant le 8 mai 2026, comme convenu.","value_text":"8 mai 2026"}]"#;
+
+const TYPED_FEWSHOT_ABSTAIN_USER: &str = "\
+From: sam@corp.example
+Subject: Quick question
+
+Hey,
+
+Can we sync sometime next week about the budget? No rush — Wednesday or Thursday would work.
+
+Sam";
+
+const TYPED_FEWSHOT_ABSTAIN_ASSISTANT: &str = "[]";
+
+const TYPED_FEWSHOTS: [FewShotPair; 3] = [
+    FewShotPair {
+        user: TYPED_FEWSHOT_BANK_USER,
+        assistant: TYPED_FEWSHOT_BANK_ASSISTANT,
+    },
+    FewShotPair {
+        user: TYPED_FEWSHOT_PROMISE_USER,
+        assistant: TYPED_FEWSHOT_PROMISE_ASSISTANT,
+    },
+    FewShotPair {
+        user: TYPED_FEWSHOT_ABSTAIN_USER,
+        assistant: TYPED_FEWSHOT_ABSTAIN_ASSISTANT,
+    },
+];
+
+/// Appended as an extra user message on the retry call. Fixed text —
+/// never message-derived.
+pub(crate) const TYPED_RETRY_NOTICE: &str = "The previous reply was not a valid JSON array matching the schema. Reply again with only the raw JSON array. No markdown fences, no backticks, no commentary.";
+
+/// One candidate the model found: what it is, what it is about, and
+/// where in the body it says so. `span` must verify against the body
+/// (the write-time evidence gate); `value_text` is typed by code, not
+/// the model.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(crate) struct TypedCandidate {
+    #[serde(default)]
+    pub(crate) kind: String,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
+    pub(crate) subject: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
+    pub(crate) predicate: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
+    pub(crate) span: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_text")]
+    pub(crate) value_text: Option<String>,
+}
+
+/// A successful typed pass over one message.
+#[derive(Debug, PartialEq)]
+pub(crate) struct TypedProduct {
+    pub(crate) candidates: Vec<TypedCandidate>,
+    pub(crate) rung: LadderRung,
+    pub(crate) retried: bool,
+    pub(crate) raw: String,
+}
+
+/// The typed pass's outcomes, mapped like [`ExtractionResult`].
+#[derive(Debug, PartialEq)]
+pub(crate) enum TypedExtractionResult {
+    Extracted(TypedProduct),
+    ParseTerminal { raw: String },
+    Fatal(LlmCallError),
+}
+
+/// The prompt pieces for one typed pass. `retry_error` (fixed text
+/// only, e.g. [`TYPED_RETRY_NOTICE`]) becomes the extra message of the
+/// retry variant; `None` builds the first-attempt variant.
+pub(crate) fn typed_facts_messages(
+    input: &ExtractionInput,
+    retry_error: Option<&str>,
+) -> (&'static str, &'static [FewShotPair], String, Option<String>) {
+    (
+        TYPED_SYSTEM_PROMPT,
+        &TYPED_FEWSHOTS,
+        typed_document(input),
+        retry_error.map(str::to_string),
+    )
+}
+
+/// The typed document carries only what the pass reads: sender,
+/// subject, body. No greeting/signature instructions — the model
+/// finds clauses, not names.
+fn typed_document(input: &ExtractionInput) -> String {
+    let mut doc = String::new();
+    doc.push_str("From: ");
+    doc.push_str(input.sender.as_deref().unwrap_or("(unknown)"));
+    doc.push_str("\nSubject: ");
+    doc.push_str(input.subject.as_deref().unwrap_or("(none)"));
+    doc.push_str("\n\n");
+    doc.extend(input.body_text.chars().take(EXTRACTION_BODY_CAP));
+    doc
+}
+
+/// Two-attempt typed extraction around an injected LLM closure,
+/// mirroring [`extract_with_retry`]: the closure receives the typed
+/// retry notice on the second call; both attempts failing the ladder
+/// end in `ParseTerminal` carrying the last raw output for telemetry.
+/// Unlike layer-1, no span-verified canonicalization runs here — the
+/// evidence gate lives at write time, and kind-dispatch typing is the
+/// tick's.
+pub(crate) fn typed_facts_with_retry(
+    llm: &mut dyn FnMut(Option<&str>) -> Result<String, LlmCallError>,
+) -> TypedExtractionResult {
+    let mut last_raw = String::new();
+    for attempt in 0..2u8 {
+        let retry_notice = (attempt == 1).then_some(TYPED_RETRY_NOTICE);
+        let raw = match llm(retry_notice) {
+            Ok(raw) => raw,
+            Err(e) => return TypedExtractionResult::Fatal(e),
+        };
+        last_raw = raw;
+        if let Some((candidates, rung)) = parse_typed_candidates(&last_raw) {
+            return TypedExtractionResult::Extracted(TypedProduct {
+                candidates: canonicalize_typed_candidates(candidates),
+                rung,
+                retried: attempt == 1,
+                raw: last_raw,
+            });
+        }
+    }
+    TypedExtractionResult::ParseTerminal { raw: last_raw }
+}
+
+/// The ladder over a JSON-array reply. The lenient rung brackets the
+/// `[`..`]` substring — layer1's brace extraction is object-shaped
+/// and never sees an array root.
+fn parse_typed_candidates(raw: &str) -> Option<(Vec<TypedCandidate>, LadderRung)> {
+    if let Ok(candidates) = serde_json::from_str::<Vec<TypedCandidate>>(raw.trim()) {
+        return Some((candidates, LadderRung::Strict));
+    }
+    let cleaned = strip_markdown_fences(&strip_think_spans(raw.trim()));
+    if let Some(start) = cleaned.find('[') {
+        if let Some(end) = cleaned.rfind(']') {
+            if end > start {
+                if let Ok(candidates) =
+                    serde_json::from_str::<Vec<TypedCandidate>>(&cleaned[start..=end])
+                {
+                    return Some((candidates, LadderRung::Lenient));
+                }
+            }
+        }
+    }
+    let repaired = jsonrepair_rs::jsonrepair(&cleaned).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&repaired).ok()?;
+    let candidates = serde_json::from_value::<Vec<TypedCandidate>>(value).ok()?;
+    Some((candidates, LadderRung::Repaired))
+}
+
+/// Lowercase kebab: any non-alphanumeric run folds to one hyphen, so
+/// "Annual Report" and "annual_report" land on the same stable label
+/// and supersession keys match across messages.
+fn normalize_typed_label(raw: &str) -> String {
+    let mut label = String::new();
+    let mut in_hyphen = true;
+    for c in raw.chars().flat_map(|c| c.to_lowercase()) {
+        if c.is_ascii_alphanumeric() {
+            label.push(c);
+            in_hyphen = false;
+        } else if !in_hyphen {
+            label.push('-');
+            in_hyphen = true;
+        }
+    }
+    while label.ends_with('-') {
+        label.pop();
+    }
+    label
+}
+
+/// Closed-menu kinds and sane field shapes; an entry that fails any
+/// check drops without failing the rest of the array.
+fn canonicalize_typed_candidates(candidates: Vec<TypedCandidate>) -> Vec<TypedCandidate> {
+    candidates
+        .into_iter()
+        .filter_map(|mut candidate| {
+            candidate.kind = candidate.kind.trim().to_lowercase();
+            if !TYPED_KINDS.contains(&candidate.kind.as_str()) {
+                return None;
+            }
+            let subject = normalize_typed_label(candidate.subject.take()?.as_str());
+            let predicate = normalize_typed_label(candidate.predicate.take()?.as_str());
+            if subject.is_empty() || predicate.is_empty() {
+                return None;
+            }
+            let span = candidate.span.take()?;
+            let value_text = candidate.value_text.take()?;
+            let (span, value_text) = (span.trim(), value_text.trim());
+            if span.is_empty()
+                || span.chars().count() > TYPED_SPAN_CAP
+                || value_text.is_empty()
+                || value_text.chars().count() > TYPED_VALUE_TEXT_CAP
+            {
+                return None;
+            }
+            candidate.subject = Some(subject);
+            candidate.predicate = Some(predicate);
+            candidate.span = Some(span.to_string());
+            candidate.value_text = Some(value_text.to_string());
+            Some(candidate)
+        })
+        .collect()
 }
 
 #[cfg(test)]

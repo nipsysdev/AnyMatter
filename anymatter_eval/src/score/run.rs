@@ -286,6 +286,7 @@ fn oracle_passes(card: &dims::Card, truth: &model::Truth) -> bool {
         && card.trust.trap_inventions == 0
         && card.trust.missed_refusals == 0
         && card.trust.false_merges == 0
+        && (truth.fact_gold.rows.is_empty() || dims::facts_perfect(&card.facts))
 }
 
 fn version_stamps(versions: &crate::client::docs::Versions) -> Vec<String> {
@@ -664,6 +665,7 @@ mod tests {
                     Some(serde_json::json!({ "entity": "p2" })),
                 ),
             ],
+            fact_gold: model::FactGold::default(),
         }
     }
 
@@ -740,6 +742,7 @@ mod tests {
                 layer0_version: 2,
                 bodies_derivation_version: 4,
                 mirror_derivation_version: 1,
+                typed_facts: 1,
             },
             messages,
             conversations: Vec::new(),
