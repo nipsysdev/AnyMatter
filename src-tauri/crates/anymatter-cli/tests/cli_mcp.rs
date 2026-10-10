@@ -115,6 +115,7 @@ fn two_message_mbox() -> Vec<u8> {
 // ---- fake SwiftLM ----
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
+const TYPED_REPLY: &str = "[]";
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 const FILING_REPLY: &str = r#"{"action":"create","title":"Filed matter","observations":[]}"#;
 const ROUTER_COUNTS: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
@@ -200,7 +201,9 @@ fn spawn_fake_swiftlm() -> u16 {
                 );
                 ROUTER_COUNTS.to_string()
             } else {
-                let content = if body.contains("You extract structured facts") {
+                let content = if body.contains("You extract typed facts from one email message") {
+                    TYPED_REPLY
+                } else if body.contains("You extract structured facts") {
                     EXTRACTION_REPLY
                 } else if body.contains("You file one email conversation") {
                     FILING_REPLY
@@ -212,7 +215,7 @@ fn spawn_fake_swiftlm() -> u16 {
                     // instead of answering garbage.
                     panic!(
                         "fake swiftlm: completion request matched no discriminator (len={}): \
-                          tried 'You extract structured facts', 'You convert a question', \
+                          tried 'You extract typed facts from one email message', 'You extract structured facts', 'You convert a question', \
                           'You file one email conversation', 'You are AnyMatter'",
                         body.len()
                     );
