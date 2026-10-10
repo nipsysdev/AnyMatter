@@ -471,10 +471,11 @@ fn normalize_ws(text: &str) -> String {
 /// case-insensitively (digits cannot fold, so folding letters loses
 /// no precision) — with flanks that neither continue an alphanumeric
 /// word nor slice into a larger numeral: digits joined through the
-/// numeral separators (thousands `,`, decimal `.`, CHF apostrophe,
-/// FR NBSP forms) form one numeral run, so "840.00" refuses inside
-/// "$1,840.00" while "980" never reads out of "4980" and a standalone
-/// token passes.
+/// numeral separators (thousands `,`, decimal `.`, straight and
+/// typographic apostrophe — NBSP variants are already folded to plain
+/// space by normalization) form one numeral run, so "840.00" refuses
+/// inside "$1,840.00" while "980" never reads out of "4980" and a
+/// standalone token passes.
 fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
     let span = normalize_ws(span).to_lowercase();
     let value = normalize_ws(value_text).to_lowercase();
@@ -496,7 +497,7 @@ fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
 }
 
 fn numeral_separator(ch: char) -> bool {
-    matches!(ch, ',' | '.' | '\'' | '\u{00A0}' | '\u{202F}')
+    matches!(ch, ',' | '.' | '\'' | '\u{2019}')
 }
 
 /// Whether the flank at the edge of the match sits inside a run of
@@ -914,9 +915,15 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             "The outstanding balance is $1,840.00.",
             "1,840.00"
         ));
-        // The CHF apostrophe seam behaves the same.
+        // The CHF apostrophe seam behaves the same, straight and
+        // typographic.
         assert!(!value_occurs_in_span("CHF 2'300 total", "300"));
         assert!(value_occurs_in_span("CHF 2'300 total", "2'300"));
+        assert!(!value_occurs_in_span("CHF 2\u{2019}300 total", "300"));
+        assert!(value_occurs_in_span(
+            "CHF 2\u{2019}300 total",
+            "2\u{2019}300"
+        ));
 
         // Currency signs and trailing sentence punctuation are not
         // seams: symbol-prefixed, FR-formatted, and period-suffixed
