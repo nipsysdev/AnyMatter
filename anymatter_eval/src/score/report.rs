@@ -868,8 +868,7 @@ mod tests {
     fn grading_error_blocks_perfect_and_renders_the_error_line() {
         let mut card = perfect_card();
         card.facts.grading_error = Some(
-            "gold row e1/deadline/1 has no corpus body — the evidence audit cannot run"
-                .to_string(),
+            "gold row e1/deadline/1 has no corpus body — the evidence audit cannot run".to_string(),
         );
         assert!(!facts_perfect(&card.facts));
         let out = render(&input(vec![card]));

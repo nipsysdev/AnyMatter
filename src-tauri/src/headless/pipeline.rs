@@ -757,21 +757,6 @@ fn drain(
         // true.
         report.end();
         if !stop.load(Ordering::Acquire) {
-            // The typed-facts sweep mirrors the extraction tick under
-            // the same guards; it runs to its own idle before filing,
-            // which prefers settled bodies either way.
-            if !drain_typed_facts(
-                &store,
-                &state,
-                &stop,
-                model_id.as_deref(),
-                &mut typed_llm,
-                ask_door.as_ref(),
-            ) {
-                break 'drain;
-            }
-        }
-        if !stop.load(Ordering::Acquire) {
             drain_filing(
                 &store,
                 &state,
@@ -782,6 +767,23 @@ fn drain(
                 ask_door.as_ref(),
                 &mut report,
             );
+        }
+        if !stop.load(Ordering::Acquire) {
+            // The typed-facts sweep runs after filing so the entity
+            // book already resolves senders: the claim predicate
+            // requires a booked sender, and this drain is one-shot to
+            // idle — a sweep before filing would see an empty book,
+            // idle instantly, and never revisit.
+            if !drain_typed_facts(
+                &store,
+                &state,
+                &stop,
+                model_id.as_deref(),
+                &mut typed_llm,
+                ask_door.as_ref(),
+            ) {
+                break 'drain;
+            }
         }
         finish(&state, None);
     }
