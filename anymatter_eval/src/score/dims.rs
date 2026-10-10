@@ -1602,7 +1602,7 @@ fn score_facts(predictions: &model::Predictions, truth: &model::Truth) -> FactsL
         let exact: Vec<&&model::PredictedFact> = kind_facts
             .iter()
             .zip(&comparable)
-            .filter(|(_, values)| values.iter().any(|value| *value == row.gold))
+            .filter(|(_, values)| values.contains(&row.gold))
             .map(|(fact, _)| *fact)
             .collect();
         if exact.is_empty() {
