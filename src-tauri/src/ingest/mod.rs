@@ -43,6 +43,7 @@ use crate::store::facts::typed::{
 };
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_tick, FilingOutcome};
+use crate::store::kb;
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -286,6 +287,7 @@ fn spawn_extraction_backfill(app: AppHandle) {
         let mut outcomes: u64 = 0;
         let mut typed_telemetry = TypedFactsTelemetry::default();
         let mut typed_outcomes: u64 = 0;
+        let mut typed_book_ensured = false;
         loop {
             thread::sleep(EXTRACTION_BACKFILL_INTERVAL);
             let Some(store) = app.try_state::<Store>() else {
@@ -338,7 +340,14 @@ fn spawn_extraction_backfill(app: AppHandle) {
             // The typed pass rides the same loop body after the
             // layer-1 tick, inside the same guard window and busy
             // claim: both ticks are cheap when idle, and one endpoint
-            // serves both prompts.
+            // serves both prompts. The entity book must exist for the
+            // typed claim predicate; reproject before the first tick
+            // (and after it only when the sweep found nothing yet —
+            // idempotent, no model cost).
+            if !typed_book_ensured {
+                let _ = store.with_conn(|conn| kb::rebuild_kb(conn, now_unix_ms()));
+                typed_book_ensured = true;
+            }
             let typed_result = typed_facts_tick_isolated(
                 &store,
                 Some(model.as_str()),

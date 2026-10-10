@@ -816,6 +816,16 @@ fn drain_typed_facts(
 ) -> bool {
     let mut telemetry = TypedFactsTelemetry::default();
     let mut transport_streak = 0u32;
+    // The typed claim predicate needs senders in the entity book,
+    // which in a single CLI session is never built otherwise (the
+    // KB projection rebuilds on mail rebuild and at store-open heal,
+    // both before the corpus import). Reproject once — idempotent,
+    // no model cost — so the sweep sees the mail it is about to read.
+    let _ = store.with_conn(|conn| {
+        crate::store::kb::rebuild_kb(conn, now_unix_ms()).inspect_err(|_| {
+            eprintln!("[anymatter:cli] typed facts kb reproject failed");
+        })
+    });
     while !stop.load(Ordering::Acquire) {
         if ask_priority_blocks(ask_door) {
             thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
@@ -1230,13 +1240,12 @@ mod tests {
         Box::new(|_| Ok(FILING_CREATE.to_string()))
     }
 
-    /// The typed sweep in a drain test's crafted store has nothing
-    /// claimable (no KB book, so no sender resolves) — the fake must
-    /// never fire. Tests that DO drive the typed pass build their own.
+    /// The drain reprojections the entity book at sweep start, so
+    /// every crafted-store sender resolves and the typed sweep claims
+    /// each message. Tests that don't drive typed facts answer with
+    /// an empty candidate list — the model finding nothing to type.
     fn typed_idle_fake() -> Box<PipelineLlm> {
-        Box::new(|_, _: Option<&str>| -> Result<LlmOk, LlmCallError> {
-            panic!("the typed sweep must find nothing claimable in this store")
-        })
+        Box::new(|_, _: Option<&str>| -> Result<LlmOk, LlmCallError> { Ok(llm_ok("[]")) })
     }
 
     fn injected_fake() -> EmbedderPlan {
@@ -1281,6 +1290,54 @@ mod tests {
         assert_eq!(state.processed, 2);
         assert_eq!(state.retryable, 0);
         assert_eq!(state.last_error, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The sweep only sees senders the entity book has, and nothing
+    /// in a single CLI session builds that book (the KB projection
+    /// rebuilds on mail rebuild and store-open heal, both outside the
+    /// drain). The drain therefore reprojections once before its
+    /// first claim — a deadline candidate against a book-less store
+    /// still lands its typed fact.
+    #[test]
+    fn drain_typedsweep_reprojects_the_entity_book_and_lands_facts() {
+        let (store, dir) = crafted_arc("pipeline-typed-book");
+        ready_row(
+            &store,
+            1,
+            101,
+            "Hello,\n\nThe annual-report draft will be delivered by 8 May 2026.\n\nBye",
+        );
+        let deadline_json = "[{\"kind\":\"deadline\",\"subject\":\"annual-report\",\"predicate\":\"delivery-date\",\"span\":\"The annual-report draft will be delivered by 8 May 2026.\",\"value_text\":\"8 May 2026\"}]";
+        let runner = PipelineRunner::new(store.clone());
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                Box::new(|_, _: Option<&str>| -> Result<LlmOk, LlmCallError> {
+                    Ok(llm_ok(deadline_json))
+                }),
+                filing_fake(),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        let typed: Vec<(String, Option<String>)> = store
+            .with_conn(|conn| {
+                let mut stmt =
+                    conn.prepare("SELECT kind, value_date FROM facts WHERE kind = 'deadline'")?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+                rows.collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            typed,
+            vec![("deadline".to_string(), Some("2026-05-08".to_string()))],
+            "the deadline candidate must land with its typed ISO date"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
