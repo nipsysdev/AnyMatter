@@ -14,7 +14,7 @@ are set AFTER the first honest frozen-corpus measurement, together with Xav.
 |---|---|---|---|
 | deadline | date | `value_date` ISO `YYYY-MM-DD` | "6 January 2024" → 2024-01-06 |
 | amount | number | `value_number` canonical decimal text | "$1,840.00" → 1840.00 |
-| promise | text (+optional date) | `value` = verbatim promise clause; `value_date` when a by-date parses | "the annual-report draft will be delivered by 8 May 2026" |
+| promise | text | `value` = verbatim promise clause (normalized whitespace) | "the annual-report draft will be delivered by 8 May 2026" |
 | status | text | `value` = verbatim status clause (normalized whitespace) | "design approved" |
 
 - Division of labor: the MODEL finds the sentence (verbatim span) and the raw

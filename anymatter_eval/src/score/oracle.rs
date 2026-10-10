@@ -140,7 +140,15 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
         };
         let evidence = match truth.fact_gold.bodies.get(row.email_id.as_str()) {
             Some(body) => match evidence_window(body, &row.gold) {
-                Some(window) => vec![window],
+                Some((window, "token")) => {
+                    eprintln!(
+                        "anymatter_eval: oracle: gold row {}/{}/{}: anchored only through the \
+                         token fallback — the evidence pins a word, not the value",
+                        row.email_id, row.key, row.position
+                    );
+                    vec![window]
+                }
+                Some((window, _)) => vec![window],
                 None => {
                     eprintln!(
                         "anymatter_eval: oracle: gold row {}/{}/{}: no anchor for the value in \
@@ -217,15 +225,17 @@ fn gold_surface_form(gold: &model::TypedGold) -> String {
 }
 
 /// A verbatim substring window of `body` anchored on the value's
-/// surface form. The value chain tries every candidate form verbatim,
-/// then whitespace-normalized (corpus bodies are RFC 5322
-/// hard-wrapped, so a rendering can straddle a line break — the same
-/// match the evidence audit runs). Only after the value fails to
-/// anchor does the token-sequence fallback walk the value's words
-/// longest-first. No anchor at all returns None: the oracle mints no
-/// evidence rather than a window the value cannot be proven against.
-fn evidence_window(body: &str, gold: &model::TypedGold) -> Option<String> {
-    value_anchor(body, gold).or_else(|| token_anchor(body, gold))
+/// surface form, plus which anchor produced it: `"value"` when the
+/// full value anchored (verbatim, then whitespace-normalized — the
+/// same match the evidence audit runs) or `"token"` when only the
+/// word-walk fallback hit. No anchor at all returns None: the oracle
+/// mints no evidence rather than a window the value cannot be proven
+/// against.
+fn evidence_window(body: &str, gold: &model::TypedGold) -> Option<(String, &'static str)> {
+    if let Some(window) = value_anchor(body, gold) {
+        return Some((window, "value"));
+    }
+    token_anchor(body, gold).map(|window| (window, "token"))
 }
 
 /// The full value anchored in `body` — verbatim first, then
@@ -279,7 +289,8 @@ fn normalized_find(body: &str, needle: &str) -> Option<(usize, usize)> {
     let (normalized, map) = normalized_with_map(body);
     let start = normalized.find(&target)?;
     let end = start + target.len();
-    Some((map[start], map[end - 1] + 1))
+    let origin = map[start];
+    Some((origin, map[end - 1] + 1 - origin))
 }
 
 /// The whitespace-normalized body, plus one original byte offset per
@@ -999,6 +1010,59 @@ mod tests {
             );
         }
         assert_eq!(facts.extraneous, 0);
+    }
+
+    /// The whitespace-normalized anchor maps back to exact original
+    /// body windows: a needle straddling a hard \n wrap rejoins, byte
+    /// offsets stay true next to multi-byte chars, and matches anchor
+    /// at both edges of the body.
+    #[test]
+    fn normalized_find_maps_back_to_exact_original_windows() {
+        let body = "due by 8 May\n2026 at noon";
+        let (start, len) = normalized_find(body, "8 May 2026").expect("wrapped match");
+        assert_eq!(&body[start..start + len], "8 May\n2026");
+
+        let body = "coût €980€ net";
+        let (start, len) = normalized_find(body, "980").expect("multi-byte neighbors");
+        assert_eq!(&body[start..start + len], "980");
+
+        let body = "980 due now";
+        let (start, len) = normalized_find(body, "980").unwrap();
+        assert_eq!((start, len), (0, 3));
+
+        let body = "balance is 980";
+        let (start, len) = normalized_find(body, "980").unwrap();
+        assert_eq!(start + len, body.len());
+        assert_eq!(&body[start..start + len], "980");
+
+        let (normalized, map) = normalized_with_map("a  b\n\tc");
+        assert_eq!(normalized, "a b c");
+        assert_eq!(map.len(), normalized.len());
+    }
+
+    /// A gold row whose body carries no candidate form mints the fact
+    /// with no evidence at all: the oracle never fabricates a window
+    /// the value cannot be proven against.
+    #[test]
+    fn unanchorable_gold_mints_empty_evidence() {
+        let mut truth = fixture();
+        truth.fact_gold = model::FactGold {
+            rows: vec![model::TruthFactGold {
+                email_id: "e1".to_string(),
+                thread_id: "t1".to_string(),
+                position: 1,
+                key: "status".to_string(),
+                kind: Some("status".to_string()),
+                gold: model::TypedGold::Text("quantum ledger settled".to_string()),
+            }],
+            bodies: BTreeMap::from([(
+                "e1".to_string(),
+                "Hi,\n\nNothing about this here.\n\nBye".to_string(),
+            )]),
+        };
+        let predictions = truth_as_predictions(&truth);
+        assert_eq!(predictions.facts.len(), 1);
+        assert!(predictions.facts[0].evidence.is_empty());
     }
 
     /// The frozen corpus's gold-grounding contract: every mapped

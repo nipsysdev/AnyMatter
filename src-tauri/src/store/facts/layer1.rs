@@ -771,7 +771,7 @@ Petite nouvelle : l'installation de l'enseigne est terminée et la boutique est 
 
 Paul";
 
-const TYPED_FEWSHOT_STATUS_ASSISTANT: &str = r#"[{"kind":"status","subject":"enseigne","predicate":"installation","span":"l'installation de l'enseigne est terminée et la boutique est rouverte","value_text":"terminée"}]"#;
+const TYPED_FEWSHOT_STATUS_ASSISTANT: &str = r#"[{"kind":"status","subject":"enseigne","predicate":"installation","span":"l'installation de l'enseigne est terminée et la boutique est rouverte","value_text":"boutique rouverte"}]"#;
 
 const TYPED_FEWSHOT_ABSTAIN_USER: &str = "\
 From: sam@corp.example

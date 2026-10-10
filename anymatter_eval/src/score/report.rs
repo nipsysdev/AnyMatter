@@ -515,7 +515,7 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
 mod tests {
     use super::*;
     use crate::score::dims::{
-        FactKindLine, ListDiagnostic, RecordedAsk, SurfaceRecall, ValueDiagnostic,
+        facts_perfect, FactKindLine, ListDiagnostic, RecordedAsk, SurfaceRecall, ValueDiagnostic,
     };
 
     fn row_str(label: &str, rest: &str) -> String {
@@ -859,6 +859,24 @@ mod tests {
             "{continuation}promise: recall 1/1 · exact 1/1 · evidence 0/1 · \
              structure 0 · value 0 · evidence-miss 1"
         )));
+    }
+
+    /// A set grading error blocks facts_perfect even on an otherwise
+    /// perfect line and renders as its own GRADING ERROR line: a
+    /// card that could not grade as specified can never look healthy.
+    #[test]
+    fn grading_error_blocks_perfect_and_renders_the_error_line() {
+        let mut card = perfect_card();
+        card.facts.grading_error = Some(
+            "gold row e1/deadline/1 has no corpus body — the evidence audit cannot run"
+                .to_string(),
+        );
+        assert!(!facts_perfect(&card.facts));
+        let out = render(&input(vec![card]));
+        assert!(out.contains(
+            "GRADING ERROR — gold row e1/deadline/1 has no corpus body — the evidence audit \
+             cannot run"
+        ));
     }
 
     #[test]

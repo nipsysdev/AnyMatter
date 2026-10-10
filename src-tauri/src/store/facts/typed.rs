@@ -136,13 +136,13 @@ struct ClaimedMessage {
     date_unix_ms: i64,
 }
 
-/// One candidate fully typed: everything `VerifiedFactIn` needs. The
-/// composed predicate carries both model labels — they key the
-/// entity-scoped supersession, so stable labels across a thread are
-/// what makes a moved deadline supersede its predecessor. A deadline
-/// also lands its verbatim date, so the supersede moves a real
-/// validity boundary (day-precision windows), not a NULL one. For a
-/// promise or status the fact value is the whitespace-normalized
+/// One candidate fully typed: everything `VerifiedFactIn` needs.
+/// Entity-scoped supersession keys on (subject entity, kind,
+/// predicate); the composed predicate carries both model labels, so a
+/// reply reusing the earlier labels supersedes the earlier fact. A
+/// deadline also lands its verbatim date, so the supersede moves a
+/// real validity boundary (day-precision windows), not a NULL one.
+/// For a promise or status the fact value is the whitespace-normalized
 /// `value_text` (the span stays the evidence); for a deadline or
 /// amount the typed canonicalization composes it.
 struct TypedPlan {
@@ -440,8 +440,8 @@ fn plan_candidate(candidate: &TypedCandidate) -> Option<TypedPlan> {
             }
         }
         TYPED_KIND_PROMISE => TypedPlan {
-            value_date: typed_value_date(value_text),
             value: normalize_ws(value_text),
+            value_date: None,
             value_number: None,
             verbatim_date: None,
             kind: candidate.kind.clone(),
@@ -467,13 +467,17 @@ fn normalize_ws(text: &str) -> String {
 }
 
 /// The invented-value gate: the model's value phrase must occur in
-/// its own span — whitespace-normalized on both sides — with
-/// non-alphanumeric boundaries inside the span, so a fabricated value
-/// paired with a real body clause is refused before typing, and
-/// "980" never reads out of "4980" while a standalone token passes.
+/// its own span — whitespace-normalized on both sides, compared
+/// case-insensitively (digits cannot fold, so folding letters loses
+/// no precision) — with flanks that neither continue an alphanumeric
+/// word nor slice into a larger numeral: digits joined through the
+/// numeral separators (thousands `,`, decimal `.`, CHF apostrophe,
+/// FR NBSP forms) form one numeral run, so "840.00" refuses inside
+/// "$1,840.00" while "980" never reads out of "4980" and a standalone
+/// token passes.
 fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
-    let span = normalize_ws(span);
-    let value = normalize_ws(value_text);
+    let span = normalize_ws(span).to_lowercase();
+    let value = normalize_ws(value_text).to_lowercase();
     if value.is_empty() {
         return false;
     }
@@ -481,18 +485,36 @@ fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
     while let Some(rel) = span[from..].find(&value) {
         let start = from + rel;
         let end = start + value.len();
-        let before_alnum = span[..start]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric());
-        let after_alnum = span[end..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric());
-        if !before_alnum && !after_alnum {
+        let before = inside_numeral_run(span[..start].chars().rev());
+        let after = inside_numeral_run(span[end..].chars());
+        if !before && !after {
             return true;
         }
         from = start + span[start..].chars().next().unwrap().len_utf8();
+    }
+    false
+}
+
+fn numeral_separator(ch: char) -> bool {
+    matches!(ch, ',' | '.' | '\'' | '\u{00A0}' | '\u{202F}')
+}
+
+/// Whether the flank at the edge of the match sits inside a run of
+/// word or numeral characters: an adjacent alphanumeric continues a
+/// word; separators are transparent, and a digit beyond them means
+/// the match is a slice of a larger numeral.
+fn inside_numeral_run(flank: impl Iterator<Item = char>) -> bool {
+    let mut skipped_separator = false;
+    for ch in flank {
+        if numeral_separator(ch) {
+            skipped_separator = true;
+        } else {
+            return if skipped_separator {
+                ch.is_ascii_digit()
+            } else {
+                ch.is_alphanumeric()
+            };
+        }
     }
     false
 }
@@ -611,7 +633,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
 
     const DEADLINE: &str = r#"{"kind":"deadline","subject":"annual-report","predicate":"delivery-date","span":"The annual-report draft will be delivered by 8 May 2026.","value_text":"8 May 2026"}"#;
     const AMOUNT: &str = r#"{"kind":"amount","subject":"account","predicate":"balance","span":"The outstanding balance is $1,840.00.","value_text":"$1,840.00"}"#;
-    const PROMISE: &str = r#"{"kind":"promise","subject":"final-invoice","predicate":"sending","span":"We will send the final invoice next week.","value_text":"next week"}"#;
+    const PROMISE: &str = r#"{"kind":"promise","subject":"annual-report","predicate":"delivery","span":"The annual-report draft will be delivered by 8 May 2026.","value_text":"8 May 2026"}"#;
     const DEADLINE_JSON: &str = "[{\"kind\":\"deadline\",\"subject\":\"annual-report\",\"predicate\":\"delivery-date\",\"span\":\"The annual-report draft will be delivered by 8 May 2026.\",\"value_text\":\"8 May 2026\"}]";
 
     /// A body-ready row whose sender the KB book holds, so the tick
@@ -753,10 +775,11 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A promise types its clause and takes a value_date only when the
-    /// value parses — an unparseable phrase never refuses the fact.
+    /// A promise carries a TEXT value only: the fact value is the
+    /// whitespace-normalized `value_text`, and no `value_date` is
+    /// typed even when the phrase itself parses as a date.
     #[test]
-    fn promise_stores_with_optional_date_and_never_refuses_on_date_parse() {
+    fn promise_stores_text_value_only_and_never_types_a_date() {
         let (store, dir) = crafted("typed-promise");
         booked_row(&store, 1, 101, BODY);
         let json = format!("[{PROMISE}]");
@@ -767,7 +790,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         assert_eq!(telemetry.refused_parse, 0);
         let rows = typed_fact_rows(&store, "promise");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "final-invoice.sending");
+        assert_eq!(rows[0].0, "annual-report.delivery");
         let stored: (String, Option<String>) = store
             .with_conn(|conn| {
                 conn.query_row(
@@ -780,8 +803,8 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             .unwrap();
         assert_eq!(
             stored,
-            ("next week".to_string(), None),
-            "the fact value is the whitespace-normalized value_text; no date typed from a yearless phrase"
+            ("8 May 2026".to_string(), None),
+            "a parseable date phrase still never types a value_date on a promise"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -864,8 +887,9 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
     }
 
     /// The gate's boundary rule directly: standalone tokens pass,
-    /// digits inside larger runs refuse, and a currency-marked value
-    /// matches at punctuation boundaries.
+    /// digits inside larger runs refuse, a currency-marked value
+    /// matches at punctuation boundaries, a partial slice through a
+    /// numeral separator refuses, and letter case folds.
     #[test]
     fn value_gate_boundaries() {
         assert!(value_occurs_in_span("the balance is 980 today", "980"));
@@ -876,6 +900,43 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         assert!(!value_occurs_in_span("Reference 4980 is closed", "980"));
         assert!(!value_occurs_in_span("pay 9800 now", "980"));
         assert!(!value_occurs_in_span("the balance is 980", "1,840.00"));
+
+        // A numeral-seam slice refuses; the full numeral passes.
+        assert!(!value_occurs_in_span(
+            "The outstanding balance is $1,840.00.",
+            "840.00"
+        ));
+        assert!(!value_occurs_in_span(
+            "The outstanding balance is $1,840.00.",
+            "40.00"
+        ));
+        assert!(value_occurs_in_span(
+            "The outstanding balance is $1,840.00.",
+            "1,840.00"
+        ));
+        // The CHF apostrophe seam behaves the same.
+        assert!(!value_occurs_in_span("CHF 2'300 total", "300"));
+        assert!(value_occurs_in_span("CHF 2'300 total", "2'300"));
+
+        // Currency signs and trailing sentence punctuation are not
+        // seams: symbol-prefixed, FR-formatted, and period-suffixed
+        // values pass.
+        assert!(value_occurs_in_span("we received €980 today", "980"));
+        assert!(value_occurs_in_span(
+            "the total is 1 250,50 € today",
+            "1 250,50 €"
+        ));
+        assert!(value_occurs_in_span("the balance is 980.", "980."));
+
+        // Letters fold: a case-flipped echo of the span passes.
+        assert!(value_occurs_in_span(
+            "date limite : 8 mai 2026",
+            "8 Mai 2026"
+        ));
+        assert!(value_occurs_in_span(
+            "date limite : 8 Mai 2026",
+            "8 mai 2026"
+        ));
     }
 
     /// Two same-key candidates inside ONE message: the last candidate
