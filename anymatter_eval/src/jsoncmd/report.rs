@@ -270,6 +270,7 @@ mod tests {
         let detail = report_command(&runs_dir, &eval_root, &report_args("jsonfix", true)).unwrap();
         let detail_json = serde_json::to_string(&detail).unwrap();
         assert!(detail_json.contains(r#""expected_answer":"{\"count\":7}""#));
+        assert!(detail_json.contains(r#""expected_answer":"{\"value\":\"2026-03-02\"}""#));
         assert!(
             detail_json.contains(r#"\"topic\":\"loft redesign\""#),
             "the prose expected answer joined: {detail_json}"
@@ -310,6 +311,17 @@ mod tests {
         assert_eq!(trap.per_repeat_verdicts, vec!["correct".to_string()]);
         assert_eq!(trap.cause, "refusal-form");
         assert_eq!(trap.expected_refusal, Some(true));
+        // The typed value survives the jsoncmd path end to end: the
+        // envelope's date payload grades the question and the detail
+        // doc carries the gold value string.
+        let value = question("q_value");
+        assert_eq!(value.per_repeat_verdicts, vec!["correct".to_string()]);
+        assert_eq!(value.cause, "value-form");
+        assert_eq!(
+            value.expected_answer.as_deref(),
+            Some(r#"{"value":"2026-03-02"}"#)
+        );
+        assert_eq!(value.expected_refusal, Some(false));
         let recorded = question("q_prose");
         assert_eq!(recorded.per_repeat_verdicts, vec!["recorded".to_string()]);
         assert_eq!(recorded.cause, "recorded");
@@ -335,9 +347,12 @@ mod tests {
             .iter()
             .find(|dimension| dimension.key == "ask")
             .unwrap();
-        assert!((ask.score - 0.5).abs() < 1e-9, "1 of 2 strict correct");
+        assert!(
+            (ask.score - 2.0 / 3.0).abs() < 1e-9,
+            "2 of 3 strict correct"
+        );
         assert_eq!(detail.run.repeats_scored, 1);
-        assert_eq!(detail.coverage.strict, 2);
+        assert_eq!(detail.coverage.strict, 3);
         assert_eq!(detail.coverage.recorded, 1);
         assert_eq!(detail.run.git_hash, "abc1234");
         assert_eq!(detail.run.scenario, fixture::SCENARIO);

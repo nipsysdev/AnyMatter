@@ -263,9 +263,9 @@ mod tests {
             .iter()
             .find(|dimension| dimension.key == "ask")
             .unwrap();
-        assert!((ask.score_a - 0.5).abs() < 1e-9);
+        assert!((ask.score_a - 2.0 / 3.0).abs() < 1e-9);
         assert!((ask.score_b - 1.0).abs() < 1e-9);
-        assert!((ask.delta - 0.5).abs() < 1e-9);
+        assert!((ask.delta - 1.0 / 3.0).abs() < 1e-9);
         assert_eq!(ask.direction, "up");
         let trust = doc
             .dimensions
