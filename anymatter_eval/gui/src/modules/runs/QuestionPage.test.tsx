@@ -53,14 +53,14 @@ describe("QuestionPage", () => {
     expect(screen.getByText("It was probably Lyon.")).toBeInTheDocument();
   });
 
-  it("shows 'not recorded' when an older report lacks the detail fields", async () => {
+  it("shows the placeholder when an older report lacks the detail fields", async () => {
     mockEngineDocs({ report: reportLegacyFixture });
     $page.set({ kind: "question", runId: RUN_ID, qid: "Q20" });
 
     render(<QuestionPage />);
 
     expect(await screen.findByText("Q20")).toBeInTheDocument();
-    expect(screen.getAllByText(/not recorded/)).toHaveLength(2);
+    expect(screen.getAllByText(/not in this report/)).toHaveLength(2);
     expect(screen.queryByText(/Expected refusal/)).not.toBeInTheDocument();
   });
 

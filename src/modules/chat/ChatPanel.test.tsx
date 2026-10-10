@@ -1265,6 +1265,132 @@ describe("ChatPanel answer forms", () => {
       io.finish(tail);
     });
   });
+
+  it("renders a typed date value line above the rows", async () => {
+    const io = await beginAsk("when is the delivery");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            rows: [
+              {
+                kind: "message",
+                senderDisplay: "Sarah Kinney",
+                senderAddress: null,
+                subject: "Planning",
+                dateUnixS: null,
+              },
+            ],
+            value: { kind: "date", date: "2026-11-15" },
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("Nov 15, 2026");
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders a typed number value line above the rows", async () => {
+    const io = await beginAsk("what is the invoice amount");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            rows: [
+              {
+                kind: "message",
+                senderDisplay: "Ledgerly",
+                senderAddress: null,
+                subject: "Invoice",
+                dateUnixS: null,
+              },
+            ],
+            value: { kind: "number", number: 1450 },
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("1450");
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders a typed text value line, quoted, above the rows", async () => {
+    const io = await beginAsk("what did the contract say");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            rows: [
+              {
+                kind: "message",
+                senderDisplay: "Sarah Kinney",
+                senderAddress: null,
+                subject: "Contract",
+                dateUnixS: null,
+              },
+            ],
+            value: { kind: "text", text: "Delivery before the holidays" },
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe(
+      '"Delivery before the holidays"',
+    );
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders no value line while the form carries none", async () => {
+    const io = await beginAsk("messages from sarah");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            rows: [
+              {
+                kind: "message",
+                senderDisplay: "Sarah Kinney",
+                senderAddress: null,
+                subject: "Planning",
+                dateUnixS: null,
+              },
+            ],
+          }),
+        },
+      });
+    });
+    expect(screen.getByText("Sarah Kinney")).toBeDefined();
+    expect(queryByClassName("answer-value")).toBeNull();
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
 });
 
 describe("ChatPanel greeting", () => {

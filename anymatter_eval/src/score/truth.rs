@@ -362,19 +362,103 @@ fn truth_queries(conn: &Connection) -> Result<Vec<TruthQuery>, TruthError> {
             row.get::<_, Option<i64>>(3)?,
         ))
     })?;
-    Ok(rows
-        .collect::<Result<Vec<_>, _>>()?
+    let rows = rows.collect::<Result<Vec<_>, _>>()?;
+    let entity_names = entity_names(conn)?;
+    let mut ungradeable_lists: Vec<String> = Vec::new();
+    let mut duplicate_lists: Vec<String> = Vec::new();
+    let queries = rows
         .into_iter()
         .map(|(query_id, answer, refusal, drawer)| {
             let answer_json = answer
                 .as_deref()
                 .and_then(|text| serde_json::from_str(text).ok());
             let mut query =
-                TruthQuery::from_answer(query_id, refusal.unwrap_or(0) != 0, answer_json);
+                TruthQuery::from_answer(query_id.clone(), refusal.unwrap_or(0) != 0, answer_json);
             query.drawer = drawer.unwrap_or(0) != 0;
+            query.expected_list = gold_list_displays(
+                query.answer_json.as_ref(),
+                &entity_names,
+                &query_id,
+                &mut ungradeable_lists,
+                &mut duplicate_lists,
+            );
             query
         })
-        .collect())
+        .collect();
+    // A list gold this loader cannot name is left recorded — but it
+    // must never go silent, or the question would invisibly drop out
+    // of the graded set. One loud note per affected query.
+    for query_id in ungradeable_lists {
+        eprintln!(
+            "anymatter_eval: query {query_id}: gold list carries non-entity items — \
+             left recorded (ungraded)"
+        );
+    }
+    // Duplicate display names (two entities sharing one canonical
+    // name) collapse below the item count: grading compares sets, so
+    // the deduplicated set is what grades. Loud, so a corpus defect
+    // never shrinks a gold set silently.
+    for query_id in duplicate_lists {
+        eprintln!(
+            "anymatter_eval: query {query_id}: gold list has duplicate display names — \
+             grading the deduplicated set"
+        );
+    }
+    Ok(queries)
+}
+
+/// The gold list's canonical display names: every item must be a
+/// single-key `{"entity": "<id>"}` naming a declared entity. Anything
+/// else (record-valued items, unknown ids) makes the question
+/// ungradeable → None, recorded in `ungradeable_lists` for the loud
+/// note. Names are deduplicated by the normalized form grading
+/// compares; a collapse below the item count is recorded in
+/// `duplicate_lists`.
+fn gold_list_displays(
+    answer_json: Option<&serde_json::Value>,
+    entity_names: &HashMap<String, String>,
+    query_id: &str,
+    ungradeable_lists: &mut Vec<String>,
+    duplicate_lists: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let items = answer_json?.get("list")?.as_array()?;
+    let mut names = Vec::with_capacity(items.len());
+    for item in items {
+        let id = item
+            .as_object()
+            .filter(|object| object.len() == 1)
+            .and_then(|object| object.get("entity"))
+            .and_then(serde_json::Value::as_str);
+        match id.and_then(|id| entity_names.get(id)) {
+            Some(name) => names.push(name.clone()),
+            None => {
+                ungradeable_lists.push(query_id.to_string());
+                return None;
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let deduped: Vec<String> = names
+        .into_iter()
+        .filter(|name| seen.insert(model::normalize_name(name)))
+        .collect();
+    if deduped.len() < items.len() {
+        duplicate_lists.push(query_id.to_string());
+    }
+    Some(deduped)
+}
+
+/// canonical_id → canonical display name for every declared entity
+/// (persons and organizations alike — a list gold may name either).
+/// An unreadable entities table refuses the load: an empty map here
+/// would demote every list question as ungradeable while blaming the
+/// wrong cause.
+fn entity_names(conn: &Connection) -> Result<HashMap<String, String>, TruthError> {
+    let mut stmt = conn.prepare("SELECT canonical_id, name FROM entities")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
 }
 
 /// Whether `table` carries `column`: the additive-column gate that
@@ -823,6 +907,61 @@ mod tests {
             }
             other => panic!("wrong variant: {other}"),
         }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Two declared entities sharing one display name collapse below
+    /// the list's item count: the gold grades on the deduplicated set
+    /// (grading compares normalized sets) instead of an unreachable
+    /// item count.
+    #[test]
+    fn duplicate_list_display_names_grade_the_deduplicated_set() {
+        let path = temp_manifest("dup-list");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        seed_meta(&conn);
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Bob Reyes', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p2', 'bob reyes', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO queries (id, question, lookup_rule, expected_refusal)
+             VALUES ('q_list', 'Who owes a reply?', '[]', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO answers (query_id, answer, refusal)
+             VALUES ('q_list', '{\"list\": [{\"entity\": \"p1\"}, {\"entity\": \"p2\"}]}', 0)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let truth = load_truth(&path).unwrap();
+        assert_eq!(
+            truth.queries[0].expected_list,
+            Some(vec!["Bob Reyes".to_string()]),
+            "the deduplicated set is the gold"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// An unreadable entities table refuses the load: swallowing the
+    /// SQL error into an empty map would demote every list question
+    /// as ungradeable with a misleading cause.
+    #[test]
+    fn unreadable_entities_table_fails_loudly() {
+        let path = temp_manifest("bad-entities");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        conn.execute("DROP TABLE entities", []).unwrap();
+        assert!(matches!(entity_names(&conn), Err(TruthError::Db(_))));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

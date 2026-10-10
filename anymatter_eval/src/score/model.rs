@@ -47,15 +47,17 @@ pub struct PredictedMention {
 
 /// The graded subset of the typed answer form the CLI attaches to ask
 /// envelopes: how the ask ended, the language it rendered in, the
-/// count total it claims, and the sender display names its rows
-/// carry. The wire form holds more (tool, notes, ...); the adapter
-/// keeps only what scoring reads.
+/// count total it claims, the sender display names its rows carry,
+/// and the typed answer value (date/number/text) when the form
+/// answers with one. The wire form holds more (tool, notes, ...); the
+/// adapter keeps only what scoring reads.
 #[derive(Debug, Clone)]
 pub struct AskForm {
     pub outcome: String,
     pub lang: Option<String>,
     pub counts: Option<AskFormCounts>,
     pub rows: Vec<AskFormRow>,
+    pub value: Option<AskFormValue>,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +68,19 @@ pub struct AskFormCounts {
 #[derive(Debug, Clone)]
 pub struct AskFormRow {
     pub sender_display: Option<String>,
+}
+
+/// The typed answer value mirrored off the envelope's `value` field:
+/// exactly one payload is present, matching `kind` ("date" |
+/// "number" | "text"). Grading matches the payload the gold kind
+/// names; a crossed or missing payload is a wrong answer, never a
+/// partial one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskFormValue {
+    pub kind: Option<String>,
+    pub date: Option<String>,
+    pub number: Option<f64>,
+    pub text: Option<String>,
 }
 
 /// One ask query as the pipeline answered it.
@@ -177,11 +192,15 @@ pub struct TruthEntity {
 }
 
 /// One manifest query with the parts the two grading tiers read. The
-/// strict tier grades refusal flags, expected counts, and name/org
-/// projections (sole or joint) — the projected fields are parsed from
-/// `answer_json`'s shape: exactly `{"name"}`, exactly
-/// `{"organization"}`, or exactly `{"name","organization"}`. Every
-/// other shape (value, date, text, list, email) stays recorded:
+/// strict tier grades refusal flags, expected counts, name/org
+/// projections (sole or joint), typed values, and entity lists. The
+/// projected fields are parsed from `answer_json`'s shape: exactly
+/// `{"name"}`, exactly `{"organization"}`, or exactly
+/// `{"name","organization"}`. A typed value parses from the
+/// conventional `{"value": "<canonical>"}` key; an entity list is
+/// minted from `{"list": [{"entity": "<id>"}]}` items by the truth
+/// loader (which owns the id→display-name join). Every other shape
+/// (email yields, record-valued lists, free prose) stays recorded:
 /// reported in the card, never scored.
 #[derive(Debug, Clone)]
 pub struct TruthQuery {
@@ -190,6 +209,8 @@ pub struct TruthQuery {
     pub expected_count: Option<i64>,
     pub expected_name: Option<String>,
     pub expected_org: Option<String>,
+    pub expected_value: Option<TypedGold>,
+    pub expected_list: Option<Vec<String>>,
     pub answer_json: Option<serde_json::Value>,
     /// The locked-drawer marker: checkpoint-only questions a default
     /// run never asks. A drawer query with no ask in the predictions
@@ -198,11 +219,40 @@ pub struct TruthQuery {
     pub drawer: bool,
 }
 
+/// The typed gold payload a value-shaped answer must match exactly:
+/// a calendar day (canonical "%Y-%m-%d"), an exact number, or a
+/// verbatim text. Parsed from the answer key's canonical value string.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypedGold {
+    Date(String),
+    Number(f64),
+    Text(String),
+}
+
+/// Classifies a canonical gold value string: ISO calendar dates mint
+/// [`TypedGold::Date`], anything parsing as a finite number mints
+/// [`TypedGold::Number`] (a non-finite parse such as "NaN" or "inf"
+/// would never match a real payload and stays verbatim text),
+/// everything else is verbatim text. Matches how the manifest writes
+/// `TypedValue::canonical`.
+fn parse_gold_value(canonical: &str) -> TypedGold {
+    if chrono::NaiveDate::parse_from_str(canonical, "%Y-%m-%d").is_ok() {
+        return TypedGold::Date(canonical.to_string());
+    }
+    match canonical.parse::<f64>() {
+        Ok(number) if number.is_finite() => TypedGold::Number(number),
+        _ => TypedGold::Text(canonical.to_string()),
+    }
+}
+
 impl TruthQuery {
-    /// Derives every graded field from the answer key: `count` keys
-    /// become expected counts, and the strict projection shapes mint
-    /// the expected name/org strings. The single place the shape rules
-    /// live, shared by the manifest loader and the fixtures.
+    /// Derives every graded field the answer key alone determines:
+    /// `count` keys become expected counts, the strict projection
+    /// shapes mint the expected name/org strings, and a `value` key
+    /// parses into the typed gold. List gold needs the manifest's
+    /// entities table, so the truth loader fills `expected_list` —
+    /// the single place that owns the id→name join. The shape rules
+    /// shared by the manifest loader and the fixtures live here.
     pub fn from_answer(
         query_id: String,
         refusal: bool,
@@ -228,12 +278,19 @@ impl TruthQuery {
                 )
             })
             .unwrap_or((None, None));
+        let expected_value = answer_json
+            .as_ref()
+            .and_then(|value| value.get("value"))
+            .and_then(serde_json::Value::as_str)
+            .map(parse_gold_value);
         Self {
             query_id,
             refusal,
             expected_count,
             expected_name,
             expected_org,
+            expected_value,
+            expected_list: None,
             answer_json,
             drawer: false,
         }
@@ -278,4 +335,33 @@ pub fn normalize_name(name: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Non-finite number parses ("NaN", "inf", overflow like "1e400")
+    /// must stay verbatim text: a Number gold can never match a real
+    /// payload and would silently grade every answer wrong.
+    #[test]
+    fn parse_gold_value_keeps_non_finite_parses_verbatim_text() {
+        for canonical in ["NaN", "inf", "-inf", "infinity", "1e400", "-1e400"] {
+            assert_eq!(
+                parse_gold_value(canonical),
+                TypedGold::Text(canonical.to_string()),
+                "{canonical} must not mint a Number gold"
+            );
+        }
+        assert_eq!(
+            parse_gold_value("2026-03-02"),
+            TypedGold::Date("2026-03-02".to_string())
+        );
+        assert_eq!(parse_gold_value("1450.5"), TypedGold::Number(1450.5));
+        assert_eq!(parse_gold_value("-12"), TypedGold::Number(-12.0));
+        assert_eq!(
+            parse_gold_value("1,450.00 EUR"),
+            TypedGold::Text("1,450.00 EUR".to_string())
+        );
+    }
 }

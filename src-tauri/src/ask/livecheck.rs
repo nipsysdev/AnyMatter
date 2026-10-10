@@ -1860,6 +1860,7 @@ fn form_with(rows: Vec<super::form::FormRow>, outcome: super::form::Outcome) -> 
         plain_text: None,
         notes: Vec::new(),
         dropped_rows: 0,
+        value: None,
     }
 }
 

@@ -3,6 +3,7 @@
 //! ran, typed rows, counts, and the direct-answer text slot. Data
 //! only: construction and rendering live with the ask flow.
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 /// How an ask ended. `Answered`: the tool ran and produced rows,
@@ -87,9 +88,88 @@ pub struct NoteLine {
     pub text: String,
 }
 
+/// What a typed answer value holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ValueKind {
+    Date,
+    Number,
+    Text,
+}
+
+/// One typed answer value: exactly the payload matching `kind` is
+/// present — `date` as an ISO "YYYY-MM-DD" string so the envelope
+/// stays plain JSON on every surface — and the other two stay None.
+/// `is_valid` enforces that pairing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormValue {
+    pub kind: ValueKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+// Constructors and the validity check await their first producer;
+// the contract is exercised by tests only until then.
+#[cfg_attr(not(test), allow(dead_code))]
+impl FormValue {
+    pub fn date(date: &str) -> Self {
+        Self {
+            kind: ValueKind::Date,
+            date: Some(date.to_string()),
+            number: None,
+            text: None,
+        }
+    }
+
+    pub fn number(number: f64) -> Self {
+        Self {
+            kind: ValueKind::Number,
+            date: None,
+            number: Some(number),
+            text: None,
+        }
+    }
+
+    pub fn text(text: &str) -> Self {
+        Self {
+            kind: ValueKind::Text,
+            date: None,
+            number: None,
+            text: Some(text.to_string()),
+        }
+    }
+
+    /// True when exactly the payload matching `kind` is present; a
+    /// date value must additionally parse as "YYYY-MM-DD", a number
+    /// must be finite (NaN/infinity would serialize as JSON null).
+    pub fn is_valid(&self) -> bool {
+        match self.kind {
+            ValueKind::Date => {
+                self.number.is_none()
+                    && self.text.is_none()
+                    && self
+                        .date
+                        .as_deref()
+                        .is_some_and(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok())
+            }
+            ValueKind::Number => {
+                self.date.is_none()
+                    && self.text.is_none()
+                    && self.number.is_some_and(|n| n.is_finite())
+            }
+            ValueKind::Text => self.date.is_none() && self.number.is_none() && self.text.is_some(),
+        }
+    }
+}
+
 /// One typed answer to an ask: everything a renderer needs, with no
 /// prose generation required.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnswerForm {
     pub outcome: Outcome,
@@ -110,6 +190,11 @@ pub struct AnswerForm {
     /// while rows come from retrieval only.
     #[serde(default)]
     pub dropped_rows: u32,
+    /// The typed answer value (a date, an amount, or a verbatim
+    /// quoted text) the form's rows or counts answer with; None
+    /// while no producer fills it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<FormValue>,
 }
 
 #[cfg(test)]
@@ -214,6 +299,7 @@ mod tests {
                 text: "newest first".to_string(),
             }],
             dropped_rows: 2,
+            value: None,
         };
         let json = serde_json::to_value(&form).unwrap();
         assert_eq!(
@@ -280,6 +366,7 @@ mod tests {
                 plain_text: None,
                 notes: Vec::new(),
                 dropped_rows: 0,
+                value: None,
             }
         );
     }
@@ -323,5 +410,98 @@ mod tests {
                 mailbox: None,
             }
         );
+    }
+
+    /// Forms serialized before the value slot existed keep decoding,
+    /// and a valueless form never re-serializes the field.
+    #[test]
+    fn legacy_form_json_without_value_decodes_and_omits_it() {
+        let form: AnswerForm =
+            serde_json::from_str(r#"{"outcome":"answered","lang":"en","droppedRows":0}"#).unwrap();
+        assert_eq!(form.value, None);
+        let json = serde_json::to_string(&form).unwrap();
+        assert!(!json.contains("value"), "{json}");
+    }
+
+    /// Each kind serializes to exactly its kind tag plus its one
+    /// payload — absent payloads never appear in the JSON.
+    #[test]
+    fn form_value_serializes_exactly_the_payload_its_kind_carries() {
+        let date = FormValue::date("2026-11-15");
+        assert_eq!(
+            serde_json::to_value(&date).unwrap(),
+            serde_json::json!({"kind": "date", "date": "2026-11-15"})
+        );
+        let number = FormValue::number(1450.0);
+        assert_eq!(
+            serde_json::to_value(&number).unwrap(),
+            serde_json::json!({"kind": "number", "number": 1450.0})
+        );
+        let text = FormValue::text("1,450.00 EUR");
+        assert_eq!(
+            serde_json::to_value(&text).unwrap(),
+            serde_json::json!({"kind": "text", "text": "1,450.00 EUR"})
+        );
+        for value in [date, number, text] {
+            let back: FormValue =
+                serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
+            assert_eq!(back, value);
+        }
+    }
+
+    /// The kind/payload pairing is strict: a constructor round-trip
+    /// is valid, any crossed or missing payload is not, and a date
+    /// value must parse as "YYYY-MM-DD".
+    #[test]
+    fn form_value_validity_requires_exactly_the_matching_payload() {
+        assert!(FormValue::date("2026-11-15").is_valid());
+        assert!(FormValue::number(-0.5).is_valid());
+        assert!(FormValue::text("quotable").is_valid());
+
+        let crossed = FormValue {
+            kind: ValueKind::Date,
+            date: Some("2026-11-15".to_string()),
+            number: Some(1450.0),
+            text: None,
+        };
+        assert!(!crossed.is_valid());
+        let wrong_kind = FormValue {
+            kind: ValueKind::Text,
+            date: Some("2026-11-15".to_string()),
+            number: None,
+            text: None,
+        };
+        assert!(!wrong_kind.is_valid());
+        let empty = FormValue {
+            kind: ValueKind::Number,
+            date: None,
+            number: None,
+            text: None,
+        };
+        assert!(!empty.is_valid());
+        let bad_date = FormValue::date("15/11/2026");
+        assert!(!bad_date.is_valid());
+        let not_a_date = FormValue::date("2026-13-40");
+        assert!(!not_a_date.is_valid());
+    }
+
+    /// A Number value must carry a finite payload: NaN and the
+    /// infinities serialize as JSON null, so blessing them valid would
+    /// put a contract violation through the validity check. Built via
+    /// struct literal — the constructor accepts anything, the check is
+    /// what must refuse.
+    #[test]
+    fn form_value_validity_rejects_non_finite_number_payloads() {
+        for number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let value = FormValue {
+                kind: ValueKind::Number,
+                date: None,
+                number: Some(number),
+                text: None,
+            };
+            assert!(!value.is_valid(), "{number} must not validate");
+        }
+        assert!(FormValue::number(-0.5).is_valid());
+        assert!(FormValue::number(f64::MIN).is_valid());
     }
 }

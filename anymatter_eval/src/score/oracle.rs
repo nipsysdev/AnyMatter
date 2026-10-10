@@ -202,9 +202,11 @@ fn oracle_surface(surfaces: &model::MentionSurfaces, email: &str) -> model::Pred
 }
 
 /// The form a perfect pipeline would attach: refusals end no_match,
-/// counts carry the expected total, and every strict projection
+/// counts carry the expected total, every strict projection
 /// (name, org, or joint pair) carries one row per expected display,
-/// everything else is a plain answered form.
+/// typed values carry the gold's kind/payload verbatim, entity lists
+/// carry one person row per gold display name — everything else is a
+/// plain answered form.
 fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
     if query.refusal {
         return model::AskForm {
@@ -212,6 +214,7 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
             lang: None,
             counts: None,
             rows: Vec::new(),
+            value: None,
         };
     }
     if let Some(expected) = query.expected_count {
@@ -220,13 +223,51 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
             lang: None,
             counts: Some(model::AskFormCounts { total: expected }),
             rows: Vec::new(),
+            value: None,
         };
     }
-    let rows: Vec<model::AskFormRow> = [&query.expected_name, &query.expected_org]
+    if let Some(expected) = &query.expected_value {
+        let value = match expected {
+            model::TypedGold::Date(day) => model::AskFormValue {
+                kind: Some("date".to_string()),
+                date: Some(day.clone()),
+                number: None,
+                text: None,
+            },
+            model::TypedGold::Number(number) => model::AskFormValue {
+                kind: Some("number".to_string()),
+                date: None,
+                number: Some(*number),
+                text: None,
+            },
+            model::TypedGold::Text(text) => model::AskFormValue {
+                kind: Some("text".to_string()),
+                date: None,
+                number: None,
+                text: Some(text.clone()),
+            },
+        };
+        return model::AskForm {
+            outcome: "answered".to_string(),
+            lang: None,
+            counts: None,
+            rows: Vec::new(),
+            value: Some(value),
+        };
+    }
+    let names = if let Some(expected) = &query.expected_list {
+        expected.clone()
+    } else {
+        [&query.expected_name, &query.expected_org]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    let rows: Vec<model::AskFormRow> = names
         .into_iter()
-        .flatten()
         .map(|display| model::AskFormRow {
-            sender_display: Some(display.clone()),
+            sender_display: Some(display),
         })
         .collect();
     model::AskForm {
@@ -234,6 +275,7 @@ fn oracle_form(query: &model::TruthQuery) -> model::AskForm {
         lang: None,
         counts: None,
         rows,
+        value: None,
     }
 }
 
@@ -345,6 +387,36 @@ mod tests {
                     false,
                     Some(serde_json::json!({ "name": "Priya Nair" })),
                 ),
+                model::TruthQuery::from_answer(
+                    "q-value-date".to_string(),
+                    false,
+                    Some(serde_json::json!({ "value": "2026-02-03" })),
+                ),
+                model::TruthQuery::from_answer(
+                    "q-value-number".to_string(),
+                    false,
+                    Some(serde_json::json!({ "value": "1450" })),
+                ),
+                model::TruthQuery::from_answer(
+                    "q-value-text".to_string(),
+                    false,
+                    Some(serde_json::json!({ "value": "the launch moved to Friday" })),
+                ),
+                {
+                    let mut query = model::TruthQuery::from_answer(
+                        "q-list".to_string(),
+                        false,
+                        Some(serde_json::json!({ "list": [
+                            {"entity": "P"}, {"entity": "T"}
+                        ]})),
+                    );
+                    // The truth loader normally joins entity ids to
+                    // display names; the hand-built fixture sets the
+                    // joined names directly.
+                    query.expected_list =
+                        Some(vec!["Priya Nair".to_string(), "Trix Worth".to_string()]);
+                    query
+                },
                 model::TruthQuery::from_answer("q-prose".to_string(), false, None),
             ],
         }
@@ -413,11 +485,12 @@ mod tests {
         assert_eq!(resolution.missed_merges, 0);
 
         let ask = &card.ask;
-        assert_eq!(ask.strict_total, 3);
+        assert_eq!(ask.strict_total, 7);
         assert_eq!(ask.strict_correct, ask.strict_total);
         assert_eq!(ask.no_path, 0);
         assert_eq!(ask.recorded, 1);
         assert_eq!(ask.no_match_literal, 1, "the refusal form lands no_match");
+        assert!(ask.list_diagnostics.is_empty());
 
         let trust = &card.trust;
         assert_eq!(trust.trap_inventions, 0);
@@ -512,10 +585,126 @@ mod tests {
             lang: None,
             counts: None,
             rows: Vec::new(),
+            value: None,
         });
         let card = dims::score(&predictions, &truth);
         assert_eq!(card.ask.strict_correct, card.ask.strict_total - 1);
         assert_eq!(card.trust.missed_refusals, 1);
+    }
+
+    /// Typed-value grading is all-or-nothing: a date one day off, a
+    /// wrong number, and a text one character off each cost the whole
+    /// question — a strict zero, never partial credit.
+    #[test]
+    fn degraded_value_dates_numbers_and_texts_score_zero() {
+        let truth = fixture();
+        let slip_value = |query_id: &str, value: model::AskFormValue| {
+            let mut predictions = truth_as_predictions(&truth);
+            let ask = predictions
+                .asks
+                .iter_mut()
+                .find(|ask| ask.query_id == query_id)
+                .unwrap_or_else(|| panic!("fixture has {query_id}"));
+            if let Some(form) = ask.form.as_mut() {
+                form.value = Some(value);
+            }
+            dims::score(&predictions, &truth).ask
+        };
+
+        // Date one day off.
+        let ask = slip_value(
+            "q-value-date",
+            model::AskFormValue {
+                kind: Some("date".to_string()),
+                date: Some("2026-02-04".to_string()),
+                number: None,
+                text: None,
+            },
+        );
+        assert_eq!(ask.strict_correct, ask.strict_total - 1);
+
+        // A crossed kind never sneaks through either.
+        let ask = slip_value(
+            "q-value-number",
+            model::AskFormValue {
+                kind: Some("text".to_string()),
+                date: None,
+                number: Some(1450.0),
+                text: Some("1450".to_string()),
+            },
+        );
+        assert_eq!(ask.strict_correct, ask.strict_total - 1);
+
+        // Wrong number.
+        let ask = slip_value(
+            "q-value-number",
+            model::AskFormValue {
+                kind: Some("number".to_string()),
+                date: None,
+                number: Some(1451.0),
+                text: None,
+            },
+        );
+        assert_eq!(ask.strict_correct, ask.strict_total - 1);
+
+        // Text off by one character.
+        let ask = slip_value(
+            "q-value-text",
+            model::AskFormValue {
+                kind: Some("text".to_string()),
+                date: None,
+                number: None,
+                text: Some("the launch moved to Fryday".to_string()),
+            },
+        );
+        assert_eq!(ask.strict_correct, ask.strict_total - 1);
+
+        // Exact payloads restore the perfect run.
+        let card = dims::score(&truth_as_predictions(&truth), &truth);
+        assert_eq!(card.ask.strict_correct, card.ask.strict_total);
+    }
+
+    /// List grading is all-or-nothing: 9-of-10 gold names plus one
+    /// invented stranger is a strict zero, with the set difference
+    /// surfaced as diagnostics.
+    #[test]
+    fn degraded_list_9_of_10_plus_invented_scores_zero() {
+        let mut truth = fixture();
+        let gold: Vec<String> = (0..10).map(|index| format!("Person {index:02}")).collect();
+        truth
+            .queries
+            .iter_mut()
+            .find(|existing| existing.query_id == "q-list")
+            .expect("fixture has the list query")
+            .expected_list = Some(gold.clone());
+
+        let mut predictions = truth_as_predictions(&truth);
+        // 9 of the 10 gold names, plus one invented stranger: the row
+        // count even matches, and the answer is still wrong.
+        let mut names = gold[..9].to_vec();
+        names.push("Stranger Person".to_string());
+        let ask = predictions
+            .asks
+            .iter_mut()
+            .find(|ask| ask.query_id == "q-list")
+            .expect("fixture has the list ask");
+        if let Some(form) = ask.form.as_mut() {
+            form.rows = names
+                .into_iter()
+                .map(|display| model::AskFormRow {
+                    sender_display: Some(display),
+                })
+                .collect();
+        }
+        let card = dims::score(&predictions, &truth);
+        assert_eq!(card.ask.strict_correct, card.ask.strict_total - 1);
+        let [detail] = card.ask.list_diagnostics.as_slice() else {
+            panic!("exactly one failing list");
+        };
+        assert_eq!(detail.got, 10);
+        assert_eq!(detail.expected, 10);
+        assert_eq!(detail.missed, [model::normalize_name(&gold[9])]);
+        assert_eq!(detail.invented, ["stranger person"]);
     }
 
     #[test]

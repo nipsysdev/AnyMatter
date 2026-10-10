@@ -98,6 +98,12 @@ impl From<AskFormDoc> for model::AskForm {
                     sender_display: row.sender_display,
                 })
                 .collect(),
+            value: doc.value.map(|value| model::AskFormValue {
+                kind: value.kind,
+                date: value.date,
+                number: value.number,
+                text: value.text,
+            }),
         }
     }
 }
@@ -507,6 +513,12 @@ mod tests {
                     rows: vec![crate::client::docs::AskFormRowDoc {
                         sender_display: Some("Sarah Chen".to_string()),
                     }],
+                    value: Some(crate::client::docs::AskFormValueDoc {
+                        kind: Some("number".to_string()),
+                        date: None,
+                        number: Some(490.0),
+                        text: None,
+                    }),
                 },
             ),
             ask("Q02", None, "model warming"),
@@ -863,6 +875,11 @@ mod tests {
         assert_eq!(form.lang.as_deref(), Some("en"));
         assert_eq!(form.counts.as_ref().map(|counts| counts.total), Some(5));
         assert_eq!(form.rows[0].sender_display.as_deref(), Some("Sarah Chen"));
+        assert_eq!(
+            form.value.as_ref().expect("value mapped").number,
+            Some(490.0),
+            "the typed answer value rides into the scoring IR"
+        );
         assert!(
             predictions.asks[1].form.is_none(),
             "formless records stay formless through the adapter"

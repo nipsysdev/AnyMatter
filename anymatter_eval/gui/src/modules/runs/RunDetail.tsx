@@ -102,7 +102,7 @@ export default function RunDetail() {
             ))}
           </div>
           <p className="text-xs text-neutral-500">
-            {`Coverage: ${String(report.coverage.strict_correct)}/${String(report.coverage.total)} questions answered strictly · ${String(report.coverage.recorded)} recorded · ${String(report.coverage.no_path)} without a path · ${String(report.coverage.no_match_literal)} no-match literals`}
+            {`Coverage: ${String(report.coverage.strict_correct)}/${String(report.coverage.total)} questions answered strictly · ${String(report.coverage.recorded)} recorded (ungraded) · ${String(report.coverage.no_path)} without a path · ${String(report.coverage.no_match_literal)} no-match literals`}
           </p>
           <p className="text-xs text-neutral-500">
             {`Trust: ${String(report.trust.trap_inventions)} trap inventions · ${String(report.trust.missed_refusals)} missed refusals · ${String(report.trust.false_merges)} false merges`}

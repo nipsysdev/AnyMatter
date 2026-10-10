@@ -74,7 +74,7 @@ export default function QuestionPage() {
         <section className="flex flex-col gap-2">
           <h2 className="text-xs font-medium text-neutral-500">Expected answer</h2>
           {question.expected_answer === undefined ? (
-            <p className="text-sm text-neutral-500">not recorded</p>
+            <p className="text-sm text-neutral-500">not in this report</p>
           ) : (
             <pre className="overflow-x-auto rounded-md bg-neutral-100 p-3 font-mono text-xs dark:bg-neutral-900">
               {prettyExpected(question.expected_answer)}
@@ -89,7 +89,7 @@ export default function QuestionPage() {
         <section className="flex flex-col gap-2">
           <h2 className="text-xs font-medium text-neutral-500">Observed answers</h2>
           {question.per_repeat_answers === undefined ? (
-            <p className="text-sm text-neutral-500">not recorded</p>
+            <p className="text-sm text-neutral-500">not in this report</p>
           ) : (
             <div className="flex flex-col divide-y divide-neutral-200 dark:divide-neutral-800">
               {question.per_repeat_answers.map((answer, index) => (
