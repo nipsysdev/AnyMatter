@@ -249,6 +249,11 @@ pub struct FactsLine {
     /// Stored graded-kind facts that match no gold row of their kind
     /// and pass the body audit — diagnostic count only, never a gate.
     pub extraneous: usize,
+    /// Set when grading itself could not run as specified: a gold row
+    /// whose email carries no corpus body would let the evidence audit
+    /// pass vacuously, so the row counts unproven and the card carries
+    /// the error. A set error can never score perfect.
+    pub grading_error: Option<String>,
 }
 
 /// Scores one repeat's predictions against the manifest's answer key.
@@ -1522,19 +1527,15 @@ fn comparable_value(fact: &model::PredictedFact, kind: &str) -> Option<model::Ty
     }
 }
 
-fn ws_normalize(text: &str) -> String {
+pub(super) fn ws_normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether one evidence span is a whitespace-normalized substring of
-/// the email's body. An unknown body (no mbox sibling carried the
-/// email) passes vacuously — the audit never gates on data it does
-/// not have.
-fn evidence_in_body(span: &str, body: Option<&str>) -> bool {
-    match body {
-        None => true,
-        Some(body) => ws_normalize(body).contains(&ws_normalize(span)),
-    }
+/// the email's body. Callers must pass a body that exists: a gold row
+/// without one is a grading error, never a vacuous pass.
+fn evidence_in_body(span: &str, body: &str) -> bool {
+    ws_normalize(body).contains(&ws_normalize(span))
 }
 
 fn fact_kind_line_mut<'a>(line: &'a mut FactsLine, kind: &str) -> &'a mut FactKindLine {
@@ -1620,14 +1621,27 @@ fn score_facts(predictions: &model::Predictions, truth: &model::Truth) -> FactsL
             .bodies
             .get(row.email_id.as_str())
             .map(String::as_str);
-        if exact.iter().any(|fact| {
-            fact.evidence
-                .iter()
-                .any(|span| evidence_in_body(span, body))
-        }) {
-            kind_line.evidence_ok += 1;
-        } else {
-            kind_line.evidence_miss += 1;
+        match body {
+            Some(body) => {
+                if exact.iter().any(|fact| {
+                    fact.evidence
+                        .iter()
+                        .any(|span| evidence_in_body(span, body))
+                }) {
+                    kind_line.evidence_ok += 1;
+                } else {
+                    kind_line.evidence_miss += 1;
+                }
+            }
+            None => {
+                kind_line.evidence_miss += 1;
+                if line.grading_error.is_none() {
+                    line.grading_error = Some(format!(
+                        "gold row {}/{}/{} has no corpus body — the evidence audit cannot run",
+                        row.email_id, row.key, row.position
+                    ));
+                }
+            }
         }
     }
 
@@ -1648,10 +1662,13 @@ fn score_facts(predictions: &model::Predictions, truth: &model::Truth) -> FactsL
         })
         .filter(|fact| {
             let email_id = email_of_rfc[fact.message.as_str()];
-            let body = truth.fact_gold.bodies.get(email_id).map(String::as_str);
-            fact.evidence
-                .iter()
-                .any(|span| evidence_in_body(span, body))
+            // A fact on an email with no body cannot be audited and is
+            // not counted — the diagnostic never assumes a pass.
+            truth.fact_gold.bodies.get(email_id).is_some_and(|body| {
+                fact.evidence
+                    .iter()
+                    .any(|span| evidence_in_body(span, body))
+            })
         })
         .count();
     line
@@ -1662,6 +1679,7 @@ fn score_facts(predictions: &model::Predictions, truth: &model::Truth) -> FactsL
 /// bucket, nothing extraneous. The oracle self-test's facts clause.
 pub fn facts_perfect(line: &FactsLine) -> bool {
     !line.dash
+        && line.grading_error.is_none()
         && [&line.deadline, &line.amount, &line.promise, &line.status]
             .iter()
             .all(|kind| {

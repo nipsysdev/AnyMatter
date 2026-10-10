@@ -12,7 +12,13 @@ pub(crate) struct ParsedAmount {
 /// (thousands separator, decimal separator) per supported family;
 /// the first match wins, so EN `,`+`.` grouping is tried before the
 /// FR `,`-decimal reading of the same token.
-const FAMILIES: &[(char, char)] = &[(',', '.'), (' ', ','), ('\u{a0}', ','), ('\'', '.')];
+const FAMILIES: &[(char, char)] = &[
+    (',', '.'),
+    (' ', ','),
+    ('\u{a0}', ','),
+    ('\u{202f}', ','),
+    ('\'', '.'),
+];
 
 pub(crate) fn parse_amount(text: &str) -> Option<ParsedAmount> {
     let trimmed = text.trim();
@@ -189,18 +195,30 @@ mod tests {
     }
 
     /// The separator families canonicalize: EN comma-thousands, FR
-    /// space/NBSP thousands + comma decimals, CHF apostrophe
-    /// thousands, and ungrouped digits; mixed families refuse.
+    /// space/NBSP/narrow-NBSP thousands + comma decimals, CHF
+    /// apostrophe thousands, and ungrouped digits; mixed families
+    /// refuse.
     #[test]
     fn separator_families_canonicalize() {
         assert_eq!(typed("1,840"), ("1840".to_string(), None));
         assert_eq!(typed("1 250,50"), ("1250.50".to_string(), None));
         assert_eq!(typed("1\u{a0}250,50"), ("1250.50".to_string(), None));
+        assert_eq!(typed("1\u{202f}250,50"), ("1250.50".to_string(), None));
         assert_eq!(typed("2'300"), ("2300".to_string(), None));
         assert_eq!(typed("1840.00"), ("1840.00".to_string(), None));
         assert_eq!(typed("1250,50"), ("1250.50".to_string(), None));
         assert!(parse_amount("1'250,50").is_none());
         assert!(parse_amount("980 12").is_none());
+    }
+
+    /// The modern French narrow no-break space is a full family
+    /// member, including in front of the currency symbol.
+    #[test]
+    fn narrow_no_break_space_thousands_parse() {
+        assert_eq!(
+            typed("1\u{202f}250,50\u{202f}€"),
+            ("1250.50".to_string(), Some("EUR"))
+        );
     }
 
     /// Signs: leading '-' is kept, '+' is stripped; bare integers

@@ -46,6 +46,11 @@ pub enum TruthError {
         kind: String,
         value: String,
     },
+    #[error(
+        "fact_gold row {email_id}/{key}: its email carries no corpus body in the mbox siblings — \
+         the evidence audit would pass vacuously, so the manifest cannot be graded as-is"
+    )]
+    MissingGoldBody { email_id: String, key: String },
     #[error("parsing {path}: {detail}")]
     MboxParse { path: PathBuf, detail: String },
     #[error("hashing the manifest file: {0}")]
@@ -489,7 +494,7 @@ fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool
 
 // --- fact gold --------------------------------------------------------------
 
-/// The fixed gold-key → app-kind join (spec #17): account and any
+/// The fixed gold-key → app-kind join: account and any
 /// future unlisted key render into fact_gold but grade nowhere.
 fn gold_kind(key: &str) -> Option<&'static str> {
     match key {
@@ -523,7 +528,9 @@ fn typed_gold(kind: &str, value: &str) -> Option<TypedGold> {
 /// the facts card dashes and every other dimension keeps scoring. A
 /// mapped gold key whose value does not type as the kind's payload
 /// (deadline → date, balance → number, promise/status → text) is a
-/// render defect and fails the load loudly.
+/// render defect and fails the load loudly. So is a gold row whose
+/// email carries no corpus body: the evidence audit would pass
+/// vacuously and grade nothing.
 fn truth_fact_gold(
     conn: &Connection,
     manifest_path: &Path,
@@ -592,6 +599,15 @@ fn truth_fact_gold(
         return Ok(FactGold::default());
     }
     let bodies = gold_bodies(manifest_path, emails)?;
+    if let Some(row) = gold_rows
+        .iter()
+        .find(|row| !bodies.contains_key(&row.email_id))
+    {
+        return Err(TruthError::MissingGoldBody {
+            email_id: row.email_id.clone(),
+            key: row.key.clone(),
+        });
+    }
     Ok(FactGold {
         rows: gold_rows,
         bodies,
@@ -600,10 +616,11 @@ fn truth_fact_gold(
 
 /// Email id → composed body text, read from corpus.mbox and sent.mbox
 /// beside the manifest (both siblings of the same freeze). Missing
-/// files are tolerated; bytes that do not parse as mbox or RFC 5322
-/// fail loudly — a body the audit silently cannot see would fake a
-/// perfect evidence pass. The join key is the bare RFC Message-ID the
-/// rest of the crate mints.
+/// files are tolerated here; the caller refuses a manifest whose fact
+/// gold needs bodies the files do not carry. Bytes that do not parse
+/// as mbox or RFC 5322 fail loudly — a body the audit silently cannot
+/// see would fake a perfect evidence pass. The join key is the bare
+/// RFC Message-ID the rest of the crate mints.
 fn gold_bodies(
     manifest_path: &Path,
     emails: &[TruthEmail],
@@ -1181,6 +1198,26 @@ mod tests {
         }
         seed_meta(&conn);
         drop(conn);
+        let rfc = crate::expected::expected_rfc_message_id_bare(
+            "E1",
+            SCENARIO,
+            "a@example.test",
+            false,
+            false,
+            "2025-01-01T00:00:00+00:00",
+        )
+        .unwrap();
+        let mbox = crate::format::mbox_io::write_mboxrd(&[crate::format::mbox_io::MboxEntry {
+            envelope_sender: "a@example.test",
+            date: chrono::DateTime::parse_from_rfc3339("2025-01-01T00:00:00+00:00")
+                .unwrap()
+                .into(),
+            message: &format!(
+                "From: a@example.test\nTo: b@example.test\nSubject: s\nMessage-ID: <{rfc}>\n\nThe fact gold body lives here.\n"
+            )
+            .into_bytes(),
+        }]);
+        std::fs::write(path.parent().unwrap().join("corpus.mbox"), mbox).unwrap();
         let truth = load_truth(&path).unwrap();
         let kinds: Vec<Option<&str>> = truth
             .fact_gold
@@ -1207,6 +1244,10 @@ mod tests {
         assert_eq!(
             truth.fact_gold.rows[4].gold,
             TypedGold::Text("NL-04412".to_string())
+        );
+        assert!(
+            truth.fact_gold.bodies.contains_key("E1"),
+            "the mbox body loads beside the gold rows"
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
 
@@ -1274,6 +1315,92 @@ mod tests {
             "{err}"
         );
         let _ = std::fs::remove_dir_all(mismatch.parent().unwrap());
+    }
+
+    /// Fact gold whose email carries no corpus body fails the load:
+    /// the evidence audit would pass vacuously and grade nothing.
+    #[test]
+    fn fact_gold_row_without_a_body_fails_the_load() {
+        let path = temp_manifest("gold-no-body");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        conn.execute(
+            "INSERT INTO emails (id, class, is_mailing_list, is_otp, spam_flag, thread_id,
+                                 from_addr, to_addrs, subject, date_utc)
+             VALUES ('E1', 'personal', 0, 0, 0, 't1', 'a@example.test', 'b@example.test',
+                     's', '2025-01-01T00:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO fact_gold (email_id, thread_id, position, key, kind, value)
+             VALUES ('E1', 't1', 1, 'status', 'text', 'in production')",
+            [],
+        )
+        .unwrap();
+        seed_meta(&conn);
+        drop(conn);
+        let err = load_truth(&path).unwrap_err();
+        match err {
+            TruthError::MissingGoldBody { email_id, key } => {
+                assert_eq!((email_id.as_str(), key.as_str()), ("E1", "status"));
+            }
+            other => panic!("wrong variant: {other}"),
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A schema-4 manifest (pre fact_gold, no such table) keeps
+    /// scoring: the loader reads it, fact gold is empty, and the ask
+    /// sections come through untouched.
+    #[test]
+    fn schema4_manifest_without_fact_gold_table_keeps_scoring() {
+        let path = temp_manifest("schema4");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(DDL).unwrap();
+        conn.execute("DROP TABLE fact_gold", []).unwrap();
+        conn.execute(
+            "INSERT INTO emails (id, class, is_mailing_list, is_otp, spam_flag, thread_id,
+                                 from_addr, to_addrs, subject, date_utc)
+             VALUES ('E1', 'personal', 0, 0, 0, 't1', 'a@example.test', 'b@example.test',
+                     's', '2025-01-01T00:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entities (canonical_id, name, type) VALUES ('p1', 'Sarah Chen', 'person')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO email_mentions (email_id, entity_id, surface) VALUES ('E1', 'p1', 'prose')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO queries (id, question, lookup_rule, expected_refusal)
+             VALUES ('q_count', 'How many emails name Sarah Chen?', '[]', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO answers (query_id, answer, refusal) VALUES ('q_count', '{\"count\": 1}', 0)",
+            [],
+        )
+        .unwrap();
+        seed_meta(&conn);
+        drop(conn);
+        let truth = load_truth(&path).unwrap();
+        assert!(
+            truth.fact_gold.rows.is_empty(),
+            "no fact gold table, no gold"
+        );
+        assert!(truth.fact_gold.bodies.is_empty());
+        assert_eq!(truth.queries.len(), 1, "the ask section survives");
+        let count_query = &truth.queries[0];
+        assert_eq!(count_query.query_id, "q_count");
+        assert_eq!(count_query.expected_count, Some(1));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

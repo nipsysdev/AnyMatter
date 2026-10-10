@@ -82,6 +82,7 @@ pub(crate) struct TypedFactsTelemetry {
     pub(crate) stored: u64,
     pub(crate) refused_parse: u64,
     pub(crate) refused_evidence: u64,
+    pub(crate) typed_refused_value: u64,
     pub(crate) retries: u64,
     pub(crate) parse_strict: u64,
     pub(crate) parse_lenient: u64,
@@ -105,11 +106,12 @@ impl TypedFactsTelemetry {
 
     pub(crate) fn line(&self) -> String {
         format!(
-            "typed facts: candidates={} stored={} refused=parse:{} evidence:{} retries={} parse=strict:{} lenient:{} repaired:{} terminal=parse:{} length:{} transport_terminal={} finish=absent:{} unrecognized:{}",
+            "typed facts: candidates={} stored={} refused=parse:{} evidence:{} typed_refused_value={} retries={} parse=strict:{} lenient:{} repaired:{} terminal=parse:{} length:{} transport_terminal={} finish=absent:{} unrecognized:{}",
             self.candidates,
             self.stored,
             self.refused_parse,
             self.refused_evidence,
+            self.typed_refused_value,
             self.retries,
             self.parse_strict,
             self.parse_lenient,
@@ -131,6 +133,7 @@ struct ClaimedMessage {
     sender: Option<String>,
     subject: Option<String>,
     body_text: String,
+    date_unix_ms: i64,
 }
 
 /// One candidate fully typed: everything `VerifiedFactIn` needs. The
@@ -138,7 +141,10 @@ struct ClaimedMessage {
 /// entity-scoped supersession, so stable labels across a thread are
 /// what makes a moved deadline supersede its predecessor. A deadline
 /// also lands its verbatim date, so the supersede moves a real
-/// validity boundary (day-precision windows), not a NULL one.
+/// validity boundary (day-precision windows), not a NULL one. For a
+/// promise or status the fact value is the whitespace-normalized
+/// `value_text` (the span stays the evidence); for a deadline or
+/// amount the typed canonicalization composes it.
 struct TypedPlan {
     kind: String,
     predicate: String,
@@ -147,6 +153,18 @@ struct TypedPlan {
     value_number: Option<String>,
     verbatim_date: Option<String>,
     span: String,
+}
+
+/// The message-scoped inputs every candidate of one tick shares: the
+/// fact's subject address, the model provenance, the evidence anchor,
+/// the message date (the anchor for year-less until-forms), and the
+/// candidates themselves.
+struct TypedWriteInputs<'a> {
+    sender: Option<&'a str>,
+    model_id: Option<&'a str>,
+    message_id: i64,
+    date_unix_ms: i64,
+    candidates: &'a [TypedCandidate],
 }
 
 /// The network adapter for the typed pass: assemble the prompt from
@@ -200,6 +218,7 @@ pub(crate) fn typed_facts_tick(
 
     let mail_rowid = claimed.mail_rowid;
     let message_id = claimed.message_id;
+    let date_unix_ms = claimed.date_unix_ms;
     let input = ExtractionInput {
         message_id,
         sender: claimed.sender.clone(),
@@ -241,10 +260,13 @@ pub(crate) fn typed_facts_tick(
             }
             write_typed(
                 store,
-                claimed.sender.as_deref(),
-                model_id,
-                message_id,
-                &product.candidates,
+                TypedWriteInputs {
+                    sender: claimed.sender.as_deref(),
+                    model_id,
+                    message_id,
+                    date_unix_ms,
+                    candidates: &product.candidates,
+                },
                 mail_rowid,
                 telemetry,
                 now_unix_ms,
@@ -336,7 +358,8 @@ fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
         cursor = next_after_max(&tx)?;
     }
     let sql = format!(
-        "SELECT m.mail_rowid, m.message_id, m.sender, m.subject, m.body_text
+        "SELECT m.mail_rowid, m.message_id, m.sender, m.subject, m.body_text,
+                COALESCE(m.date_sent, m.date_received, 0)
            FROM messages m
           WHERE {} AND m.mail_rowid < ?1
           ORDER BY m.mail_rowid DESC
@@ -352,6 +375,7 @@ fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
                 sender: row.get(2)?,
                 subject: row.get(3)?,
                 body_text: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                date_unix_ms: row.get(5)?,
             })
         })?;
         rows.next().transpose()?
@@ -417,7 +441,7 @@ fn plan_candidate(candidate: &TypedCandidate) -> Option<TypedPlan> {
         }
         TYPED_KIND_PROMISE => TypedPlan {
             value_date: typed_value_date(value_text),
-            value: span.clone(),
+            value: normalize_ws(value_text),
             value_number: None,
             verbatim_date: None,
             kind: candidate.kind.clone(),
@@ -425,7 +449,7 @@ fn plan_candidate(candidate: &TypedCandidate) -> Option<TypedPlan> {
             span,
         },
         TYPED_KIND_STATUS => TypedPlan {
-            value: span.clone(),
+            value: normalize_ws(value_text),
             value_date: None,
             value_number: None,
             verbatim_date: None,
@@ -442,17 +466,46 @@ fn normalize_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The invented-value gate: the model's value phrase must occur in
+/// its own span — whitespace-normalized on both sides — with
+/// non-alphanumeric boundaries inside the span, so a fabricated value
+/// paired with a real body clause is refused before typing, and
+/// "980" never reads out of "4980" while a standalone token passes.
+fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
+    let span = normalize_ws(span);
+    let value = normalize_ws(value_text);
+    if value.is_empty() {
+        return false;
+    }
+    let mut from = 0usize;
+    while let Some(rel) = span[from..].find(&value) {
+        let start = from + rel;
+        let end = start + value.len();
+        let before_alnum = span[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric());
+        let after_alnum = span[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric());
+        if !before_alnum && !after_alnum {
+            return true;
+        }
+        from = start + span[start..].chars().next().unwrap().len_utf8();
+    }
+    false
+}
+
 /// Land the candidates, the stamp, and the cursor advance in one
-/// transaction. Each candidate types, then goes through
-/// `record_verified_fact_tx`: a typing miss counts as a parse refusal,
-/// a write refusal is the evidence gate (or a grounding race) — both
+/// transaction. Each candidate passes the invented-value gate, then
+/// types, then goes through `record_verified_fact_tx`: a gate miss
+/// counts as a value refusal, a typing miss as a parse refusal, a
+/// write refusal as the evidence gate (or a grounding race) — all
 /// store nothing. The stamp covers every mailbox row of the message.
 fn write_typed(
     store: &Store,
-    sender: Option<&str>,
-    model_id: Option<&str>,
-    message_id: i64,
-    candidates: &[TypedCandidate],
+    inputs: TypedWriteInputs<'_>,
     next_cursor: i64,
     telemetry: &mut TypedFactsTelemetry,
     now_unix_ms: u64,
@@ -460,15 +513,24 @@ fn write_typed(
     store
         .with_conn(|conn| -> Result<(), SyncError> {
             let tx = conn.unchecked_transaction()?;
-            for candidate in candidates {
+            for candidate in inputs.candidates {
                 telemetry.candidates += 1;
+                let value_in_span =
+                    match (candidate.span.as_deref(), candidate.value_text.as_deref()) {
+                        (Some(span), Some(value)) => value_occurs_in_span(span, value),
+                        _ => false,
+                    };
+                if !value_in_span {
+                    telemetry.typed_refused_value += 1;
+                    continue;
+                }
                 let Some(plan) = plan_candidate(candidate) else {
                     telemetry.refused_parse += 1;
                     continue;
                 };
                 let input = VerifiedFactIn {
                     subject_entity_id: None,
-                    subject_address: sender,
+                    subject_address: inputs.sender,
                     kind: &plan.kind,
                     predicate: &plan.predicate,
                     value: &plan.value,
@@ -477,18 +539,18 @@ fn write_typed(
                     polarity: Polarity::Positive,
                     verbatim_date: plan.verbatim_date.as_deref(),
                     evidence: EvidenceSpan {
-                        message_id,
+                        message_id: inputs.message_id,
                         span: plan.span,
                     },
                     source: FactSource::Model,
-                    model_id,
+                    model_id: inputs.model_id,
                 };
-                match record_verified_fact_tx(&tx, &input, 0, now_unix_ms) {
+                match record_verified_fact_tx(&tx, &input, inputs.date_unix_ms, now_unix_ms) {
                     Ok(_) => telemetry.stored += 1,
                     Err(_) => telemetry.refused_evidence += 1,
                 }
             }
-            stamp_message(&tx, message_id)?;
+            stamp_message(&tx, inputs.message_id)?;
             state_set(&tx, TYPED_CURSOR_KEY, next_cursor)?;
             reset_retry_streak(&tx)?;
             tx.commit()?;
@@ -669,6 +731,18 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
                 "auto_accepted".to_string()
             )]
         );
+        let amount_value: String = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT value FROM facts WHERE kind = 'amount'", [], |r| {
+                    r.get(0)
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            amount_value, "USD 1840.00",
+            "the text value composes currency code plus canonical number"
+        );
         assert_eq!(
             stamped_version(&store, 101),
             Some(TYPED_FACTS_VERSION as i64)
@@ -706,11 +780,8 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             .unwrap();
         assert_eq!(
             stored,
-            (
-                "We will send the final invoice next week.".to_string(),
-                None
-            ),
-            "the clause is whitespace-normalized; no date typed from \"next week\""
+            ("next week".to_string(), None),
+            "the fact value is the whitespace-normalized value_text; no date typed from a yearless phrase"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -737,6 +808,118 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         assert_eq!(
             stamped_version(&store, 101),
             Some(TYPED_FACTS_VERSION as i64)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A fabricated value under a REAL body span refuses at the
+    /// invented-value gate with zero rows — the evidence gate alone
+    /// cannot catch it, because the span itself is genuine.
+    #[test]
+    fn fabricated_value_with_real_span_refuses() {
+        let (store, dir) = crafted("typed-value-gate");
+        booked_row(&store, 1, 101, BODY);
+        const FABRICATED: &str = r#"[{"kind":"amount","subject":"account","predicate":"balance","span":"The outstanding balance is $1,840.00.","value_text":"$999,999.00"}]"#;
+        let mut llm = move |_: &ExtractionInput, _: Option<&str>| Ok(llm_ok(FABRICATED));
+        let (outcome, telemetry) = tick_with(&store, &mut llm);
+        assert_eq!(outcome, TypedTickOutcome::Stamped);
+        assert_eq!(
+            (
+                telemetry.candidates,
+                telemetry.stored,
+                telemetry.typed_refused_value,
+                telemetry.refused_evidence
+            ),
+            (1, 0, 1, 0)
+        );
+        assert_eq!(fact_count(&store), 0);
+        assert_eq!(
+            stamped_version(&store, 101),
+            Some(TYPED_FACTS_VERSION as i64)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The boundary rule: a value cut out of a larger numeral —
+    /// "980" inside "4980" — refuses even though the digits occur;
+    /// a standalone token passes.
+    #[test]
+    fn value_embedded_in_a_larger_numeral_refuses() {
+        let (store, dir) = crafted("typed-value-boundary");
+        booked_row(&store, 1, 101, "Reference 4980 is now closed.");
+        const EMBEDDED: &str = r#"[{"kind":"amount","subject":"reference","predicate":"number","span":"Reference 4980 is now closed.","value_text":"980"}]"#;
+        let mut llm = move |_: &ExtractionInput, _: Option<&str>| Ok(llm_ok(EMBEDDED));
+        let (outcome, telemetry) = tick_with(&store, &mut llm);
+        assert_eq!(outcome, TypedTickOutcome::Stamped);
+        assert_eq!(
+            (
+                telemetry.candidates,
+                telemetry.stored,
+                telemetry.typed_refused_value
+            ),
+            (1, 0, 1)
+        );
+        assert_eq!(fact_count(&store), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The gate's boundary rule directly: standalone tokens pass,
+    /// digits inside larger runs refuse, and a currency-marked value
+    /// matches at punctuation boundaries.
+    #[test]
+    fn value_gate_boundaries() {
+        assert!(value_occurs_in_span("the balance is 980 today", "980"));
+        assert!(value_occurs_in_span(
+            "The outstanding balance is $1,840.00.",
+            "$1,840.00"
+        ));
+        assert!(!value_occurs_in_span("Reference 4980 is closed", "980"));
+        assert!(!value_occurs_in_span("pay 9800 now", "980"));
+        assert!(!value_occurs_in_span("the balance is 980", "1,840.00"));
+    }
+
+    /// Two same-key candidates inside ONE message: the last candidate
+    /// in the array wins and the earlier one supersedes — the
+    /// entity-scoped supersede keys on the inserted row, not the
+    /// message, so a correction in the same body retires its
+    /// predecessor. Both rows are kept.
+    #[test]
+    fn same_message_candidates_supersede_last_wins() {
+        let (store, dir) = crafted("typed-same-message");
+        ready_row(
+            &store,
+            1,
+            101,
+            "The rent was due 10 May 2026. Correction: the rent is due 8 May 2026.",
+        );
+        store
+            .with_conn(|conn| rebuild_kb(conn, 1_000))
+            .unwrap()
+            .unwrap();
+        let json = r#"[{"kind":"deadline","subject":"rent","predicate":"due-date","span":"The rent was due 10 May 2026.","value_text":"10 May 2026"},{"kind":"deadline","subject":"rent","predicate":"due-date","span":"the rent is due 8 May 2026.","value_text":"8 May 2026"}]"#;
+        let mut llm = move |_: &ExtractionInput, _: Option<&str>| Ok(llm_ok(json));
+        let (outcome, telemetry) = tick_with(&store, &mut llm);
+        assert_eq!(outcome, TypedTickOutcome::Stamped);
+        assert_eq!((telemetry.candidates, telemetry.stored), (2, 2));
+
+        let rows: Vec<(Option<String>, String)> = store
+            .with_conn(|conn| {
+                let mut stmt = conn.prepare("SELECT value_date, status FROM facts ORDER BY id")?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows.len(), 2, "both candidates are kept");
+        assert_eq!(
+            rows,
+            vec![
+                (Some("2026-05-10".to_string()), "superseded".to_string()),
+                (Some("2026-05-08".to_string()), "auto_accepted".to_string()),
+            ],
+            "exactly one live row: the later-in-array candidate"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

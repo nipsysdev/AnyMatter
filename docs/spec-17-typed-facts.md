@@ -56,6 +56,10 @@ earlier-message fact with the same key is superseded — status → `superseded`
 `valid_to_unix_ms` = the new fact's `valid_from_unix_ms`. Existing
 message-scoped supersession stays. The latest-wins current read is `status !=
 'superseded'` ordered by `valid_from_unix_ms`; history is never deleted.
+A later message moving a date earlier leaves `valid_to_unix_ms <
+valid_from_unix_ms` on the superseded row; latest-wins reads order by
+`valid_from_unix_ms` and must not assume ordered windows (load-bearing note
+for #157).
 
 ## Date parsing (parse_date_form extension)
 

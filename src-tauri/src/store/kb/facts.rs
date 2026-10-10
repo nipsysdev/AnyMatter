@@ -41,6 +41,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use crate::store::facts::layer1::TYPED_KINDS;
 use crate::store::facts::{
     evidence_json, fact_by_id, EvidenceSpan, FactOutcome, FactSource, SUPERSEDE_MESSAGE_SCOPED_SQL,
 };
@@ -53,17 +54,18 @@ const ERROR_EVIDENCE: &str = "evidence quote not found in source message";
 const ERROR_DATE: &str = "verbatim date not resolvable";
 const ERROR_READBACK: &str = "fact row missing after insert";
 
-/// The typed-value supersede scope: a new typed value for the same
-/// (entity, kind, predicate) retires earlier live model rows landed
-/// from other messages — latest typed value wins, history kept as
-/// 'superseded' rows with the boundary moved to the new fact's
-/// valid_from.
+/// The typed-value supersede scope: a new typed fact (deadline,
+/// amount, promise, or status) for the same (entity, kind, predicate)
+/// retires every earlier live model row landed from any message —
+/// the row excluded is the just-inserted one, so within a message the
+/// last candidate wins. History stays as 'superseded' rows with the
+/// boundary moved to the new fact's valid_from.
 const SUPERSEDE_TYPED_ENTITY_SCOPED_SQL: &str = "UPDATE facts
     SET status = 'superseded', valid_to_unix_ms = ?4
   WHERE entity_id = ?1 AND kind = ?2 AND predicate = ?3
     AND source = 'model'
     AND status IN ('candidate','auto_accepted')
-    AND message_id != ?5";
+    AND id != ?5";
 
 /// Fact polarity as stored; the caller decides negation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,8 +88,8 @@ impl Polarity {
 /// re-verified against; `message_date_unix_ms` anchors year-less
 /// until-forms only. `value_date` (ISO `YYYY-MM-DD`) and
 /// `value_number` (canonical decimal text) are typed by the caller
-/// and stored verbatim; a present typed value turns supersession
-/// entity-scoped for the same key.
+/// and stored verbatim; a typed kind (deadline, amount, promise,
+/// status) turns supersession entity-scoped for the same key.
 pub(crate) struct VerifiedFactIn<'a> {
     pub(crate) subject_entity_id: Option<i64>,
     pub(crate) subject_address: Option<&'a str>,
@@ -140,18 +142,6 @@ pub(crate) fn record_verified_fact_tx(
                 input.evidence.message_id
             ],
         )?;
-        if input.value_date.is_some() || input.value_number.is_some() {
-            tx.execute(
-                SUPERSEDE_TYPED_ENTITY_SCOPED_SQL,
-                params![
-                    entity_id,
-                    input.kind,
-                    input.predicate,
-                    valid_from,
-                    input.evidence.message_id
-                ],
-            )?;
-        }
     }
     tx.execute(
         "INSERT INTO facts
@@ -181,7 +171,14 @@ pub(crate) fn record_verified_fact_tx(
             input.value_number
         ],
     )?;
-    fact_by_id(tx, tx.last_insert_rowid())?.ok_or_else(|| refused(ERROR_READBACK))
+    let row_id = tx.last_insert_rowid();
+    if input.source == FactSource::Model && TYPED_KINDS.contains(&input.kind) {
+        tx.execute(
+            SUPERSEDE_TYPED_ENTITY_SCOPED_SQL,
+            params![entity_id, input.kind, input.predicate, valid_from, row_id],
+        )?;
+    }
+    fact_by_id(tx, row_id)?.ok_or_else(|| refused(ERROR_READBACK))
 }
 
 /// Land one verified fact in its own committed transaction.
@@ -808,6 +805,100 @@ mod tests {
                 assert_eq!(later_row.status.as_str(), "auto_accepted");
                 assert_eq!(later_row.valid_from_unix_ms, Some(1_778_198_400_000));
                 assert_eq!(later_row.valid_to_unix_ms, None);
+                assert_eq!(count(conn, "facts"), 2, "history kept");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The typed supersede scope is per predicate: two different
+    /// predicates for the same entity and kind coexist as live rows —
+    /// the entity-scoped gate never conflates aspects.
+    #[test]
+    fn different_predicates_of_the_same_kind_stay_live() {
+        let (k, _, _) = book_with_body("vfact-predicate-scope");
+        k.store
+            .with_conn(|conn| {
+                let mut first = verified("project lead   from April", FactSource::Model);
+                first.kind = "status";
+                first.predicate = "design-review";
+                first.value = "in review";
+                let first = record_verified_fact(conn, &first, 5_000, 6_000).unwrap();
+
+                let mut second = verified("project lead   from April", FactSource::Model);
+                second.kind = "status";
+                second.predicate = "payment";
+                second.value = "invoice paid";
+                let second = record_verified_fact(conn, &second, 5_000, 7_000).unwrap();
+
+                assert_eq!(
+                    fact_by_id(conn, first.id).unwrap().unwrap().status.as_str(),
+                    "auto_accepted"
+                );
+                assert_eq!(
+                    fact_by_id(conn, second.id)
+                        .unwrap()
+                        .unwrap()
+                        .status
+                        .as_str(),
+                    "auto_accepted"
+                );
+                assert_eq!(count(conn, "facts"), 2, "no conflation across predicates");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// A status progression supersedes across messages even with no
+    /// typed value columns: the entity-scoped gate is the typed-kind
+    /// set, so date-less promises and status facts supersede too.
+    #[test]
+    fn status_progression_across_messages_supersedes() {
+        let (k, _, _) = book_with_body("vfact-status-progress");
+        k.store
+            .with_conn(|conn| {
+                msg(
+                    conn,
+                    Msg {
+                        rowid: 11,
+                        message_id: 1002,
+                        sender: Some("alice@halcyon.com"),
+                        date: 200,
+                        ..Default::default()
+                    },
+                );
+                conn.execute(
+                    "UPDATE messages SET body_text = ?1, body_state = 'ready'
+                      WHERE mail_rowid = 11",
+                    params!["The design review is approved."],
+                )
+                .unwrap();
+
+                let mut first = verified("project lead   from April", FactSource::Model);
+                first.kind = "status";
+                first.predicate = "design-review";
+                first.value = "in review";
+                let first = record_verified_fact(conn, &first, 5_000, 6_000).unwrap();
+
+                let mut second = verified("project lead   from April", FactSource::Model);
+                second.evidence = EvidenceSpan {
+                    message_id: 1002,
+                    span: "The design review is approved.".to_string(),
+                };
+                second.kind = "status";
+                second.predicate = "design-review";
+                second.value = "approved";
+                let second = record_verified_fact(conn, &second, 5_000, 7_000).unwrap();
+
+                assert_eq!(
+                    fact_by_id(conn, first.id).unwrap().unwrap().status.as_str(),
+                    "superseded",
+                    "the earlier status retired though it carries no typed value"
+                );
+                let live = fact_by_id(conn, second.id).unwrap().unwrap();
+                assert_eq!(live.status.as_str(), "auto_accepted");
                 assert_eq!(count(conn, "facts"), 2, "history kept");
             })
             .unwrap();

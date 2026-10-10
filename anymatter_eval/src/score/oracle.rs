@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use super::dims::ws_normalize;
 use super::model;
 use crate::generate::{bare_month_day_forms, prose_dates};
 
@@ -138,7 +139,17 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
             None => continue,
         };
         let evidence = match truth.fact_gold.bodies.get(row.email_id.as_str()) {
-            Some(body) => vec![evidence_window(body, &row.gold)],
+            Some(body) => match evidence_window(body, &row.gold) {
+                Some(window) => vec![window],
+                None => {
+                    eprintln!(
+                        "anymatter_eval: oracle: gold row {}/{}/{}: no anchor for the value in \
+                         its corpus body — minting no evidence, the oracle cannot assume it",
+                        row.email_id, row.key, row.position
+                    );
+                    Vec::new()
+                }
+            },
             None => vec![gold_surface_form(&row.gold)],
         };
         let (value, value_date, value_number) = match &row.gold {
@@ -205,21 +216,43 @@ fn gold_surface_form(gold: &model::TypedGold) -> String {
         .unwrap_or_default()
 }
 
-/// A verbatim substring window of `body` containing the value's
-/// surface form: the longest candidate form found (prose date before
-/// bare month-day), ±40 characters. The token-sequence fallback walks
-/// the value's words longest-first so a differently-worded rendering
-/// still pins a window; a value with no findable anchor degrades to
-/// the body's first 80 characters — still a real body substring.
-fn evidence_window(body: &str, gold: &model::TypedGold) -> String {
-    for needle in &gold_surface_candidates(gold) {
+/// A verbatim substring window of `body` anchored on the value's
+/// surface form. The value chain tries every candidate form verbatim,
+/// then whitespace-normalized (corpus bodies are RFC 5322
+/// hard-wrapped, so a rendering can straddle a line break — the same
+/// match the evidence audit runs). Only after the value fails to
+/// anchor does the token-sequence fallback walk the value's words
+/// longest-first. No anchor at all returns None: the oracle mints no
+/// evidence rather than a window the value cannot be proven against.
+fn evidence_window(body: &str, gold: &model::TypedGold) -> Option<String> {
+    value_anchor(body, gold).or_else(|| token_anchor(body, gold))
+}
+
+/// The full value anchored in `body` — verbatim first, then
+/// whitespace-normalized. This is the grounding bar the contract test
+/// holds the frozen corpus to; the token fallback is not part of it.
+fn value_anchor(body: &str, gold: &model::TypedGold) -> Option<String> {
+    let candidates = gold_surface_candidates(gold);
+    for needle in &candidates {
         if needle.is_empty() {
             continue;
         }
         if let Some(start) = body.find(needle.as_str()) {
-            return window_around(body, start, needle.len());
+            return Some(window_around(body, start, needle.len()));
         }
     }
+    for needle in &candidates {
+        if let Some((start, len)) = normalized_find(body, needle) {
+            return Some(window_around(body, start, len));
+        }
+    }
+    None
+}
+
+/// Last-resort anchor: the value's words, longest-first. A window
+/// minted here pins one word, never the value — the gold-grounding
+/// contract test treats a value that only token-anchors as unanchored.
+fn token_anchor(body: &str, gold: &model::TypedGold) -> Option<String> {
     let surface = gold_surface_form(gold);
     let mut tokens: Vec<&str> = surface.split_whitespace().collect();
     tokens.sort_unstable_by_key(|token| std::cmp::Reverse(token.chars().count()));
@@ -228,16 +261,54 @@ fn evidence_window(body: &str, gold: &model::TypedGold) -> String {
             continue;
         }
         if let Some(start) = body.find(token) {
-            return window_around(body, start, token.len());
+            return Some(window_around(body, start, token.len()));
         }
     }
-    let end = body
-        .char_indices()
-        .map(|(index, _)| index)
-        .take_while(|index| *index <= 80)
-        .last()
-        .unwrap_or(body.len());
-    body[..end].to_string()
+    None
+}
+
+/// The first whitespace-normalized occurrence of `needle` in `body`,
+/// as an original-body (byte offset, byte length) pair. The match is
+/// exactly the evidence audit's: runs of whitespace collapse to one
+/// space on both sides.
+fn normalized_find(body: &str, needle: &str) -> Option<(usize, usize)> {
+    let target = ws_normalize(needle);
+    if target.is_empty() {
+        return None;
+    }
+    let (normalized, map) = normalized_with_map(body);
+    let start = normalized.find(&target)?;
+    let end = start + target.len();
+    Some((map[start], map[end - 1] + 1))
+}
+
+/// The whitespace-normalized body, plus one original byte offset per
+/// normalized byte (a multi-byte char fills its own bytes; a folded
+/// whitespace run maps to the run's first byte).
+fn normalized_with_map(body: &str) -> (String, Vec<usize>) {
+    let mut out = String::new();
+    let mut map: Vec<usize> = Vec::new();
+    let mut pending_space = false;
+    let mut pending_at = 0;
+    for (index, ch) in body.char_indices() {
+        if ch.is_whitespace() {
+            if !pending_space {
+                pending_space = true;
+                pending_at = index;
+            }
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            map.push(pending_at);
+            pending_space = false;
+        }
+        out.push(ch);
+        for offset in 0..ch.len_utf8() {
+            map.push(index + offset);
+        }
+    }
+    (out, map)
 }
 
 fn window_around(body: &str, start: usize, needle_len: usize) -> String {
@@ -928,6 +999,65 @@ mod tests {
             );
         }
         assert_eq!(facts.extraneous, 0);
+    }
+
+    /// The frozen corpus's gold-grounding contract: every mapped
+    /// fact_gold row's value must anchor in its own email's body
+    /// through the value chain the oracle uses (prose date forms, bare
+    /// month-day, ISO, canonical number, verbatim text — verbatim
+    /// first, then whitespace-normalized, matching the evidence
+    /// audit's semantics on RFC 5322 hard-wrapped bodies). The token
+    /// and window fallbacks are forbidden here: a row that cannot
+    /// anchor its value means the corpus gold does not prove itself,
+    /// and the failure is reported, never papered over.
+    #[test]
+    fn frozen_corpus_fact_gold_anchors_through_the_oracle_chain() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("scenarios/northlight-machine/manifest_eval.db");
+        let truth = crate::score::truth::load_truth(&manifest).unwrap();
+        let mapped: Vec<_> = truth
+            .fact_gold
+            .rows
+            .iter()
+            .filter(|row| row.kind.is_some())
+            .collect();
+        assert_eq!(mapped.len(), 6, "the frozen corpus's mapped gold rows");
+        let mut unanchored = Vec::new();
+        for row in &mapped {
+            let body = truth
+                .fact_gold
+                .bodies
+                .get(row.email_id.as_str())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "gold row {}/{}/{} has no corpus body",
+                        row.email_id, row.key, row.position
+                    )
+                });
+            let display = match &row.gold {
+                model::TypedGold::Date(day) => day.clone(),
+                model::TypedGold::Number(number) => canonical_number(*number),
+                model::TypedGold::Text(text) => text.clone(),
+            };
+            let anchored = value_anchor(body, &row.gold);
+            match anchored {
+                Some(window) => assert!(
+                    body.contains(window.as_str()),
+                    "{}/{}/{}: the minted anchor is not a verbatim body substring",
+                    row.email_id,
+                    row.key,
+                    row.position
+                ),
+                None => unanchored.push(format!(
+                    "{}/{}/{} ({display})",
+                    row.email_id, row.key, row.position
+                )),
+            }
+        }
+        assert!(
+            unanchored.is_empty(),
+            "gold rows with no anchor in their body: {unanchored:#?}"
+        );
     }
 
     #[test]

@@ -726,7 +726,7 @@ Field semantics:
 - subject: a short stable label naming WHAT the fact is about — 1 to 3 words, lowercase letters, digits and hyphens only (\"statement\", \"annual-report\", \"rent\"). Use the same label for the same thing throughout a thread.
 - predicate: a short stable label naming WHICH aspect of the subject the fact carries — same charset (\"due-date\", \"balance\", \"delivery\"). Keep it consistent across a thread: the same aspect keeps the same label.
 - span: a verbatim substring copied word for word from the message body — the clause that states the fact, including its punctuation. Never paraphrase, never assemble from pieces.
-- value_text: the exact value phrase inside the span. For a deadline: the date exactly as written (\"8 May 2026\", \"10 avril 2025\"). For an amount: the figure with its currency exactly as written (\"$1,840.00\", \"1 250,50 €\"). For a promise or status: the few words that carry the commitment or the state.
+- value_text: the exact value phrase inside the span. For a deadline: the raw date exactly as written (\"8 May 2026\", \"10 avril 2025\"). For an amount: the raw figure with its currency exactly as written (\"$1,840.00\", \"1 250,50 €\"). For a promise: the COMPLETE promise clause — the full sentence clause that makes the commitment, word for word, never abbreviated words. For a status: the short status phrase that names the state (\"design approved\", \"invoice paid\").
 
 Rules:
 - Extract only what the message explicitly states; never invent. When nothing qualifies, reply [].
@@ -759,7 +759,19 @@ Le brouillon du rapport annuel sera livré avant le 8 mai 2026, comme convenu.
 Cordialement,
 Léa Martin";
 
-const TYPED_FEWSHOT_PROMISE_ASSISTANT: &str = r#"[{"kind":"promise","subject":"rapport-annuel","predicate":"livraison","span":"Le brouillon du rapport annuel sera livré avant le 8 mai 2026, comme convenu.","value_text":"8 mai 2026"}]"#;
+const TYPED_FEWSHOT_PROMISE_ASSISTANT: &str = r#"[{"kind":"promise","subject":"rapport-annuel","predicate":"livraison","span":"Le brouillon du rapport annuel sera livré avant le 8 mai 2026, comme convenu.","value_text":"Le brouillon du rapport annuel sera livré avant le 8 mai 2026"}]"#;
+
+const TYPED_FEWSHOT_STATUS_USER: &str = "\
+From: paul@studio.example
+Subject: RE: Enseigne — installation
+
+Bonjour,
+
+Petite nouvelle : l'installation de l'enseigne est terminée et la boutique est rouverte.
+
+Paul";
+
+const TYPED_FEWSHOT_STATUS_ASSISTANT: &str = r#"[{"kind":"status","subject":"enseigne","predicate":"installation","span":"l'installation de l'enseigne est terminée et la boutique est rouverte","value_text":"terminée"}]"#;
 
 const TYPED_FEWSHOT_ABSTAIN_USER: &str = "\
 From: sam@corp.example
@@ -773,7 +785,7 @@ Sam";
 
 const TYPED_FEWSHOT_ABSTAIN_ASSISTANT: &str = "[]";
 
-const TYPED_FEWSHOTS: [FewShotPair; 3] = [
+const TYPED_FEWSHOTS: [FewShotPair; 4] = [
     FewShotPair {
         user: TYPED_FEWSHOT_BANK_USER,
         assistant: TYPED_FEWSHOT_BANK_ASSISTANT,
@@ -781,6 +793,10 @@ const TYPED_FEWSHOTS: [FewShotPair; 3] = [
     FewShotPair {
         user: TYPED_FEWSHOT_PROMISE_USER,
         assistant: TYPED_FEWSHOT_PROMISE_ASSISTANT,
+    },
+    FewShotPair {
+        user: TYPED_FEWSHOT_STATUS_USER,
+        assistant: TYPED_FEWSHOT_STATUS_ASSISTANT,
     },
     FewShotPair {
         user: TYPED_FEWSHOT_ABSTAIN_USER,
@@ -816,7 +832,6 @@ pub(crate) struct TypedProduct {
     pub(crate) candidates: Vec<TypedCandidate>,
     pub(crate) rung: LadderRung,
     pub(crate) retried: bool,
-    pub(crate) raw: String,
 }
 
 /// The typed pass's outcomes, mapped like [`ExtractionResult`].
@@ -879,7 +894,6 @@ pub(crate) fn typed_facts_with_retry(
                 candidates: canonicalize_typed_candidates(candidates),
                 rung,
                 retried: attempt == 1,
-                raw: last_raw,
             });
         }
     }

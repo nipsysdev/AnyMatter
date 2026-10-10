@@ -893,11 +893,15 @@ fn drain_typed_facts(
             }
         }
     }
-    // Counts only — safe under the PII rule.
-    eprintln!(
-        "[anymatter:cli] typed facts telemetry ({})",
-        telemetry.line()
-    );
+    // Counts only — safe under the PII rule. A drain that claimed
+    // nothing prints no telemetry line; the transport-trip line above
+    // stays unconditional.
+    if telemetry != TypedFactsTelemetry::default() {
+        eprintln!(
+            "[anymatter:cli] typed facts telemetry ({})",
+            telemetry.line()
+        );
+    }
     true
 }
 

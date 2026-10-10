@@ -416,6 +416,9 @@ fn facts_body(line: &FactsLine) -> String {
         return format!("{EM_DASH} (manifest carries no fact gold)");
     }
     let mut out = String::new();
+    if let Some(error) = &line.grading_error {
+        out.push_str(&format!("GRADING ERROR — {error}\n"));
+    }
     let kinds = [
         ("deadline", &line.deadline),
         ("amount", &line.amount),
