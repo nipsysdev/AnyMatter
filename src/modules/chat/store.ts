@@ -8,9 +8,9 @@ export type AskPhase = "searching_mail" | "generating";
 // Typed mirror of the Rust AnswerForm contract (ask/form.rs,
 // camelCase). Rust serializes every field (no skip), absent options
 // as explicit null — so all fields are required here, never
-// optional-undefined. Exception: messageCount and group use serde
-// skip_serializing_if, so they are absent (not null) when unset and
-// stay optional.
+// optional-undefined. Exception: messageCount and group (and the
+// FormValue payloads) use serde skip_serializing_if, so they are
+// absent (not null) when unset and stay optional.
 export type FormRowKind = "message" | "person" | "conversation";
 
 export type FormRow = {
@@ -42,6 +42,17 @@ export type AnswerOutcome =
 
 export type AnswerLang = "en" | "fr";
 
+export type FormValueKind = "date" | "number" | "text";
+
+// One typed answer value: only the payload matching kind is ever
+// set; the date rides as an ISO "YYYY-MM-DD" string.
+export type FormValue = {
+  kind: FormValueKind;
+  date?: string;
+  number?: number;
+  text?: string;
+};
+
 export type AnswerForm = {
   outcome: AnswerOutcome;
   lang: AnswerLang;
@@ -51,6 +62,7 @@ export type AnswerForm = {
   plainText: string | null;
   notes: { rowIndex: number; text: string }[];
   droppedRows: number;
+  value?: FormValue;
 };
 
 export type AskEvent =

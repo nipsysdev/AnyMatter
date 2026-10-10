@@ -72,6 +72,7 @@ name = "anymatter"
 version = "0.1.0"
 dependencies = [
  "anymatter_door",
+ "chrono",
  "fastembed",
  "html2text",
  "jsonrepair-rs",

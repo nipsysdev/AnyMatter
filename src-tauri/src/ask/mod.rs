@@ -158,6 +158,10 @@ pub enum AskPhase {
     Generating,
 }
 
+// The Form variant carries the whole typed form inline on purpose:
+// events are short-lived in-process, and boxing would ripple through
+// every emit site for no latency win.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(
     tag = "event",
@@ -1502,6 +1506,7 @@ fn bare_form(outcome: Outcome, lang: Lang) -> AnswerForm {
         plain_text: None,
         notes: Vec::new(),
         dropped_rows: 0,
+        value: None,
     }
 }
 
@@ -1669,8 +1674,20 @@ fn record_sender_verification(
 }
 
 /// Hand the finished form to both consumers: the event channel (GUI)
-/// and the envelope slot (headless).
+/// and the envelope slot (headless). An invalid typed value never
+/// crosses this boundary: it would serialize a NaN/inf payload as
+/// JSON null. Current producers cannot build one, but the contract is
+/// enforced here rather than trusted. The kind is named for diagnosis;
+/// the payload never is.
 fn deliver_form(form: AnswerForm, emit: &mut dyn FnMut(AskEvent), out: &mut Option<AnswerForm>) {
+    let mut form = form;
+    if form.value.as_ref().is_some_and(|value| !value.is_valid()) {
+        eprintln!(
+            "ask: answer form carried an invalid typed value (kind {:?}); dropped",
+            form.value.as_ref().map(|value| value.kind)
+        );
+        form.value = None;
+    }
     emit(AskEvent::Form { form: form.clone() });
     *out = Some(form);
 }
@@ -2041,6 +2058,7 @@ mod tests {
                 plain_text: None,
                 notes: Vec::new(),
                 dropped_rows: 0,
+                value: None,
             })
         );
         assert_eq!(
@@ -5162,5 +5180,43 @@ mod tests {
         assert_eq!(form.outcome, Outcome::Undecided);
         assert_eq!(form.tool.as_deref(), Some("list_senders"));
         assert!(form.rows.is_empty());
+    }
+
+    /// The emit boundary refuses an invalid typed value on both
+    /// consumers: event channel and envelope slot see value None. A
+    /// valid value passes untouched.
+    #[test]
+    fn deliver_form_drops_an_invalid_typed_value() {
+        use form::{FormValue, ValueKind};
+
+        let invalid = FormValue {
+            kind: ValueKind::Number,
+            date: None,
+            number: Some(f64::NAN),
+            text: None,
+        };
+        let mut form = bare_form(Outcome::Answered, Lang::En);
+        form.value = Some(invalid);
+        let mut emitted: Vec<AskEvent> = Vec::new();
+        let mut out = None;
+        deliver_form(form, &mut |event| emitted.push(event), &mut out);
+        for event in &emitted {
+            if let AskEvent::Form { form } = event {
+                assert_eq!(form.value, None);
+            }
+        }
+        assert_eq!(out.unwrap().value, None);
+
+        let mut form = bare_form(Outcome::Answered, Lang::En);
+        form.value = Some(FormValue::date("2026-03-02"));
+        let mut emitted: Vec<AskEvent> = Vec::new();
+        let mut out = None;
+        deliver_form(form, &mut |event| emitted.push(event), &mut out);
+        for event in &emitted {
+            if let AskEvent::Form { form } = event {
+                assert!(form.value.as_ref().is_some_and(FormValue::is_valid));
+            }
+        }
+        assert_eq!(out.unwrap().value, Some(FormValue::date("2026-03-02")));
     }
 }
