@@ -1,10 +1,10 @@
 {
   "envelope": {
-    "subject": "Login verification code 842335",
-    "body": "A sign-in attempt was made on your Ledgerly account from an unrecognized browser. Use verification code 842335 to complete the login. The code expires in 10 minutes. If you did not attempt to sign in, reset your password immediately. This is an automated message — no reply is needed.",
+    "subject": "Ledgerly verification code 842335",
+    "body": "A sign-in confirmation was requested for your Ledgerly account. Enter verification code 842335 in your browser to continue. The code is valid for 10 minutes and can be used once. If this attempt was not yours, disregard this message and secure your account by resetting your password. Automated notice from Ledgerly — no reply required. Questions: invoices@ledgerly.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
   "vintage": 3

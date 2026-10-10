@@ -344,38 +344,47 @@ fn truth_mentions(conn: &Connection) -> Result<HashMap<String, MentionSurfaces>,
 }
 
 fn truth_queries(conn: &Connection) -> Result<Vec<TruthQuery>, TruthError> {
-    let mut stmt = conn.prepare(
-        "SELECT q.id, a.answer, a.refusal
-           FROM queries q
+    // The drawer column arrived with schema 4; a schema-3 manifest (an
+    // older scenario dir still feeding trend or score) reads as
+    // all-core, so historical artifacts keep re-scoring.
+    let drawer_column = table_has_column(conn, "queries", "drawer")?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT q.id, a.answer, a.refusal{} FROM queries q
            LEFT JOIN answers a ON a.query_id = q.id
           ORDER BY q.id",
-    )?;
+        if drawer_column { ", q.drawer" } else { "" }
+    ))?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, Option<String>>(1)?,
             row.get::<_, Option<i64>>(2)?,
+            row.get::<_, Option<i64>>(3)?,
         ))
     })?;
     Ok(rows
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .map(|(query_id, answer, refusal)| {
+        .map(|(query_id, answer, refusal, drawer)| {
             let answer_json = answer
                 .as_deref()
                 .and_then(|text| serde_json::from_str(text).ok());
-            let expected_count = answer_json
-                .as_ref()
-                .and_then(|value: &serde_json::Value| value.get("count"))
-                .and_then(serde_json::Value::as_i64);
-            TruthQuery {
-                query_id,
-                refusal: refusal.unwrap_or(0) != 0,
-                expected_count,
-                answer_json,
-            }
+            let mut query =
+                TruthQuery::from_answer(query_id, refusal.unwrap_or(0) != 0, answer_json);
+            query.drawer = drawer.unwrap_or(0) != 0;
+            query
         })
         .collect())
+}
+
+/// Whether `table` carries `column`: the additive-column gate that
+/// lets current code read manifests from older schema generations.
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, TruthError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(columns.iter().any(|name| name == column))
 }
 
 #[cfg(test)]
@@ -839,7 +848,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            2
+            4
         );
     }
 }

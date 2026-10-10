@@ -230,7 +230,7 @@ fn northlight_prompts_carry_every_contract_surface() {
     let world = northlight();
     let pack = ExemplarPack::load().expect("pack");
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 168);
+    assert_eq!(jobs.len(), 175);
     let mut voice_sections = 0;
     for job in &jobs {
         let inputs = PromptInputs {
@@ -415,7 +415,7 @@ fn pinned_subjects_render_as_verbatim_instructions_and_dates_carry_relation_line
     let jobs = compile(&world);
     let pinned = jobs
         .iter()
-        .find(|job| job.spec.subject_pinned.is_some())
+        .find(|job| job.spec.subject_pinned.as_deref() == Some("Menu update"))
         .expect("the frozen world pins a subject");
     let inputs = PromptInputs {
         job: pinned,

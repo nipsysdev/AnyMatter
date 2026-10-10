@@ -1036,7 +1036,7 @@ cast:
   - id: P61
     canonical:
       name: Camille Duret
-      organization: null
+      organization: O01
       role: external
     addresses:
     - team@harborline.example
@@ -1101,6 +1101,7 @@ cast:
     - mention@noreply.ledgerly.example
     - assign@noreply.ledgerly.example
     - push@noreply.ledgerly.example
+    - billing@ledgerly.example
     aliases: []
   - id: O08
     name: Northbeam
@@ -1144,6 +1145,7 @@ cast:
     domain: enseigneslumiere.example
     addresses:
     - orders@enseigneslumiere.example
+    - production@enseigneslumiere.example
     aliases: []
   - id: O14
     name: Wise
@@ -1486,8 +1488,8 @@ timeline:
     description: Meridian Bank wire cutoff changes from 2pm to noon
     key: wire_cutoff
   - id: EV05
-    date: 2025-03-09
-    description: Halcyon deadline slips from March 20 to March 27
+    date: 2024-01-06
+    description: Halcyon rebrand deadline slips from 31 December 2023 to 6 January 2024
     key: deadline
   - id: EV06
     date: 2025-04-10
@@ -1605,6 +1607,12 @@ matters:
     primary: false
   - email: E155
     primary: false
+  - email: E173
+    primary: false
+  - email: E174
+    primary: false
+  - email: E175
+    primary: false
   threads:
   - T001
   - T002
@@ -1614,6 +1622,7 @@ matters:
   - T126
   - T138
   - T139
+  - T154
   evidence_profile: fully_evidenced
 - id: M02
   name: Fondation Rivière annual report
@@ -1637,12 +1646,17 @@ matters:
     primary: false
   - email: E156
     primary: false
+  - email: E169
+    primary: false
+  - email: E170
+    primary: false
   threads:
   - T005
   - T006
   - T007
   - T008
   - T132
+  - T152
   evidence_profile: fully_evidenced
 - id: M03
   name: Kestrel brand refresh
@@ -1744,7 +1758,7 @@ matters:
   - T081
   evidence_profile: loose
 - id: M13
-  name: Visual identity rates inquiry
+  name: Tarifs identité visuelle
   summary: New correspondent asking for pricing details on visual identity work.
   emails:
   - email: E094
@@ -2232,7 +2246,7 @@ threads:
     omit_references: false
 - id: T002
   kind: fork
-  subject_pinned: null
+  subject_pinned: Logo direction feedback
   collides_with: null
   emails:
   - E005
@@ -2836,7 +2850,7 @@ threads:
   structure: null
 - id: T082
   kind: singleton
-  subject_pinned: null
+  subject_pinned: Tarifs identité
   collides_with: null
   emails:
   - E094
@@ -3332,6 +3346,43 @@ threads:
   emails:
   - E168
   structure: null
+- id: T152
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E169
+  - E170
+  structure:
+  - email: E170
+    parent: E169
+    omit_references: false
+- id: T153
+  kind: chain
+  subject_pinned: Invoice INV-2026-06
+  collides_with: null
+  emails:
+  - E171
+  - E172
+  structure:
+  - email: E172
+    parent: E171
+    omit_references: false
+- id: T154
+  kind: chain
+  subject_pinned: Entrance fascia project
+  collides_with: null
+  emails:
+  - E173
+  - E174
+  - E175
+  structure:
+  - email: E174
+    parent: E173
+    omit_references: false
+  - email: E175
+    parent: E174
+    omit_references: false
 emails:
 - id: E001
   thread: T001
@@ -3525,7 +3576,7 @@ emails:
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV01
+  - EV05
   value_refs: []
   mentions:
   - P10
@@ -3535,7 +3586,7 @@ emails:
   method: null
   otp: null
   evidence: content
-  notes: This is one of two replies to the same first message in a design review, giving feedback distinct from its sibling reply; it names Chantal Dubois in passing and refers to the work only as the seasonal menu collateral, testing whether the model treats the two replies as separate takes on one thread.
+  notes: This is one of two replies to the same first message in a design review, giving feedback distinct from its sibling reply; it names Chantal Dubois in passing and refers to the work only as the seasonal menu collateral, testing whether the model treats the two replies as separate takes on one thread. Date roles — the deadline itself stands at 6 January 2024 after slipping from 31 December 2023; the body cites it as the settled deadline and never dates the deadline itself any later.
 - id: E006
   thread: T002
   date: 2024-01-29T16:37:39Z
@@ -3564,7 +3615,8 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV01
   value_refs: []
   mentions:
   - O02
@@ -3603,7 +3655,8 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV05
   value_refs: []
   mentions:
   - P13
@@ -3723,6 +3776,7 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
+  - O01
   - P04
   cc: []
   reply_to: null
@@ -3730,7 +3784,7 @@ emails:
   method: null
   otp: null
   evidence: content
-  notes: 'Note: a standalone everyday email whose subject coincidentally matches another conversation''s subject — the two are unrelated; the prose mentions studio colleague Amélie Lavoie by name and refers to the work only by its substance (the seasonal menu collateral work).'
+  notes: 'Note: a standalone everyday email whose subject coincidentally matches another conversation''s subject — the two are unrelated; the prose mentions studio colleague Amélie Lavoie by name and refers to the work only by its substance (the seasonal menu collateral work); the body names Amélie Lavoie together with Northlight Studio — they are with Northlight Studio, so a reader can tell which organization they speak for'
 - id: E011
   thread: T005
   date: 2024-04-01T19:03:59Z
@@ -6992,7 +7046,7 @@ emails:
     phone_sent: false
     subject_shape: le_2_words
   event_refs:
-  - EV05
+  - EV06
   value_refs: []
   mentions: []
   cc: []
@@ -7001,7 +7055,7 @@ emails:
   method: null
   otp: null
   evidence: name
-  notes: Premier message d'un nouveau correspondant qui écrit pour revenir à Visual identity rates ; aucune réponse n'a suivi, le message ayant été noyé parmi les courriers de fin de mois.
+  notes: Premier message d'un nouveau correspondant ; il a découvert le studio par le rapport annuel de la Fondation Rivière (le cycle lancé le 10 avril 2025) et demande vos tarifs pour un travail d'identité visuelle ; aucune réponse n'a suivi, le message ayant été noyé parmi les courriers de fin de mois.
 - id: E095
   thread: T083
   date: 2026-01-17T14:00:59Z
@@ -7190,8 +7244,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV05
+  event_refs: []
   value_refs: []
   mentions:
   - P06
@@ -7230,8 +7283,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV06
+  event_refs: []
   value_refs: []
   mentions: []
   cc: []
@@ -9498,7 +9550,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: Money-received notification from the transfer service stating verbatim that Marc Tremblay sent 1,850.00 CAD on 2026-06-14.
+  notes: Money-sent notification from the transfer service stating verbatim that the studio sent 1,250.00 CAD to Marc Tremblay on 2026-06-15.
 - id: E159
   thread: T142
   date: 2026-09-24T12:46:52Z
@@ -9536,7 +9588,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: Money-sent notification from the transfer service stating verbatim that the studio sent 420.00 CAD to Olivier Girard on 2026-09-23 for a print deposit.
+  notes: Money-sent notification from the transfer service stating verbatim that the studio sent 1,450.00 EUR to Olivier Girard on 2026-09-24.
 - id: E160
   thread: T143
   date: 2024-12-19T21:50:04Z
@@ -9641,13 +9693,14 @@ emails:
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O01
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: The studio owner sends a friendly note to an overseas photographer asking if she is still available in June for the studio reshoot.
+  notes: The studio owner sends a friendly note to an overseas photographer asking if she is still available in June for the studio reshoot.; the body names Camille Duret together with Northlight Studio — they are with Northlight Studio, so a reader can tell which organization they speak for
 - id: E163
   thread: T146
   date: 2026-03-23T21:00:37Z
@@ -9870,16 +9923,350 @@ emails:
   method: null
   otp: null
   notes: A brief friendly follow-up from the correspondent reminding the studio owner about the workshop deadline and thanking her for the tips she shared.
+- id: E169
+  thread: T152
+  date: 2026-04-14T20:50:04Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: bare_vocative
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: name
+  notes: 'Note for the studio owner''s opening email to the foundation contact about the annual report: she confirms the deliverable and commits to a date — the body must state, word for word, that the annual-report draft will be delivered by 8 May 2026, and must name the client organization naturally. Eval checks the verbatim commitment phrase and date.; refer to this work naturally using a phrase like ''the Fondation Rivière deal'''
+- id: E170
+  thread: T152
+  date: 2026-04-16T17:33:35Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: neutral
+    greeting_family: hi
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T152
+    key: promise
+    position: 1
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: name
+  notes: 'Note for the foundation contact''s reply in the same exchange: she is glad the date works and commits that the foundation''s final numbers will reach the studio by 22 May 2026 — the body must carry that phrase word for word and name the client organization naturally. Eval checks the verbatim date commitment.; refer to this work naturally using a phrase like ''the Fondation Rivière project'''
+- id: E171
+  thread: T153
+  date: 2026-06-16T14:17:06Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: invoices@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a SaaS provider''s subscription invoice (Transactional, to the studio owner): body confirms invoice INV-2026-06 for the studio plan at the updated rate — balance due $980.00 by 2026-07-01 — quoting the invoice reference, the amount in exactly that digit form, and the due date verbatim; wherever the customer account is named, it is account NL-04412 (the studio''s Ledgerly account reference — use exactly this identifier, never a bare internal code). Eval checks exact amount, reference, and date. The subject and body stay in plain business prose and never quote internal tracking codes.'
+- id: E172
+  thread: T153
+  date: 2026-07-10T21:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: Ledgerly
+    address: billing@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T153
+    key: balance
+    position: 1
+  - thread: T153
+    key: account
+    position: 0
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note for a billing-system payment reminder (Notification, to the studio owner): reminder for invoice INV-2026-06 stating that after the 2026-06-28 partial payment the outstanding balance is $490.00, payable by 2026-07-24 — amount in exactly that digit form, dates verbatim; wherever the customer account is named, it is account NL-04412 (the studio''s Ledgerly account reference — use exactly this identifier, never a bare internal code). Eval checks the recalculated balance and dates. The subject and body stay in plain business prose and never quote internal tracking codes.'
+- id: E173
+  thread: T154
+  date: 2026-04-27T13:56:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: name
+  notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the client signed off on the final artwork, so the shop records the entrance-fascia job as ''design approved'' — the exact status words must appear — and the body names the café. Eval checks the verbatim status phrase and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.; refer to this work naturally using a phrase like ''the Halcyon case'''
+- id: E174
+  thread: T154
+  date: 2026-05-19T20:39:31Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T154
+    key: status
+    position: 1
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: content
+  notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the fascia panels are ''in production'' — exact status words must appear — with installation to follow once the crew confirms a week; the body names the café. Eval checks the verbatim status and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.; refer to this work by its substance only (the seasonal menu collateral work) — do NOT use its name'
+- id: E175
+  thread: T154
+  date: 2026-06-18T17:23:02Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T154
+    key: status
+    position: 2
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: chain
+  notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the crew finished mounting the fascia and the job is ''signage installed'' — exact status words — with photos and the final receipt to follow separately; the body names the café. Eval checks the verbatim status and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.; refer to this work only through the thread (''following up'', ''as discussed'') — do NOT use its name'
 value_tables:
 - thread: T001
   key: deadline
   positions:
   - position: 0
-    value: 2023-12-31
+    value:
+      kind: date
+      date: 2023-12-31
   - position: 2
-    value: 2024-01-03
+    value:
+      kind: date
+      date: 2024-01-03
   - position: 3
-    value: 2024-01-06
+    value:
+      kind: date
+      date: 2024-01-06
+- thread: T152
+  key: promise
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: the annual-report draft will be delivered by 8 May 2026
+  - position: 1
+    value:
+      kind: text
+      text: the foundation's final numbers will reach the studio by 22 May 2026
+- thread: T153
+  key: balance
+  positions:
+  - position: 0
+    value:
+      kind: number
+      number: 980.0
+  - position: 1
+    value:
+      kind: number
+      number: 490.0
+- thread: T153
+  key: account
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: NL-04412
+- thread: T154
+  key: status
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: design approved
+  - position: 1
+    value:
+      kind: text
+      text: in production
+  - position: 2
+    value:
+      kind: text
+      text: signage installed
 style:
   length_histogram:
     110-250: 0.22
@@ -9932,7 +10319,7 @@ style:
   typo_rate: 0.06
 queries:
 - id: Q01
-  question: Who is Sarah Chen? Give their full name.
+  question: Who is Chouchou? Give their full name.
   lookup:
     steps:
     - op: resolve_alias
@@ -9946,6 +10333,7 @@ queries:
   answer_shape:
     name: string
   expected_refusal: false
+  difficulty: null
 - id: Q02
   question: Which Bob Reyes works at Meridian Bank?
   lookup:
@@ -9963,6 +10351,7 @@ queries:
     name: string
     organization: string
   expected_refusal: false
+  difficulty: null
 - id: Q03
   question: How many emails are about Halcyon?
   lookup:
@@ -9976,6 +10365,7 @@ queries:
   answer_shape:
     count: integer
   expected_refusal: false
+  difficulty: null
 - id: Q04
   question: What is the final deadline in the Halcyon rebrand thread?
   lookup:
@@ -9990,6 +10380,7 @@ queries:
   answer_shape:
     value: string
   expected_refusal: false
+  difficulty: null
 - id: Q05
   question: Which email opened the Halcyon work?
   lookup:
@@ -10003,8 +10394,9 @@ queries:
   answer_shape:
     email: string
   expected_refusal: false
+  difficulty: null
 - id: Q06
-  question: Which organization issued the first receipt in the archive?
+  question: Which company first confirmed that a payment of mine went through?
   lookup:
     steps:
     - op: sender_of
@@ -10018,6 +10410,7 @@ queries:
   answer_shape:
     name: string
   expected_refusal: false
+  difficulty: null
 - id: Q07
   question: How many threads does the Fondation Rivière annual report span?
   lookup:
@@ -10031,8 +10424,9 @@ queries:
   answer_shape:
     count: integer
   expected_refusal: false
+  difficulty: null
 - id: Q08
-  question: What was the deadline before its final change in the thread?
+  question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
     steps:
     - op: value_at
@@ -10045,8 +10439,9 @@ queries:
   answer_shape:
     value: string
   expected_refusal: false
+  difficulty: null
 - id: Q09
-  question: Qui est Amélie Lavoie ? Donnez son nom et son organisation.
+  question: Qui est la collègue qui m'a écrit au sujet du glossaire du rapport annuel ? Donnez son nom et son organisation.
   lookup:
     steps:
     - op: resolve_alias
@@ -10062,6 +10457,7 @@ queries:
     name: string
     organization: string
   expected_refusal: false
+  difficulty: null
 - id: Q10
   question: Who is Jean Perron, mentioned in the newsletter?
   lookup:
@@ -10077,6 +10473,500 @@ queries:
   answer_shape:
     name: string
   expected_refusal: true
+  difficulty: null
+- id: Q11
+  question: When did I last exchange with Chantal Dubois?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P10
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q12
+  question: Which email reopened the annual-report work in 2026?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: after_date
+      date: 2026-01-01
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q13
+  question: Has the deadline in the Halcyon work ever moved — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T001
+      key: deadline
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q14
+  question: Several Camilles write to me — which one works with Northlight Studio?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Camille Duret
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: explicit
+    entity: P61
+  answer_shape:
+    name: string
+    organization: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q15
+  question: Which of the two Tremblays in my mail is my contact at the café?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Marc Tremblay
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q16
+  question: In the Halcyon rebrand work, how many emails landed after 1 April 2026?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2026-04-01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: inference
+- id: Q17
+  question: What did I promise the Fondation?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T152
+      key: promise
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q18
+  question: Any idea when the Fondation said their figures would land?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T152
+      key: promise
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q19
+  question: What did the Fondation exchange settle on once both sides had written?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T152
+      key: promise
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q20
+  question: What do I still owe Ledgerly?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T153
+      key: balance
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q21
+  question: How much did Ledgerly bill on the June invoice, before the partial payment?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T153
+      key: balance
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q22
+  question: Did the amount I owe Ledgerly change after the invoice?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T153
+      key: balance
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q23
+  question: Where does the entrance fascia job stand right now?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 2
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q24
+  question: What stage came just before the rebrand signage's current one?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q25
+  question: Which of my contacts have gone quiet since March 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-03-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q26
+  question: Who haven't I heard from at all since June 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-06-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+- id: Q27
+  question: Which company sent the first order confirmation in the rebrand work after 1 June 2025?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2025-06-01
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q28
+  question: Who sent the most recent email in the rebrand work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: latest_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q29
+  question: Whose message opened the annual-report work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+- id: Q30
+  question: Who are all the people involved in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q31
+  question: I wrote to Chantal about the report date — which organization came up by name in that message?
+  lookup:
+    steps:
+    - op: mentions_in
+      email: E169
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q32
+  question: A newsletter mentioned someone called Oncle Rémy — who is that?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Oncle Rémy
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: true
+  difficulty: comprehension
+- id: Q33
+  question: What did I promise the sign shop?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: promise
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: true
+  difficulty: inference
+- id: Q34
+  question: I don't suppose anyone remembers who handles the annual report on the Fondation's side?
+  lookup:
+    steps:
+    - op: sender_of
+      email: E170
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: comprehension
+- id: Q35
+  question: What state did the sign shop first log for the fascia job?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+- id: Q36
+  question: Who is Devi Rao, and who do they work for?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Devi Rao
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+    organization: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: true
+- id: Q37
+  question: What was the last thing Sophie Delacroix sent me before September?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P39
+    - op: before_date
+      date: 2026-09-01
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: true
+- id: Q38
+  question: How many emails did the Kestrel work get before September 2024?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M03
+    - op: before_date
+      date: 2024-09-01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: lookup
+  drawer: true
+- id: Q39
+  question: Has the entrance fascia job changed state since approval — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T154
+      key: status
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: true
+- id: Q40
+  question: Two Sophies write to me — which one deals with Atelier Presse?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Sophie Delacroix
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: true
+- id: Q41
+  question: Any chance you know who confirmed receiving the kickoff materials?
+  lookup:
+    steps:
+    - op: sender_of
+      email: E036
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: true
+- id: Q42
+  question: Do we know who Dr. Anna Weiss is?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Dr. Anna Weiss
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: true
+  difficulty: lookup
+  drawer: true
 coverage:
   stress_cases:
   - case: esp_receipt_marketing_footer

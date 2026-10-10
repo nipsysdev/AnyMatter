@@ -260,7 +260,7 @@ export default function Dashboard() {
 
       <p className="text-xs text-neutral-500">
         Coverage: {report.coverage.strict_correct}/{report.coverage.total} questions
-        answered strictly · {report.coverage.prose} prose ·{" "}
+        answered strictly · {report.coverage.recorded} recorded ·{" "}
         {report.coverage.no_path} without a path ·{" "}
         {report.coverage.no_match_literal} no-match literals
       </p>

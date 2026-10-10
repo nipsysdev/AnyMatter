@@ -97,13 +97,13 @@ impl CliSession {
         cli_path: &Path,
         db_path: &Path,
         resolved_base_url: Option<&str>,
-        corpus_path: Option<&Path>,
+        fixed_now: Option<&str>,
         stderr_tail: SharedTail,
         handshake_timeout: Duration,
     ) -> Result<Self, SessionError> {
         let mut cmd = tokio::process::Command::new(cli_path);
         cmd.arg("--db").arg(db_path);
-        apply_child_env(&mut cmd, resolved_base_url, corpus_path);
+        apply_child_env(&mut cmd, resolved_base_url, fixed_now);
         let (transport, stderr) = TokioChildProcess::builder(cmd)
             .stderr(Stdio::piped())
             .spawn()

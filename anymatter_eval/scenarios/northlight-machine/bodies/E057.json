@@ -1,10 +1,10 @@
 {
   "envelope": {
-    "subject": "Payment receipt - April 2025",
-    "body": "This confirms that your payment for the April 2025 billing period has been received in full. No further amount is due. Your official receipt is attached to this message; please see attached northbeam-receipt-2025-04.pdf for your records. Keep this document for accounting purposes. Questions about this receipt? Reply to this email or write to invoices@northbeam.example.\n\nNorthbeam Billing • invoices@northbeam.example • This is an automated receipt notice.",
+    "subject": "April invoice payment receipt",
+    "body": "This confirms your April payment was processed and applied to your account. The invoice balance is now cleared and nothing further is outstanding. Your official receipt is attached — see attached northbeam-receipt-2025-04.pdf. Keep it for your records. Need help? Contact us anytime at invoices@northbeam.example.",
     "signature": null
   },
-  "attempts": 1,
+  "attempts": 2,
   "flagged": false,
   "findings": [],
   "vintage": 3

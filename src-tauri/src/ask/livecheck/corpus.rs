@@ -414,23 +414,25 @@ pub(super) fn corpus_seed_payload(manifest: &Path) -> Result<Vec<SenderClassSeed
 }
 
 /// The corpus battery's clock pin: the manifest's `observed_as_of`
-/// row, falling back to the same law derived from the manifest's
-/// newest email (for corpora rendered before the row existed — the
-/// two agree by construction once the row is present). A row that
-/// is blank, unparseable, or older than the newest email would
-/// silently misdate every recency window, so it is warned about and
-/// discarded in favor of the derivation.
-fn resolve_corpus_pin(manifest: &Path) -> Option<String> {
-    let fallback = day_after_newest(manifest);
+/// row — every manifest the renderer writes carries it, so a manifest
+/// with no row is a hard error rather than a silent wall-clock pin.
+/// A row that is blank, unparseable, or older than the newest email
+/// would silently misdate every recency window, so it is warned
+/// about and discarded in favor of the day-after-newest derivation.
+fn resolve_corpus_pin(manifest: &Path) -> Result<String, String> {
     let row = match read_observed_as_of_row(manifest) {
         Ok(Some(row)) => row,
-        Ok(None) => return fallback,
+        Ok(None) => {
+            return Err(format!(
+                "manifest has no '{OBSERVED_AS_OF_KEY}' row — every rendered manifest carries it"
+            ));
+        }
         Err(reason) => {
             eprintln!(
                 "livecheck-corpus: {OBSERVED_AS_OF_KEY} row unreadable ({reason}) — \
                  falling back to day-after-newest"
             );
-            return fallback;
+            return derived_pin(manifest);
         }
     };
     let trimmed = row.trim();
@@ -439,14 +441,14 @@ fn resolve_corpus_pin(manifest: &Path) -> Option<String> {
             "livecheck-corpus: blank {OBSERVED_AS_OF_KEY} row — \
              falling back to day-after-newest"
         );
-        return fallback;
+        return derived_pin(manifest);
     }
     let Some(pin_unix) = super::super::parse_rfc3339_unix(trimmed) else {
         eprintln!(
             "livecheck-corpus: unparseable {OBSERVED_AS_OF_KEY} row {trimmed} — \
              falling back to day-after-newest"
         );
-        return fallback;
+        return derived_pin(manifest);
     };
     if let Some(newest) = newest_date_utc(manifest) {
         if let Some(newest_unix) = super::super::parse_rfc3339_unix(&newest) {
@@ -455,11 +457,19 @@ fn resolve_corpus_pin(manifest: &Path) -> Option<String> {
                     "livecheck-corpus: {OBSERVED_AS_OF_KEY} row {trimmed} predates the \
                      newest email {newest} — falling back to day-after-newest"
                 );
-                return fallback;
+                return derived_pin(manifest);
             }
         }
     }
-    Some(row)
+    Ok(row)
+}
+
+/// The failure-mode fallback behind the row guards: the
+/// day-after-newest derivation. A manifest it cannot derive from
+/// (no emails, unreadable database) fails the resolution too.
+fn derived_pin(manifest: &Path) -> Result<String, String> {
+    day_after_newest(manifest)
+        .ok_or_else(|| "cannot derive day-after-newest from the manifest's emails".to_string())
 }
 
 fn read_observed_as_of_row(manifest: &Path) -> Result<Option<String>, String> {
@@ -605,7 +615,7 @@ fn provision_corpus_store_inner() -> PathBuf {
     // The battery's clock pin comes from the corpus itself: stamped
     // beside the store so the run needs no operator-set env var.
     let pin = resolve_corpus_pin(&manifest)
-        .expect("resolve observed_as_of (manifest row or newest-email derivation)");
+        .expect("resolve the corpus clock pin from the manifest's observed_as_of row");
     write_corpus_clock_pin(&db, &pin).expect("stamp the corpus clock pin beside the store");
     println!(
         "livecheck-corpus: store ready at {} (messages seeded={}, clock pin {})",
@@ -676,8 +686,29 @@ mod tests {
 
     /// A synthetic manifest with the meta table and an emails table
     /// carrying only what the clock-pin reader touches: the
-    /// `observed_as_of` row (optional) and the `date_utc` column.
-    fn pin_fixture(tag: &str, observed_as_of: Option<&str>, date_utcs: &[&str]) -> PathBuf {
+    /// `observed_as_of` row and the `date_utc` column.
+    fn pin_fixture(tag: &str, observed_as_of: &str, date_utcs: &[&str]) -> PathBuf {
+        let manifest = manifest_fixture(tag);
+        let conn = Connection::open(&manifest).unwrap();
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            rusqlite::params![OBSERVED_AS_OF_KEY, observed_as_of],
+        )
+        .unwrap();
+        insert_email_dates(&conn, date_utcs);
+        manifest
+    }
+
+    /// The error-path shape: a manifest with an emails table but no
+    /// `observed_as_of` meta row at all.
+    fn rowless_pin_fixture(tag: &str) -> PathBuf {
+        let manifest = manifest_fixture(tag);
+        let conn = Connection::open(&manifest).unwrap();
+        insert_email_dates(&conn, &["2026-09-24T12:00:00+00:00"]);
+        manifest
+    }
+
+    fn manifest_fixture(tag: &str) -> PathBuf {
         let dir = crate::store::testutil::scratch(tag);
         let manifest = dir.join("manifest_eval.db");
         let conn = Connection::open(&manifest).unwrap();
@@ -686,13 +717,10 @@ mod tests {
              CREATE TABLE emails (id TEXT PRIMARY KEY, date_utc TEXT NOT NULL);",
         )
         .unwrap();
-        if let Some(value) = observed_as_of {
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-                rusqlite::params![OBSERVED_AS_OF_KEY, value],
-            )
-            .unwrap();
-        }
+        manifest
+    }
+
+    fn insert_email_dates(conn: &Connection, date_utcs: &[&str]) {
         for (index, date_utc) in date_utcs.iter().enumerate() {
             conn.execute(
                 "INSERT INTO emails (id, date_utc) VALUES (?1, ?2)",
@@ -700,7 +728,6 @@ mod tests {
             )
             .unwrap();
         }
-        manifest
     }
 
     /// The date law on literal prefixes: always the next day's UTC
@@ -754,12 +781,12 @@ mod tests {
     fn corpus_pin_prefers_the_manifest_row() {
         let manifest = pin_fixture(
             "livecheck-pin-row",
-            Some("2031-01-01T00:00:00Z"),
+            "2031-01-01T00:00:00Z",
             &["2026-09-24T12:00:00+00:00", "2026-02-03T09:00:00+00:00"],
         );
         assert_eq!(
             resolve_corpus_pin(&manifest),
-            Some("2031-01-01T00:00:00Z".to_string())
+            Ok("2031-01-01T00:00:00Z".to_string())
         );
     }
 
@@ -770,12 +797,12 @@ mod tests {
     fn stale_pin_row_predating_the_newest_email_falls_back() {
         let manifest = pin_fixture(
             "livecheck-pin-stale",
-            Some("2020-01-01T00:00:00Z"),
+            "2020-01-01T00:00:00Z",
             &["2026-09-24T12:00:00+00:00", "2026-02-03T09:00:00+00:00"],
         );
         assert_eq!(
             resolve_corpus_pin(&manifest),
-            Some("2026-09-25T00:00:00Z".to_string())
+            Ok("2026-09-25T00:00:00Z".to_string())
         );
     }
 
@@ -786,38 +813,26 @@ mod tests {
         for (index, bad) in ["", "   ", "not-a-date"].iter().enumerate() {
             let manifest = pin_fixture(
                 &format!("livecheck-pin-bad-{index}"),
-                Some(bad),
+                bad,
                 &["2026-09-24T12:00:00+00:00"],
             );
             assert_eq!(
                 resolve_corpus_pin(&manifest),
-                Some("2026-09-25T00:00:00Z".to_string()),
+                Ok("2026-09-25T00:00:00Z".to_string()),
                 "row {bad:?} must not win"
             );
         }
     }
 
-    /// Pre-row manifests still pin deterministically: the same
-    /// day-after-newest law render applies, over the newest
-    /// `date_utc` (lexicographic MAX == chronological MAX for the
-    /// manifest's uniform RFC 3339 format).
+    /// A manifest with no observed_as_of row is a hard error: every
+    /// manifest the renderer writes carries the row, and silently
+    /// pinning from the wall clock would misdate every recency
+    /// window.
     #[test]
-    fn corpus_pin_falls_back_to_day_after_the_newest_email() {
-        let manifest = pin_fixture(
-            "livecheck-pin-fallback",
-            None,
-            &[
-                "2026-01-15T08:00:00+00:00",
-                "2026-09-24T12:00:00+00:00",
-                "2025-12-30T23:59:59+00:00",
-            ],
-        );
-        assert_eq!(
-            resolve_corpus_pin(&manifest),
-            Some("2026-09-25T00:00:00Z".to_string())
-        );
-        let empty = pin_fixture("livecheck-pin-empty", None, &[]);
-        assert_eq!(resolve_corpus_pin(&empty), None);
+    fn a_manifest_without_the_pin_row_is_a_hard_error() {
+        let manifest = rowless_pin_fixture("livecheck-pin-rowless");
+        let err = resolve_corpus_pin(&manifest).unwrap_err();
+        assert!(err.contains(OBSERVED_AS_OF_KEY), "{err}");
     }
 
     /// The frozen corpus's pin, pinned structurally so a corpus
@@ -1022,13 +1037,13 @@ mod tests {
     }
 
     /// Mirrors anymatter_eval's frozen pin so the two mapping copies
-    /// cannot drift apart silently: 156 seeds from the frozen
-    /// manifest, split 89 person / 13 newsletter / 26 business /
-    /// 28 system, all mids unique.
+    /// cannot drift apart silently: 163 seeds from the frozen
+    /// manifest, split 91 person / 13 newsletter / 30 business /
+    /// 29 system, all mids unique.
     #[test]
     fn frozen_corpus_seed_payload_is_pinned() {
         let payload = corpus_seed_payload(&scenario().join("manifest_eval.db")).unwrap();
-        assert_eq!(payload.len(), 156);
+        assert_eq!(payload.len(), 163);
         let mut counts = std::collections::BTreeMap::new();
         let mut mids = std::collections::HashSet::new();
         for seed in &payload {
@@ -1038,10 +1053,10 @@ mod tests {
         assert_eq!(
             counts,
             std::collections::BTreeMap::from([
-                ("person", 89),
+                ("person", 91),
                 ("newsletter", 13),
-                ("business", 26),
-                ("system", 28),
+                ("business", 30),
+                ("system", 29),
             ])
         );
         assert!(payload.contains(&SenderClassSeed {
@@ -1084,10 +1099,14 @@ mod tests {
     /// the owner's sent reply E023 threads with its corpus-side
     /// parent E022, so marc — the designated LIVECHECK_CONTACT — has
     /// a two-member newest conversation and the corpus battery
-    /// exercises the multi-row rendering path. chantal and olivier
-    /// each joined a two-member thread too; devi and amelie still
-    /// have singleton newest conversations (late-2025 OOO
-    /// auto-replies referencing nothing). If corpus surgery or
+    /// exercises the multi-row rendering path. olivier joins a
+    /// two-member thread too. chantal's newest conversation is the
+    /// planted promise pair in reverse order — a corpus-side reply
+    /// whose owner-sent parent imports second — so it stays a
+    /// singleton: cross-import joins key on stored own message-ids,
+    /// which a reply imported before its parent never matches. devi
+    /// and amelie still have singleton newest conversations (late-2025
+    /// OOO auto-replies referencing nothing). If corpus surgery or
     /// threading changes any of this, this test breaks deliberately —
     /// revisit the designated contact and the module docs together.
     #[test]
@@ -1120,10 +1139,11 @@ mod tests {
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 2),
-            // Chantal's newest FR thread gained the corpus-v2 gesture
-            // reply (a planted pure "remerciements"), making it a
-            // three-member conversation.
-            ("chantal.dubois@fondationriviere.example", 3),
+            // The planted promise pair imports reply-first (the corpus
+            // reply lands with corpus.mbox, the owner-sent parent with
+            // sent.mbox), so the pair stays split into singletons and
+            // Chantal's newest conversation is her reply alone.
+            ("chantal.dubois@fondationriviere.example", 1),
             ("olivier.girard@atelierpresse.example", 2),
         ]
         .iter()

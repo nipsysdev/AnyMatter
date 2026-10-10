@@ -1005,13 +1005,13 @@ cast:
     appears_in: []
   - id: P59
     canonical:
-      name: '{{k:person_name-413}}'
+      name: '{{k:person_name-420}}'
       organization: null
       role: external
     addresses:
     - desk@vregelgraphics.example
     aliases:
-    - form: '{{k:person_name-413}}'
+    - form: '{{k:person_name-420}}'
       kind: display_name
       emails: []
     persona: null
@@ -1020,13 +1020,13 @@ cast:
     appears_in: []
   - id: P60
     canonical:
-      name: '{{k:person_name-415}}'
+      name: '{{k:person_name-422}}'
       organization: null
       role: external
     addresses:
     - contato@estudiolume.example
     aliases:
-    - form: '{{k:person_name-415}}'
+    - form: '{{k:person_name-422}}'
       kind: display_name
       emails: []
     persona: null
@@ -1035,13 +1035,13 @@ cast:
     appears_in: []
   - id: P61
     canonical:
-      name: '{{k:person_name-417}}'
-      organization: null
+      name: '{{k:person_name-424}}'
+      organization: O01
       role: external
     addresses:
     - team@harborline.example
     aliases:
-    - form: '{{k:person_name-417}}'
+    - form: '{{k:person_name-424}}'
       kind: display_name
       emails: []
     persona: null
@@ -1090,6 +1090,8 @@ cast:
     - notices1@meridianbank.example
     - notices2@meridianbank.example
     - notices3@meridianbank.example
+    - notices4@meridianbank.example
+    - notices5@meridianbank.example
     aliases: []
   - id: O07
     name: '{{k:org_name-7}}'
@@ -1101,6 +1103,7 @@ cast:
     - mention@noreply.ledgerly.example
     - assign@noreply.ledgerly.example
     - push@noreply.ledgerly.example
+    - billing@ledgerly.example
     aliases: []
   - id: O08
     name: '{{k:org_name-8}}'
@@ -1144,6 +1147,7 @@ cast:
     domain: enseigneslumiere.example
     addresses:
     - orders@enseigneslumiere.example
+    - production@enseigneslumiere.example
     aliases: []
   - id: O14
     name: '{{k:org_name-14}}'
@@ -1486,8 +1490,8 @@ timeline:
     description: Meridian Bank wire cutoff changes from 2pm to noon
     key: wire_cutoff
   - id: EV05
-    date: 2025-03-09
-    description: Halcyon deadline slips from March 20 to March 27
+    date: 2024-01-09
+    description: Halcyon rebrand deadline slips from 31 December 2023 to 6 January 2024
     key: deadline
   - id: EV06
     date: 2025-04-10
@@ -1605,6 +1609,12 @@ matters:
     primary: false
   - email: E155
     primary: false
+  - email: E173
+    primary: false
+  - email: E174
+    primary: false
+  - email: E175
+    primary: false
   threads:
   - T001
   - T002
@@ -1614,6 +1624,7 @@ matters:
   - T126
   - T138
   - T139
+  - T154
   evidence_profile: fully_evidenced
 - id: M02
   name: Fondation Rivière annual report
@@ -1637,12 +1648,17 @@ matters:
     primary: false
   - email: E156
     primary: false
+  - email: E169
+    primary: false
+  - email: E170
+    primary: false
   threads:
   - T005
   - T006
   - T007
   - T008
   - T132
+  - T152
   evidence_profile: fully_evidenced
 - id: M03
   name: Kestrel brand refresh
@@ -1744,7 +1760,7 @@ matters:
   - T081
   evidence_profile: loose
 - id: M13
-  name: Visual identity rates inquiry
+  name: Tarifs identité visuelle
   summary: New correspondent asking for pricing details on visual identity work.
   emails:
   - email: E094
@@ -3270,67 +3286,118 @@ threads:
   - E159
   structure: null
 - id: T143
-  kind: singleton
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E160
-  structure: null
-- id: T144
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E161
-  structure: null
-- id: T145
-  kind: singleton
+  structure:
+  - email: E161
+    parent: E160
+    omit_references: false
+- id: T144
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E162
-  structure: null
-- id: T146
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E163
-  structure: null
-- id: T147
-  kind: singleton
+  structure:
+  - email: E163
+    parent: E162
+    omit_references: false
+- id: T145
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E164
-  structure: null
-- id: T148
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E165
-  structure: null
-- id: T149
-  kind: singleton
-  subject_pinned: null
-  collides_with: null
-  emails:
   - E166
-  structure: null
-- id: T150
+  structure:
+  - email: E165
+    parent: E164
+    omit_references: false
+  - email: E166
+    parent: E165
+    omit_references: false
+- id: T146
   kind: singleton
   subject_pinned: null
   collides_with: null
   emails:
   - E167
   structure: null
-- id: T151
+- id: T147
   kind: singleton
   subject_pinned: null
   collides_with: null
   emails:
   - E168
+  structure: null
+- id: T148
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E169
+  structure: null
+- id: T149
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E170
+  structure: null
+- id: T150
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E171
+  structure: null
+- id: T151
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E172
+  structure: null
+- id: T152
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E173
+  structure: null
+- id: T153
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E174
+  structure: null
+- id: T154
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E175
+  structure: null
+- id: T155
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E176
+  structure: null
+- id: T156
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E177
   structure: null
 emails:
 - id: E001
@@ -3451,7 +3518,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  evidence: name
+  evidence: chain
   notes: '{{k:note-47}}'
 - id: E004
   thread: T001
@@ -3525,7 +3592,7 @@ emails:
     typo_budget: 0
     phone_sent: false
   event_refs:
-  - EV01
+  - EV05
   value_refs: []
   mentions:
   - P10
@@ -3564,7 +3631,8 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV01
   value_refs: []
   mentions:
   - O02
@@ -3603,7 +3671,8 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs: []
+  event_refs:
+  - EV05
   value_refs: []
   mentions:
   - P13
@@ -3723,6 +3792,7 @@ emails:
   event_refs: []
   value_refs: []
   mentions:
+  - O01
   - P04
   cc: []
   reply_to: null
@@ -3927,7 +3997,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  evidence: content
+  evidence: name
   notes: '{{k:note-60}}'
 - id: E016
   thread: T008
@@ -5080,7 +5150,7 @@ emails:
   notes: '{{k:note-89}}'
 - id: E045
   thread: T033
-  date: 2024-12-19T23:35:09Z
+  date: 2024-12-19T16:51:38Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5119,13 +5189,13 @@ emails:
   method: null
   otp: null
   dsn:
-    wrapped_sent: E160
+    wrapped_sent: E167
     final_recipient: desk@vregelgraphics.example
     status_code: 5.2.2
   notes: '{{k:note-90}}'
 - id: E046
   thread: T034
-  date: 2024-12-30T22:03:07Z
+  date: 2024-12-30T21:31:28Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5164,13 +5234,13 @@ emails:
   method: null
   otp: null
   dsn:
-    wrapped_sent: E161
+    wrapped_sent: E168
     final_recipient: contato@estudiolume.example
     status_code: 5.1.1
   notes: '{{k:note-91}}'
 - id: E047
   thread: T035
-  date: 2025-01-06T20:10:09Z
+  date: 2025-01-06T19:38:30Z
   class: automated
   flags:
     is_mailing_list: false
@@ -5209,7 +5279,7 @@ emails:
   method: null
   otp: null
   dsn:
-    wrapped_sent: E162
+    wrapped_sent: E169
     final_recipient: team@harborline.example
     status_code: 5.1.2
   notes: '{{k:note-92}}'
@@ -6992,7 +7062,7 @@ emails:
     phone_sent: false
     subject_shape: le_2_words
   event_refs:
-  - EV05
+  - EV06
   value_refs: []
   mentions: []
   cc: []
@@ -7190,8 +7260,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV05
+  event_refs: []
   value_refs: []
   mentions:
   - P06
@@ -7230,8 +7299,7 @@ emails:
     signoff_family: thanks
     typo_budget: 0
     phone_sent: false
-  event_refs:
-  - EV06
+  event_refs: []
   value_refs: []
   mentions: []
   cc: []
@@ -8959,7 +9027,7 @@ emails:
   attachments: []
   method: null
   otp: null
-  evidence: content
+  evidence: name
   notes: '{{k:note-247}}'
 - id: E145
   thread: T133
@@ -9539,7 +9607,283 @@ emails:
   notes: '{{k:note-412}}'
 - id: E160
   thread: T143
-  date: 2024-12-19T21:50:04Z
+  date: 2026-04-14T20:50:04Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P10
+    organization: null
+    alias: '{{k:person_name-23}}'
+    address: chantal.dubois@fondationriviere.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: casual
+    greeting_family: bare_vocative
+    signoff_family: thanks
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-413}}'
+- id: E161
+  thread: T143
+  date: 2026-04-16T17:33:35Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: '{{k:person_name-23}}'
+    address: chantal.dubois@fondationriviere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 60
+    - 100
+    formality: neutral
+    greeting_family: hi
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T143
+    key: promise
+    position: 1
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-414}}'
+- id: E162
+  thread: T144
+  date: 2026-06-16T14:17:06Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: '{{k:org_name-7}}'
+    address: invoices@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-415}}'
+- id: E163
+  thread: T144
+  date: 2026-07-10T21:00:37Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O07
+    alias: '{{k:org_name-7}}'
+    address: billing@ledgerly.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T144
+    key: balance
+    position: 1
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-416}}'
+- id: E164
+  thread: T145
+  date: 2026-04-27T13:56:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: '{{k:org_name-13}}'
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-417}}'
+- id: E165
+  thread: T145
+  date: 2026-05-19T20:39:31Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: '{{k:org_name-13}}'
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T145
+    key: status
+    position: 1
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-418}}'
+- id: E166
+  thread: T145
+  date: 2026-06-18T17:23:02Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: '{{k:org_name-13}}'
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs:
+  - thread: T145
+    key: status
+    position: 2
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: '{{k:note-419}}'
+- id: E167
+  thread: T146
+  date: 2024-12-19T15:06:33Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9553,16 +9897,16 @@ emails:
   to:
   - person: P59
     organization: null
-    alias: '{{k:person_name-413}}'
+    alias: '{{k:person_name-420}}'
     address: desk@vregelgraphics.example
   language: en
   style_slot:
     length_words:
     - 60
     - 100
-    formality: casual
-    greeting_family: bare_vocative
-    signoff_family: thanks
+    formality: neutral
+    greeting_family: other
+    signoff_family: best
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -9573,10 +9917,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-414}}'
-- id: E161
-  thread: T144
-  date: 2024-12-30T18:33:35Z
+  notes: '{{k:note-421}}'
+- id: E168
+  thread: T147
+  date: 2024-12-30T18:01:56Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9590,14 +9934,14 @@ emails:
   to:
   - person: P60
     organization: null
-    alias: '{{k:person_name-415}}'
+    alias: '{{k:person_name-422}}'
     address: contato@estudiolume.example
   language: en
   style_slot:
     length_words:
     - 60
     - 100
-    formality: neutral
+    formality: casual
     greeting_family: hi
     signoff_family: bare_name
     typo_budget: 0
@@ -9610,10 +9954,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-416}}'
-- id: E162
-  thread: T145
-  date: 2025-01-06T15:17:06Z
+  notes: '{{k:note-423}}'
+- id: E169
+  thread: T148
+  date: 2025-01-06T14:45:27Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9627,30 +9971,32 @@ emails:
   to:
   - person: P61
     organization: null
-    alias: '{{k:person_name-417}}'
+    alias: '{{k:person_name-424}}'
     address: team@harborline.example
   language: en
   style_slot:
     length_words:
     - 60
     - 100
-    formality: casual
-    greeting_family: hi
-    signoff_family: best
+    formality: neutral
+    greeting_family: hey
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
   value_refs: []
-  mentions: []
+  mentions:
+  - O01
   cc: []
   reply_to: null
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-418}}'
-- id: E163
-  thread: T146
-  date: 2026-03-23T21:00:37Z
+  evidence: content
+  notes: '{{k:note-425}}'
+- id: E170
+  thread: T149
+  date: 2026-03-23T13:38:13Z
   class: notification
   flags:
     is_mailing_list: false
@@ -9684,10 +10030,11 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-419}}'
-- id: E164
-  thread: T147
-  date: 2026-03-30T13:56:00Z
+  evidence: content
+  notes: '{{k:note-426}}'
+- id: E171
+  thread: T150
+  date: 2026-03-30T16:54:42Z
   class: transactional
   flags:
     is_mailing_list: false
@@ -9721,10 +10068,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-420}}'
-- id: E165
-  thread: T148
-  date: 2026-04-08T20:39:31Z
+  notes: '{{k:note-427}}'
+- id: E172
+  thread: T151
+  date: 2026-04-08T20:11:11Z
   class: notification
   flags:
     is_mailing_list: false
@@ -9758,10 +10105,86 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-421}}'
-- id: E166
-  thread: T149
-  date: 2026-09-21T21:53:02Z
+  notes: '{{k:note-428}}'
+- id: E173
+  thread: T152
+  date: 2026-04-17T13:27:40Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: '{{k:org_name-6}}'
+    address: notices4@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: name
+  notes: '{{k:note-429}}'
+- id: E174
+  thread: T153
+  date: 2026-04-27T16:44:09Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O06
+    alias: '{{k:org_name-6}}'
+    address: notices5@meridianbank.example
+  to:
+  - person: P01
+    organization: null
+    alias: '{{k:person_name-15}}'
+    address: sarah.chen@northlightstudio.example
+  language: en
+  style_slot:
+    length_words:
+    - 45
+    - 70
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  evidence: content
+  notes: '{{k:note-430}}'
+- id: E175
+  thread: T154
+  date: 2026-09-21T15:30:38Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9783,7 +10206,7 @@ emails:
     - 60
     - 100
     formality: casual
-    greeting_family: bare_vocative
+    greeting_family: hey
     signoff_family: bare_name
     typo_budget: 0
     phone_sent: false
@@ -9795,10 +10218,11 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-422}}'
-- id: E167
-  thread: T150
-  date: 2026-09-16T22:36:33Z
+  evidence: name
+  notes: '{{k:note-431}}'
+- id: E176
+  thread: T155
+  date: 2026-09-16T14:47:07Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9820,8 +10244,8 @@ emails:
     - 60
     - 100
     formality: neutral
-    greeting_family: other
-    signoff_family: best
+    greeting_family: hi
+    signoff_family: thanks
     typo_budget: 0
     phone_sent: false
   event_refs: []
@@ -9832,10 +10256,10 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-423}}'
-- id: E168
-  thread: T151
-  date: 2026-09-11T17:31:56Z
+  notes: '{{k:note-432}}'
+- id: E177
+  thread: T156
+  date: 2026-09-11T14:03:36Z
   class: personal
   flags:
     is_mailing_list: false
@@ -9857,7 +10281,7 @@ emails:
     - 60
     - 100
     formality: casual
-    greeting_family: hi
+    greeting_family: other
     signoff_family: bare_name
     typo_budget: 0
     phone_sent: false
@@ -9869,17 +10293,60 @@ emails:
   attachments: []
   method: null
   otp: null
-  notes: '{{k:note-424}}'
+  notes: '{{k:note-433}}'
 value_tables:
 - thread: T001
   key: deadline
   positions:
   - position: 0
-    value: 2023-12-31
+    value:
+      kind: date
+      date: 2023-12-31
   - position: 2
-    value: 2024-01-03
+    value:
+      kind: date
+      date: 2024-01-03
   - position: 3
-    value: 2024-01-06
+    value:
+      kind: date
+      date: 2024-01-06
+- thread: T143
+  key: promise
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: the annual-report draft will be delivered by 8 May 2026
+  - position: 1
+    value:
+      kind: text
+      text: the foundation's final numbers will reach the studio by 22 May 2026
+- thread: T144
+  key: balance
+  positions:
+  - position: 0
+    value:
+      kind: number
+      number: 980.0
+  - position: 1
+    value:
+      kind: number
+      number: 490.0
+- thread: T145
+  key: status
+  positions:
+  - position: 0
+    value:
+      kind: text
+      text: design approved
+  - position: 1
+    value:
+      kind: text
+      text: in production
+  - position: 2
+    value:
+      kind: text
+      text: signage installed
 style:
   length_histogram:
     110-250: 0.22
@@ -9931,8 +10398,8 @@ style:
     words_6_plus: 0.3
   typo_rate: 0.06
 queries:
-- id: Q01
-  question: Who is {{k:person_name-15}}? Give their full name.
+- id: Q43
+  question: Who is {{k:nickname-390}}? Give their full name.
   lookup:
     steps:
     - op: resolve_alias
@@ -9946,7 +10413,9 @@ queries:
   answer_shape:
     name: string
   expected_refusal: false
-- id: Q02
+  difficulty: null
+  drawer: false
+- id: Q44
   question: Which {{k:person_name-17}} works at {{k:org_name-6}}?
   lookup:
     steps:
@@ -9963,7 +10432,9 @@ queries:
     name: string
     organization: string
   expected_refusal: false
-- id: Q03
+  difficulty: null
+  drawer: false
+- id: Q45
   question: How many emails are about Halcyon?
   lookup:
     steps:
@@ -9976,7 +10447,9 @@ queries:
   answer_shape:
     count: integer
   expected_refusal: false
-- id: Q04
+  difficulty: null
+  drawer: false
+- id: Q46
   question: What is the final deadline in the Halcyon rebrand thread?
   lookup:
     steps:
@@ -9990,7 +10463,9 @@ queries:
   answer_shape:
     value: string
   expected_refusal: false
-- id: Q05
+  difficulty: null
+  drawer: false
+- id: Q47
   question: Which email opened the Halcyon work?
   lookup:
     steps:
@@ -10003,8 +10478,10 @@ queries:
   answer_shape:
     email: string
   expected_refusal: false
-- id: Q06
-  question: Which organization issued the first receipt in the archive?
+  difficulty: null
+  drawer: false
+- id: Q48
+  question: Which company first confirmed that a payment of mine went through?
   lookup:
     steps:
     - op: sender_of
@@ -10018,7 +10495,9 @@ queries:
   answer_shape:
     name: string
   expected_refusal: false
-- id: Q07
+  difficulty: null
+  drawer: false
+- id: Q49
   question: How many threads does the Fondation Rivière annual report span?
   lookup:
     steps:
@@ -10031,8 +10510,10 @@ queries:
   answer_shape:
     count: integer
   expected_refusal: false
-- id: Q08
-  question: What was the deadline before its final change in the thread?
+  difficulty: null
+  drawer: false
+- id: Q50
+  question: The Halcyon rebrand deadline changed twice — what was it after the first change?
   lookup:
     steps:
     - op: value_at
@@ -10045,7 +10526,9 @@ queries:
   answer_shape:
     value: string
   expected_refusal: false
-- id: Q09
+  difficulty: null
+  drawer: false
+- id: Q51
   question: '{{k:question-401}}'
   lookup:
     steps:
@@ -10062,7 +10545,9 @@ queries:
     name: string
     organization: string
   expected_refusal: false
-- id: Q10
+  difficulty: null
+  drawer: false
+- id: Q52
   question: Who is {{k:person_name-27}}, mentioned in the newsletter?
   lookup:
     steps:
@@ -10077,6 +10562,680 @@ queries:
   answer_shape:
     name: string
   expected_refusal: true
+  difficulty: null
+  drawer: false
+- id: Q53
+  question: Who are all the people involved in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q54
+  question: Who are all the people involved in the Fondation Rivière annual report work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M02
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q55
+  question: Who are all the people involved in the Kestrel brand refresh work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M03
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q56
+  question: When did I last exchange with {{k:person_name-16}}?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P02
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q57
+  question: When did I last exchange with {{k:person_name-18}}?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P04
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q58
+  question: Which email from {{k:person_name-19}} reached me first?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P05
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q59
+  question: Who does {{k:person_name-18}} work for?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: '{{k:person_name-18}}'
+    - op: project
+      fields:
+      - organization
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    organization: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q60
+  question: Which email closed out the first half of the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: before_date
+      date: 2024-05-02
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q61
+  question: In the Fondation Rivière annual report work, how many emails landed after 6 April 2024?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: after_date
+      date: 2024-04-06
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q62
+  question: Has the deadline in the Halcyon rebrand work ever moved — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T001
+      key: deadline
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q63
+  question: Which of my contacts have gone quiet since May 2025?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2025-05-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q64
+  question: Which of my contacts have gone quiet since January 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-01-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q65
+  question: Long shot, but do we remember the original deadline in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T001
+      key: deadline
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q66
+  question: Which company sent the first email in the Halcyon rebrand work after 1 September 2024?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2024-09-01
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: null
+  drawer: false
+- id: Q67
+  question: Which email closed out the first half of the Kestrel brand refresh work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M03
+    - op: before_date
+      date: 2024-05-17
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: true
+- id: Q68
+  question: When did I last exchange with {{k:person_name-22}}?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P09
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: true
+- id: Q69
+  question: Which email from {{k:person_name-23}} reached me first?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P10
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: null
+  drawer: true
+- id: Q11
+  question: When did I last exchange with Chantal Dubois?
+  lookup:
+    steps:
+    - op: emails_of_person
+      person: P10
+    - op: latest_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q12
+  question: Which email reopened the annual-report work in 2026?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: after_date
+      date: 2026-01-01
+    - op: first_by_date
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    email: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q13
+  question: Has the deadline in the Halcyon work ever moved — and when?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T001
+      key: deadline
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q14
+  question: Several Camilles write to me — which one works with Northlight Studio?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Camille Duret
+    - op: project
+      fields:
+      - name
+      - organization
+  tie_break:
+    rule: explicit
+    entity: P61
+  answer_shape:
+    name: string
+    organization: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q15
+  question: Which of the two Tremblays in my mail is my contact at the café?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Marc Tremblay
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q16
+  question: In the Halcyon rebrand work, how many emails landed after 1 April 2026?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2026-04-01
+    - op: count
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    count: integer
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q17
+  question: What did I promise the Fondation?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T152
+      key: promise
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q18
+  question: Any idea when the Fondation said their figures would land?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T152
+      key: promise
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q19
+  question: Over the course of the Fondation exchange, did the promise being made change?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T152
+      key: promise
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q20
+  question: What do I still owe Ledgerly?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T153
+      key: balance
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: false
+- id: Q21
+  question: How much did Ledgerly bill on the June invoice, before the partial payment?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T153
+      key: balance
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: false
+- id: Q22
+  question: Did the amount I owe Ledgerly change after the invoice?
+  lookup:
+    steps:
+    - op: value_changed
+      thread: T153
+      key: balance
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q23
+  question: Where does the Halcyon rebrand stand right now?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 2
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: false
+- id: Q24
+  question: What stage came just before the rebrand signage's current one?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 1
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: false
+- id: Q25
+  question: Which of my contacts have gone quiet since March 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-03-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q26
+  question: Who haven't I heard from at all since June 2026?
+  lookup:
+    steps:
+    - op: quiet_since
+      date: 2026-06-01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q27
+  question: Which company sent the first order confirmation in the rebrand work after 1 June 2025?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: after_date
+      date: 2025-06-01
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q28
+  question: Who sent the most recent email in the rebrand work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M01
+    - op: latest_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q29
+  question: Whose message opened the annual-report work?
+  lookup:
+    steps:
+    - op: emails_of_matter
+      matter: M02
+    - op: first_by_date
+    - op: sender_of_current
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: inference
+  drawer: false
+- id: Q30
+  question: Who are all the people involved in the Halcyon rebrand work?
+  lookup:
+    steps:
+    - op: people_of_matter
+      matter: M01
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q31
+  question: I wrote to Chantal about the report date — which organization came up by name in that message?
+  lookup:
+    steps:
+    - op: mentions_in
+      email: E169
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q32
+  question: A newsletter mentioned someone called Oncle Rémy — who is that?
+  lookup:
+    steps:
+    - op: resolve_alias
+      form: Oncle Rémy
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: true
+  difficulty: comprehension
+  drawer: false
+- id: Q33
+  question: What did I promise the sign shop?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: promise
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: true
+  difficulty: inference
+  drawer: false
+- id: Q34
+  question: I don't suppose anyone remembers who handles the annual report on the Fondation's side?
+  lookup:
+    steps:
+    - op: sender_of
+      email: E170
+    - op: project
+      fields:
+      - name
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    name: string
+  expected_refusal: false
+  difficulty: comprehension
+  drawer: false
+- id: Q35
+  question: Long shot, but do we know how the rebrand work started off?
+  lookup:
+    steps:
+    - op: value_at
+      thread: T154
+      key: status
+      position: 0
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape:
+    value: string
+  expected_refusal: false
+  difficulty: lookup
+  drawer: false
+- id: Q70
+  question: In a note from {{k:person_name-253}}, which names came up?
+  lookup:
+    steps:
+    - op: mentions_in
+      email: E010
+  tie_break:
+    rule: none
+    entity: null
+  answer_shape: null
+  expected_refusal: false
+  difficulty: null
+  drawer: false
 coverage:
   stress_cases:
   - case: esp_receipt_marketing_footer

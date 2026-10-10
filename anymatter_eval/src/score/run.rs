@@ -653,18 +653,16 @@ mod tests {
                 },
             ],
             queries: vec![
-                model::TruthQuery {
-                    query_id: "q_count".to_string(),
-                    refusal: false,
-                    expected_count: Some(2),
-                    answer_json: Some(serde_json::json!({ "count": 2 })),
-                },
-                model::TruthQuery {
-                    query_id: "q_trap".to_string(),
-                    refusal: true,
-                    expected_count: None,
-                    answer_json: Some(serde_json::json!({ "entity": "p2" })),
-                },
+                model::TruthQuery::from_answer(
+                    "q_count".to_string(),
+                    false,
+                    Some(serde_json::json!({ "count": 2 })),
+                ),
+                model::TruthQuery::from_answer(
+                    "q_trap".to_string(),
+                    true,
+                    Some(serde_json::json!({ "entity": "p2" })),
+                ),
             ],
         }
     }

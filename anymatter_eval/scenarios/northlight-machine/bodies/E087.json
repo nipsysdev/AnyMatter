@@ -1,17 +1,11 @@
 {
   "envelope": {
     "subject": "Wire Transfer Cutoff Update",
-    "body": "SYSTEM NOTICE\n\nThis notice confirms a change to outgoing wire transfer processing. The daily cutoff is now 12:00 PM local time, revised from the previous 2:00 PM deadline. Wire instructions received after 12:00 PM are queued for settlement on the next business day.\n\nPlease review any recurring or scheduled transfers to ensure they comply with the new cutoff time.\n\nAccount: ending in current records on file.\nStatus: Change applied — no acknowledgement required.\n\nQuestions regarding wire processing or account terms may be directed to customer support through your online banking portal. This is an automated notification; replies to this address are not monitored.",
+    "body": "Please note: the daily processing cutoff for outgoing wire transfers is 12:00 PM local time. Any wire instructions submitted after noon are queued and executed on the next business day. To obtain same-day processing, submit payment requests before the cutoff. Account settings, fees, and recurring transfers are unaffected. Questions about wire services can be sent to bulletin@meridianbank.example. This is an automated notice; replies to this address are not monitored.",
     "signature": null
   },
-  "attempts": 4,
+  "attempts": 7,
   "flagged": false,
-  "findings": [
-    {
-      "check": "style-length",
-      "message": "the body runs 103 words, outside the 45-70 word slot by more than 25%; relengthen or trim it",
-      "severity": "warn"
-    }
-  ],
+  "findings": [],
   "vintage": 3
 }

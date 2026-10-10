@@ -315,8 +315,9 @@ fn protected_strings(world: &World, email: &Email) -> Vec<String> {
             };
             // Bodies render prose dates, not the ISO table value, so
             // every accepted prose form needs the same protection.
-            protected.push(latest.value.clone());
-            if let Ok(date) = chrono::NaiveDate::parse_from_str(&latest.value, "%Y-%m-%d") {
+            let canonical = latest.value.canonical();
+            protected.push(canonical.clone());
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(&canonical, "%Y-%m-%d") {
                 protected.extend(prose_dates(date));
                 protected.extend(bare_month_day_forms(date));
             }

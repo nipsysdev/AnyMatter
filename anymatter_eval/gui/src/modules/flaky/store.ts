@@ -141,6 +141,6 @@ function chipOf(verdicts: string[]): string {
 export function verdictChip(verdict: string): string {
   if (verdict === "correct") return "✓";
   if (verdict === "incorrect") return "✗";
-  if (verdict === "prose") return "p";
+  if (verdict === "recorded") return "r";
   return "?";
 }

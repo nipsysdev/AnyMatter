@@ -3,11 +3,25 @@ use anymatter_eval::parse_world;
 use anymatter_eval::schema::ValueAt as TableEntry;
 use anymatter_eval::schema::{
     Lookup, LookupStep, Matter, MatterEmail, ProjectField, Query, TieBreak, TieBreakRule,
-    ValueTable, World,
+    TypedValue, ValueTable, World,
 };
 
 fn minimal() -> World {
     parse_world(include_str!("fixtures/minimal.yaml")).expect("minimal fixture parses")
+}
+
+fn typed_date(day: chrono::NaiveDate) -> Value {
+    Value::Typed(TypedValue::Date { date: day })
+}
+
+fn typed_number(number: f64) -> Value {
+    Value::Typed(TypedValue::Number { number })
+}
+
+fn typed_text(text: &str) -> Value {
+    Value::Typed(TypedValue::Text {
+        text: text.to_owned(),
+    })
 }
 
 fn run(world: &World, steps: Vec<LookupStep>) -> Result<Value, LookupError> {
@@ -238,11 +252,15 @@ fn value_at_reads_explicit_positions() {
     };
     assert_eq!(
         run(&world, vec![at(0)]),
-        Ok(Value::Str("2025-03-20".into()))
+        Ok(typed_date(
+            chrono::NaiveDate::from_ymd_opt(2025, 3, 20).unwrap()
+        ))
     );
     assert_eq!(
         run(&world, vec![at(1)]),
-        Ok(Value::Str("2025-03-27".into()))
+        Ok(typed_date(
+            chrono::NaiveDate::from_ymd_opt(2025, 3, 27).unwrap()
+        ))
     );
 }
 
@@ -274,11 +292,11 @@ fn value_at_gap_position_yields_the_applicable_value() {
         positions: vec![
             TableEntry {
                 position: 0,
-                value: "500".to_owned(),
+                value: TypedValue::Number { number: 500.0 },
             },
             TableEntry {
                 position: 2,
-                value: "700".to_owned(),
+                value: TypedValue::Number { number: 700.0 },
             },
         ],
     });
@@ -287,9 +305,9 @@ fn value_at_gap_position_yields_the_applicable_value() {
         key: "budget".to_owned(),
         position,
     };
-    assert_eq!(run(&world, vec![at(1)]), Ok(Value::Str("500".into())));
+    assert_eq!(run(&world, vec![at(1)]), Ok(typed_number(500.0)));
     // Beyond the last entry it stays in force.
-    assert_eq!(run(&world, vec![at(5)]), Ok(Value::Str("700".into())));
+    assert_eq!(run(&world, vec![at(5)]), Ok(typed_number(700.0)));
 }
 
 #[test]
@@ -301,11 +319,11 @@ fn value_at_before_every_entry_errors() {
         positions: vec![
             TableEntry {
                 position: 2,
-                value: "500".to_owned(),
+                value: TypedValue::Number { number: 500.0 },
             },
             TableEntry {
                 position: 4,
-                value: "700".to_owned(),
+                value: TypedValue::Number { number: 700.0 },
             },
         ],
     });
@@ -321,6 +339,73 @@ fn value_at_before_every_entry_errors() {
             key: "budget".to_owned(),
             position: 1
         })
+    );
+}
+
+#[test]
+fn value_at_reads_text_values_verbatim() {
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        positions: vec![
+            TableEntry {
+                position: 0,
+                value: TypedValue::Text {
+                    text: "discovery".to_owned(),
+                },
+            },
+            TableEntry {
+                position: 2,
+                value: TypedValue::Text {
+                    text: "final delivery".to_owned(),
+                },
+            },
+        ],
+    });
+    let at = |position: usize| LookupStep::ValueAt {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        position,
+    };
+    assert_eq!(run(&world, vec![at(0)]), Ok(typed_text("discovery")));
+    // Position 1 sits in the position-0 entry's range.
+    assert_eq!(run(&world, vec![at(1)]), Ok(typed_text("discovery")));
+    assert_eq!(run(&world, vec![at(2)]), Ok(typed_text("final delivery")));
+}
+
+#[test]
+fn value_changed_lists_text_changes_with_their_dates() {
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+        positions: vec![
+            TableEntry {
+                position: 0,
+                value: TypedValue::Text {
+                    text: "discovery".to_owned(),
+                },
+            },
+            TableEntry {
+                position: 2,
+                value: TypedValue::Text {
+                    text: "final delivery".to_owned(),
+                },
+            },
+        ],
+    });
+    let steps = vec![LookupStep::ValueChanged {
+        thread: "T002".to_owned(),
+        key: "stage".to_owned(),
+    }];
+    // The change email is T002's third email E005.
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![change(
+            "2025-03-05T16:45:00+00:00",
+            "final delivery"
+        )]))
     );
 }
 
@@ -351,7 +436,7 @@ fn count_rejects_non_list_input() {
         run(&world, steps),
         Err(LookupError::StepMismatch {
             step: "count",
-            got: "string"
+            got: "table value"
         })
     );
 }
@@ -488,6 +573,406 @@ fn empty_lookup_errors() {
 }
 
 #[test]
+fn people_of_matter_dedupes_participants_in_corpus_order() {
+    let world = minimal();
+    let steps = vec![LookupStep::PeopleOfMatter {
+        matter: "M01".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![
+            entity("P01"),
+            entity("P02"),
+            entity("P03")
+        ]))
+    );
+}
+
+#[test]
+fn people_of_matter_skips_organization_participants() {
+    let mut world = minimal();
+    world.matters.push(Matter {
+        id: "M03".to_owned(),
+        name: "Machine mail matter".to_owned(),
+        summary: String::new(),
+        emails: vec![MatterEmail {
+            email: "E011".to_owned(),
+            primary: true,
+        }],
+        threads: vec![],
+        evidence_profile: None,
+    });
+    let steps = vec![LookupStep::PeopleOfMatter {
+        matter: "M03".to_owned(),
+    }];
+    // E011 is sent by the Meridian Bank organization to P01: only the
+    // human participant counts.
+    assert_eq!(run(&world, steps), Ok(Value::List(vec![entity("P01")])));
+}
+
+#[test]
+fn people_of_matter_unknown_matter_errors() {
+    let world = minimal();
+    let steps = vec![LookupStep::PeopleOfMatter {
+        matter: "M99".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::UnknownRef {
+            what: "matter",
+            id: "M99".to_owned()
+        })
+    );
+}
+
+#[test]
+fn emails_of_person_lists_sent_and_received_in_date_order() {
+    let world = minimal();
+    let steps = vec![LookupStep::EmailsOfPerson {
+        person: "P02".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![
+            email("E001"),
+            email("E009"),
+            email("E002"),
+            email("E010")
+        ]))
+    );
+}
+
+#[test]
+fn emails_of_person_unknown_or_non_person_errors() {
+    let world = minimal();
+    let unknown = vec![LookupStep::EmailsOfPerson {
+        person: "P99".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, unknown),
+        Err(LookupError::UnknownRef {
+            what: "person",
+            id: "P99".to_owned()
+        })
+    );
+    let organization = vec![LookupStep::EmailsOfPerson {
+        person: "O02".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, organization),
+        Err(LookupError::UnknownRef {
+            what: "person",
+            id: "O02".to_owned()
+        })
+    );
+}
+
+#[test]
+fn latest_by_date_picks_the_most_recent_email() {
+    let world = minimal();
+    let steps = vec![
+        LookupStep::EmailsOfMatter {
+            matter: "M01".to_owned(),
+        },
+        LookupStep::LatestByDate,
+    ];
+    assert_eq!(run(&world, steps), Ok(email("E002")));
+}
+
+#[test]
+fn latest_by_date_rejects_non_email_lists() {
+    let world = minimal();
+    let steps = vec![
+        LookupStep::ThreadsOfMatter {
+            matter: "M01".to_owned(),
+        },
+        LookupStep::LatestByDate,
+    ];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::StepMismatch {
+            step: "latest_by_date",
+            got: "list"
+        })
+    );
+}
+
+#[test]
+fn latest_by_date_rejects_empty_list() {
+    let mut world = minimal();
+    world.matters.push(Matter {
+        id: "M99".to_owned(),
+        name: "Empty matter".to_owned(),
+        summary: String::new(),
+        emails: vec![],
+        threads: vec![],
+        evidence_profile: None,
+    });
+    let steps = vec![
+        LookupStep::EmailsOfMatter {
+            matter: "M99".to_owned(),
+        },
+        LookupStep::LatestByDate,
+    ];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::StepMismatch {
+            step: "latest_by_date",
+            got: "empty list"
+        })
+    );
+}
+
+fn change(date: &str, value: &str) -> Value {
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("date".to_owned(), date.to_owned());
+    fields.insert("value".to_owned(), value.to_owned());
+    Value::Fields(fields)
+}
+
+#[test]
+fn value_changed_lists_changes_with_their_dates() {
+    let world = minimal();
+    let steps = vec![LookupStep::ValueChanged {
+        thread: "T001".to_owned(),
+        key: "deadline".to_owned(),
+    }];
+    // Position 1 is a change (03-20 -> 03-27); the announcing email is
+    // T001's second email E002.
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![change(
+            "2025-03-12T14:02:00+00:00",
+            "2025-03-27"
+        )]))
+    );
+}
+
+#[test]
+fn value_changed_skips_reasserted_values() {
+    let mut world = minimal();
+    world.value_tables.push(ValueTable {
+        thread: "T002".to_owned(),
+        key: "budget".to_owned(),
+        positions: vec![
+            TableEntry {
+                position: 0,
+                value: TypedValue::Number { number: 500.0 },
+            },
+            TableEntry {
+                position: 1,
+                value: TypedValue::Number { number: 500.0 },
+            },
+            TableEntry {
+                position: 2,
+                value: TypedValue::Number { number: 700.0 },
+            },
+        ],
+    });
+    let steps = vec![LookupStep::ValueChanged {
+        thread: "T002".to_owned(),
+        key: "budget".to_owned(),
+    }];
+    // Position 1 reasserts 500, so only position 2 is a change; the
+    // date comes from T002's third email E005.
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![change(
+            "2025-03-05T16:45:00+00:00",
+            "700"
+        )]))
+    );
+}
+
+#[test]
+fn value_changed_unknown_table_errors() {
+    let world = minimal();
+    let steps = vec![LookupStep::ValueChanged {
+        thread: "T999".to_owned(),
+        key: "deadline".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::UnknownRef {
+            what: "value_table",
+            id: "T999/deadline".to_owned()
+        })
+    );
+}
+
+#[test]
+fn before_date_keeps_only_earlier_emails() {
+    let world = minimal();
+    let steps = vec![
+        LookupStep::EmailsOfMatter {
+            matter: "M01".to_owned(),
+        },
+        LookupStep::BeforeDate {
+            date: "2025-03-12".to_owned(),
+        },
+    ];
+    // The boundary day itself is excluded: E002 is dated 2025-03-12.
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![email("E001"), email("E008")]))
+    );
+}
+
+#[test]
+fn after_date_keeps_only_later_emails() {
+    let world = minimal();
+    let steps = vec![
+        LookupStep::EmailsOfMatter {
+            matter: "M01".to_owned(),
+        },
+        LookupStep::AfterDate {
+            date: "2025-03-11".to_owned(),
+        },
+    ];
+    // E008 sits on the boundary day and is excluded.
+    assert_eq!(run(&world, steps), Ok(Value::List(vec![email("E002")])));
+}
+
+#[test]
+fn date_filters_reject_malformed_dates_and_non_lists() {
+    let world = minimal();
+    let steps = vec![
+        LookupStep::EmailsOfMatter {
+            matter: "M01".to_owned(),
+        },
+        LookupStep::BeforeDate {
+            date: "March 3".to_owned(),
+        },
+    ];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::InvalidDate {
+            date: "March 3".to_owned()
+        })
+    );
+    let entity_input = vec![
+        LookupStep::ResolveAlias {
+            form: "S. Chen".to_owned(),
+        },
+        LookupStep::AfterDate {
+            date: "2025-03-11".to_owned(),
+        },
+    ];
+    assert_eq!(
+        run(&world, entity_input),
+        Err(LookupError::StepMismatch {
+            step: "after_date",
+            got: "entity"
+        })
+    );
+}
+
+#[test]
+fn quiet_since_lists_persons_silent_before_the_day() {
+    let world = minimal();
+    let steps = vec![LookupStep::QuietSince {
+        date: "2025-03-15".to_owned(),
+    }];
+    // Last participation: P02 03-13, P04 03-07 (both quiet); P01 03-21,
+    // P03 03-22, P07 03-18 (all active). P05 and P06 never participate
+    // and never qualify.
+    assert_eq!(
+        run(&world, steps),
+        Ok(Value::List(vec![entity("P02"), entity("P04")]))
+    );
+}
+
+#[test]
+fn quiet_since_rejects_malformed_dates() {
+    let world = minimal();
+    let steps = vec![LookupStep::QuietSince {
+        date: "summer".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::InvalidDate {
+            date: "summer".to_owned()
+        })
+    );
+}
+
+#[test]
+fn mentions_in_lists_the_entities_named_in_prose() {
+    let world = minimal();
+    let steps = vec![LookupStep::MentionsIn {
+        email: "E001".to_owned(),
+    }];
+    assert_eq!(run(&world, steps), Ok(Value::List(vec![entity("O05")])));
+}
+
+#[test]
+fn mentions_in_drops_trap_mentions() {
+    let world = minimal();
+    // E012's only mention is the trap editor; trap mentions are refusal
+    // probes, never answers.
+    let steps = vec![LookupStep::MentionsIn {
+        email: "E012".to_owned(),
+    }];
+    assert_eq!(run(&world, steps), Ok(Value::List(vec![])));
+}
+
+#[test]
+fn mentions_in_unknown_email_errors() {
+    let world = minimal();
+    let steps = vec![LookupStep::MentionsIn {
+        email: "E999".to_owned(),
+    }];
+    assert_eq!(
+        run(&world, steps),
+        Err(LookupError::UnknownRef {
+            what: "email",
+            id: "E999".to_owned()
+        })
+    );
+}
+
+#[test]
+fn answer_key_gate_passes_new_verb_queries() {
+    let mut world = minimal();
+    world.queries = vec![
+        query(
+            "QP",
+            vec![
+                LookupStep::PeopleOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::Count,
+            ],
+            false,
+        ),
+        query(
+            "QQ",
+            vec![
+                LookupStep::EmailsOfPerson {
+                    person: "P04".to_owned(),
+                },
+                LookupStep::LatestByDate,
+            ],
+            false,
+        ),
+        query(
+            "QR",
+            vec![
+                LookupStep::EmailsOfMatter {
+                    matter: "M01".to_owned(),
+                },
+                LookupStep::AfterDate {
+                    date: "2025-03-11".to_owned(),
+                },
+                LookupStep::FirstByDate,
+            ],
+            false,
+        ),
+    ];
+    assert_eq!(lookup::answer_key_gate(&world), Vec::<String>::new());
+}
+
+#[test]
 fn answer_key_gate_passes_the_minimal_fixture() {
     let world = minimal();
     assert_eq!(lookup::answer_key_gate(&world), Vec::<String>::new());
@@ -539,6 +1024,8 @@ fn answer_key_gate_truncates_long_questions() {
         tie_break: no_tie(),
         answer_shape: None,
         expected_refusal: false,
+        difficulty: None,
+        drawer: false,
     }];
     let failures = lookup::answer_key_gate(&world);
     assert_eq!(failures.len(), 1);
@@ -566,5 +1053,7 @@ fn query(id: &str, steps: Vec<LookupStep>, expected_refusal: bool) -> Query {
         tie_break: no_tie(),
         answer_shape: None,
         expected_refusal,
+        difficulty: None,
+        drawer: false,
     }
 }

@@ -33,15 +33,15 @@ const GOLD: &[GoldRow] = &[
         id: "M01",
         name: "Halcyon rebrand",
         summary: "Refreshing the seasonal menu collateral and window signage for Halcyon Café before the autumn launch.",
-        emails: &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E111", false), ("E138", false), ("E152", false), ("E153", false), ("E154", false), ("E155", false)],
-        threads: &["T001", "T002", "T003", "T004", "T099", "T126", "T138", "T139"],
+        emails: &[("E001", true), ("E002", false), ("E003", false), ("E004", false), ("E005", false), ("E006", false), ("E007", false), ("E008", false), ("E009", false), ("E010", false), ("E111", false), ("E138", false), ("E152", false), ("E153", false), ("E154", false), ("E155", false), ("E173", false), ("E174", false), ("E175", false)],
+        threads: &["T001", "T002", "T003", "T004", "T099", "T126", "T138", "T139", "T154"],
     },
     GoldRow {
         id: "M02",
         name: "Fondation Rivière annual report",
         summary: "Annual report layout and river cleanup campaign visuals for Fondation Rivière, pending board sign-off.",
-        emails: &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E144", false), ("E156", false)],
-        threads: &["T005", "T006", "T007", "T008", "T132"],
+        emails: &[("E011", true), ("E012", false), ("E013", false), ("E014", false), ("E015", false), ("E016", false), ("E017", false), ("E144", false), ("E156", false), ("E169", false), ("E170", false)],
+        threads: &["T005", "T006", "T007", "T008", "T132", "T152"],
     },
     GoldRow {
         id: "M03",
@@ -108,7 +108,7 @@ const GOLD: &[GoldRow] = &[
     },
     GoldRow {
         id: "M13",
-        name: "Visual identity rates inquiry",
+        name: "Tarifs identité visuelle",
         summary: "New correspondent asking for pricing details on visual identity work.",
         emails: &[("E094", true)],
         threads: &["T082"],

@@ -1,8 +1,9 @@
 //! Date rendering: the single conversion point from a world instant
 //! to an RFC 5322 date-time header, plus the corpus's hardcoded DST
 //! rules. Zones come from the world's cast geography (persona/org
-//! `zone` fields); worlds and call sites that predate geography fall
-//! back to the dense local default, America/Montreal.
+//! `zone` fields); worlds authored before geography carry no zone
+//! fields and resolve everywhere to the dense local default,
+//! America/Montreal.
 
 use crate::schema::ZoneId;
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
@@ -90,11 +91,7 @@ fn last_sunday(year: i32, month: u32) -> NaiveDate {
 
 /// `Thu, 10 Sep 2026 02:52:28 +0200` — day-of-week included and
 /// correct by construction (chrono derives it from the local date).
-/// Takes a zone, or anything that converts into one: world code
-/// passes `ZoneId`, legacy and hand-authored-world call sites pass a
-/// sender domain, which resolves to the local default.
-pub fn rfc5322_date(instant: DateTime<Utc>, zone: impl Into<ZoneId>) -> String {
-    let zone = zone.into();
+pub fn rfc5322_date(instant: DateTime<Utc>, zone: ZoneId) -> String {
     instant
         .with_timezone(&local_offset_at(instant, zone))
         .format("%a, %d %b %Y %H:%M:%S %z")
@@ -260,16 +257,14 @@ mod tests {
     }
 
     #[test]
-    fn rfc5322_date_takes_a_zone_or_a_domain() {
+    fn rfc5322_date_formats_the_zone_offset() {
         let instant = at(2025, 1, 15, 23);
         assert_eq!(
             rfc5322_date(instant, ZoneId::Paris),
             "Thu, 16 Jan 2025 00:00:00 +0100"
         );
-        // Domain strings keep the legacy signature: hand-authored
-        // worlds resolve to the local default.
         assert_eq!(
-            rfc5322_date(instant, "meridianbank.example"),
+            rfc5322_date(instant, ZoneId::Montreal),
             "Wed, 15 Jan 2025 18:00:00 -0500"
         );
     }

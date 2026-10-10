@@ -25,20 +25,3 @@ impl ZoneId {
         option.unwrap_or(ZoneId::Montreal)
     }
 }
-
-/// Parse an IANA zone name; anything unrecognized (including the bare
-/// sending domains legacy call sites pass through) is the local
-/// default, so hand-authored worlds and pre-geography code paths land
-/// somewhere coherent instead of failing.
-impl From<&str> for ZoneId {
-    fn from(name: &str) -> ZoneId {
-        match name.trim() {
-            "America/Los_Angeles" => ZoneId::LosAngeles,
-            "Europe/London" => ZoneId::London,
-            "Europe/Paris" => ZoneId::Paris,
-            "Asia/Kolkata" => ZoneId::Kolkata,
-            "Africa/Johannesburg" => ZoneId::Johannesburg,
-            _ => ZoneId::Montreal,
-        }
-    }
-}

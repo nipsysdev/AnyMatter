@@ -136,8 +136,8 @@ value_tables:
   - thread: T01
     key: deadline
     positions:
-      - {position: 0, value: "2025-01-15"}
-      - {position: 1, value: "2025-01-25"}
+      - {position: 0, value: {kind: date, date: "2025-01-15"}}
+      - {position: 1, value: {kind: date, date: "2025-01-25"}}
 style:
   length_histogram: {"40-80": 1.0}
   formality: {casual: 1.0}
@@ -186,7 +186,7 @@ fn clean_e001() -> BodyEnvelope {
 fn northlight_world_compiles_into_the_frozen_job_set_deterministically() {
     let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml")).unwrap();
     let jobs = compile(&world);
-    assert_eq!(jobs.len(), 168, "one job per frozen email");
+    assert_eq!(jobs.len(), 175, "one job per frozen email");
     for (job, email) in jobs.iter().zip(world.emails.iter()) {
         assert_eq!(job.email.id, email.id);
         assert_eq!(job.email.thread, email.thread);
@@ -276,7 +276,7 @@ fn chain_email_requires_its_position_value_and_forbids_only_later_ones() {
     assert!(
         state
             .iter()
-            .any(|line| line == "T001/deadline (current): 2024-01-06"),
+            .any(|line| line == "deadline (current): 2024-01-06"),
         "the current value line: {state:?}"
     );
 }
@@ -1060,11 +1060,11 @@ value_tables:
   - thread: T2
     key: deadline
     positions:
-      - {position: 0, value: "2025-06-01"}
+      - {position: 0, value: {kind: date, date: "2025-06-01"}}
   - thread: T3
     key: deadline
     positions:
-      - {position: 0, value: "2025-06-20"}
+      - {position: 0, value: {kind: date, date: "2025-06-20"}}
 style:
   length_histogram: {"40-60": 1.0}
   formality: {casual: 1.0}
@@ -2595,12 +2595,12 @@ value_tables:
   - thread: T1
     key: handover
     positions:
-      - {position: 0, value: "2025-06-01"}
-      - {position: 1, value: "2025-06-20"}
+      - {position: 0, value: {kind: date, date: "2025-06-01"}}
+      - {position: 1, value: {kind: date, date: "2025-06-20"}}
   - thread: T3
     key: freeze
     positions:
-      - {position: 0, value: "2025-05-01"}
+      - {position: 0, value: {kind: date, date: "2025-05-01"}}
 style:
   length_histogram: {"40-60": 1.0}
   formality: {casual: 1.0}

@@ -20,6 +20,10 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
         // unmarked query must never resolve to one (extracting a trap
         // is a scored false positive). A lookup reaches a trap either by
         // resolving its alias or by sender_of on an email it sends.
+        // A marked query may also be a presupposition refusal — the
+        // value_at bait asks for a table the world never carried — so
+        // the bait check accepts both shapes; the false-positive
+        // direction keeps the strict trap-only rule.
         let resolves_trap = query.lookup.steps.iter().any(|step| match step {
             LookupStep::ResolveAlias { form } => resolve_alias(ctx, form).iter().any(|entity| {
                 ctx.people
@@ -35,12 +39,20 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                 }),
             _ => false,
         });
-        if query.expected_refusal && !resolves_trap {
+        let presupposition_bait = query.lookup.steps.iter().any(|step| match step {
+            LookupStep::ValueAt { thread, key, .. } => !ctx
+                .world
+                .value_tables
+                .iter()
+                .any(|table| &table.thread == thread && &table.key == key),
+            _ => false,
+        });
+        if query.expected_refusal && !(resolves_trap || presupposition_bait) {
             findings.push(error(
                 "query-refusal",
                 query.id.as_str(),
                 format!(
-                    "{} is marked expected_refusal but resolves no trap entity",
+                    "{} is marked expected_refusal but resolves no trap entity and no presupposition bait",
                     query.id
                 ),
             ));
@@ -56,6 +68,13 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
             ));
         }
         let mut ambiguous: Option<String> = None;
+        // Whether the running value is a list of emails: the state the
+        // email-set steps (before_date, after_date, latest_by_date)
+        // statically require.
+        let mut email_set = false;
+        // Whether the running value is a single email: the state
+        // sender_of_current (the bridge hop) statically requires.
+        let mut email_single = false;
         for step in &query.lookup.steps {
             match step {
                 LookupStep::ResolveAlias { form } => match resolve_alias(ctx, form).len() {
@@ -120,6 +139,11 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                         .iter()
                         .find(|t| t.thread == *thread && t.key == *key);
                     match table {
+                        // A missing table on an expected_refusal query
+                        // is the presupposition bait itself, not a
+                        // dangling reference — the refusal lane above
+                        // already demands the bait shape.
+                        None if query.expected_refusal => {}
                         None => findings.push(error(
                             "query-ref",
                             format!("{}/{key}", query.id),
@@ -145,7 +169,114 @@ pub fn check(ctx: &Ctx) -> Vec<Finding> {
                     }
                 }
                 LookupStep::Count | LookupStep::FirstByDate => {}
+                LookupStep::PeopleOfMatter { matter } => {
+                    if !ctx.matters.contains_key(matter.as_str()) {
+                        findings.push(error(
+                            "query-ref",
+                            format!("{}/{matter}", query.id),
+                            format!(
+                                "{} people_of_matter references unknown matter {matter}",
+                                query.id
+                            ),
+                        ));
+                    }
+                }
+                LookupStep::EmailsOfPerson { person } => {
+                    if !ctx.people.contains_key(person.as_str()) {
+                        findings.push(error(
+                            "query-ref",
+                            format!("{}/{person}", query.id),
+                            format!(
+                                "{} emails_of_person references unknown person {person}",
+                                query.id
+                            ),
+                        ));
+                    }
+                }
+                LookupStep::ValueChanged { thread, key } => {
+                    let table = ctx
+                        .world
+                        .value_tables
+                        .iter()
+                        .find(|t| t.thread == *thread && t.key == *key);
+                    match table {
+                        None => findings.push(error(
+                            "query-ref",
+                            format!("{}/{key}", query.id),
+                            format!(
+                                "{} value_changed references unknown table {thread}/{key}",
+                                query.id
+                            ),
+                        )),
+                        Some(table) => match ctx.threads.get(thread.as_str()) {
+                            None => findings.push(error(
+                                "query-ref",
+                                format!("{}/{key}", query.id),
+                                format!(
+                                    "{} value_changed references unknown thread {thread}",
+                                    query.id
+                                ),
+                            )),
+                            Some(thread) => {
+                                for entry in &table.positions {
+                                    if entry.position >= thread.emails.len() {
+                                        findings.push(error(
+                                            "query-ref",
+                                            format!("{}/{key}", query.id),
+                                            format!(
+                                                "{} value_changed position {} is beyond thread {}'s {} emails",
+                                                query.id,
+                                                entry.position,
+                                                thread.id,
+                                                thread.emails.len()
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
+                        },
+                    }
+                }
+                LookupStep::QuietSince { date } => {
+                    check_date(&mut findings, query, "quiet_since", date)
+                }
+                LookupStep::BeforeDate { date } => {
+                    check_date(&mut findings, query, "before_date", date)
+                }
+                LookupStep::AfterDate { date } => {
+                    check_date(&mut findings, query, "after_date", date)
+                }
+                LookupStep::MentionsIn { email } => {
+                    if !ctx.emails.contains_key(email.as_str()) {
+                        findings.push(error(
+                            "query-ref",
+                            format!("{}/{email}", query.id),
+                            format!("{} mentions_in references unknown email {email}", query.id),
+                        ));
+                    }
+                }
+                LookupStep::LatestByDate => {}
+                LookupStep::SenderOfCurrent => {
+                    require_email_single(&mut findings, query, step, email_single)
+                }
             }
+            email_set = match step {
+                LookupStep::EmailsOfMatter { .. } | LookupStep::EmailsOfPerson { .. } => true,
+                LookupStep::BeforeDate { .. } | LookupStep::AfterDate { .. } => {
+                    require_email_set(&mut findings, query, step, email_set);
+                    email_set
+                }
+                LookupStep::LatestByDate => {
+                    require_email_set(&mut findings, query, step, email_set);
+                    false
+                }
+                _ => false,
+            };
+            email_single = match step {
+                LookupStep::FirstByDate | LookupStep::LatestByDate => true,
+                LookupStep::SenderOfCurrent => email_single,
+                _ => false,
+            };
         }
         if let Some(form) = ambiguous {
             if query.tie_break.rule == TieBreakRule::None {
@@ -188,12 +319,14 @@ fn answer_shape(query: &crate::schema::Query) -> Vec<Finding> {
     };
     // The shape describes what the FINAL step yields: projected fields,
     // or the scalar a terminal step produces (count, value-at, an email
-    // id from first-by-date).
+    // id from first/latest-by-date). List-yielding steps (the *_of_*
+    // sources, the date filters, quiet_since, mentions_in) carry their
+    // items' conventional keys and declare no shape.
     let allowed: Vec<String> = match query.lookup.steps.last() {
         Some(LookupStep::Project { fields }) => fields.iter().map(field_name).collect(),
         Some(LookupStep::Count) => vec!["count".to_string()],
         Some(LookupStep::ValueAt { .. }) => vec!["value".to_string()],
-        Some(LookupStep::FirstByDate) => vec!["email".to_string()],
+        Some(LookupStep::FirstByDate | LookupStep::LatestByDate) => vec!["email".to_string()],
         _ => Vec::new(),
     };
     if allowed.is_empty() {
@@ -230,6 +363,63 @@ fn field_name(field: &ProjectField) -> String {
         ProjectField::Role => "role",
     }
     .to_string()
+}
+
+/// Date parameters anchor at midnight UTC of a YYYY-MM-DD day.
+fn check_date(findings: &mut Vec<Finding>, query: &crate::schema::Query, op: &str, date: &str) {
+    if chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+        findings.push(error(
+            "query-ref",
+            format!("{}/{date}", query.id),
+            format!("{} {op} date '{date}' is not a YYYY-MM-DD date", query.id),
+        ));
+    }
+}
+
+/// The email-set steps consume the preceding step's email list;
+/// anything else before them can never feed one.
+fn require_email_set(
+    findings: &mut Vec<Finding>,
+    query: &crate::schema::Query,
+    step: &LookupStep,
+    email_set: bool,
+) {
+    if !email_set {
+        let op = match step {
+            LookupStep::BeforeDate { .. } => "before_date",
+            LookupStep::AfterDate { .. } => "after_date",
+            LookupStep::LatestByDate => "latest_by_date",
+            _ => unreachable!("only email-set steps are checked"),
+        };
+        findings.push(error(
+            "query-chain",
+            format!("{}/{op}", query.id),
+            format!(
+                "{} {op} needs a preceding email-list step (emails_of_matter, emails_of_person, before_date, after_date)",
+                query.id
+            ),
+        ));
+    }
+}
+
+/// The bridge hop consumes the preceding step's single email; a chain
+/// that never reduced a list to one email can never feed it.
+fn require_email_single(
+    findings: &mut Vec<Finding>,
+    query: &crate::schema::Query,
+    _step: &LookupStep,
+    email_single: bool,
+) {
+    if !email_single {
+        findings.push(error(
+            "query-chain",
+            format!("{}/sender_of_current", query.id),
+            format!(
+                "{} sender_of_current needs a preceding first_by_date or latest_by_date step",
+                query.id
+            ),
+        ));
+    }
 }
 
 /// Case-insensitive match over alias forms, canonical names, and addresses.

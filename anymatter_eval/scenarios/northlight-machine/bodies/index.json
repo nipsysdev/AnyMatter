@@ -5,22 +5,22 @@
     "trap_leaks": [],
     "verdicts": [
       {
-        "detail": "167/168 bodies within the ±25% band (0.994 vs floor 0.85)",
+        "detail": "175/175 bodies within the ±25% band (1.000 vs floor 0.85)",
         "name": "length-fidelity",
         "pass": true
       },
       {
-        "detail": "mean same-sender bigram type/token ratio 0.867 vs floor 0.35 over 14 senders",
+        "detail": "mean same-sender bigram type/token ratio 0.858 vs floor 0.35 over 15 senders",
         "name": "distinct-2",
         "pass": true
       },
       {
-        "detail": "max same-sender 3-gram Jaccard 0.169 < 0.25",
+        "detail": "max same-sender 3-gram Jaccard 0.159 < 0.25",
         "name": "nn-similarity",
         "pass": true
       },
       {
-        "detail": "36 distinct greeting openers (a 1, agreed 1, amélie 1, apologies 1, bonjour 11, chouchou 1, circling 1, dear 3, devi 1, files 1, following 2, good morning 1, hej 1, hello 5, hey 6, hi 17, i 4, je 2, just 1, la 1, marta 1, parfait 1, pour 1, quick 5, sarah 7, so 1, still 1, thank 1, this 1, took 1, we 1, went 1, writing 2, you 1, your 1, yusuf 1), top 'hi' 17/89 (0.191 vs cap 0.6), needs ≥5 distinct",
+        "detail": "36 distinct greeting openers (a 1, apologies 1, bonjour 11, chantal 1, chouchou 1, circling 1, dear 3, devi 1, files 1, following 2, good morning 1, hej 1, hello 5, hey 6, hi 18, i 5, je 2, just 1, la 1, lighter 1, marta 1, parfait 1, pour 1, quick 5, sarah 7, so 1, still 1, thank 1, this 1, took 1, we 1, went 1, writing 2, you 1, your 1, yusuf 1), top 'hi' 18/91 (0.198 vs cap 0.6), needs ≥5 distinct",
         "name": "greeting-variety",
         "pass": true
       },
@@ -30,37 +30,37 @@
         "pass": true
       },
       {
-        "detail": "9/9 name-evidenced members carry the matter surface (spec-112 §7 evidence gate)",
+        "detail": "12/12 name-evidenced members carry the matter surface (spec-112 §7 evidence gate)",
         "name": "strict-evidence-surfaces",
         "pass": true
       },
       {
-        "detail": "none+vocative 0.56 (band 0.45-0.60), hi+hey 0.32 (band 0.25-0.40), dear 0.04 (≤0.05), n=73 (style-guide-realism §3)",
+        "detail": "none+vocative 0.56 (band 0.45-0.60), hi+hey 0.32 (band 0.25-0.40), dear 0.04 (≤0.05), n=75 (style-guide-realism §3)",
         "name": "greeting-mix",
         "pass": true
       },
       {
-        "detail": "none+bare_name 0.58 (band 0.55-0.70), short closers 0.42 (band 0.30-0.45), n=73 (style-guide-realism §3)",
+        "detail": "none+bare_name 0.57 (band 0.55-0.70), short closers 0.43 (band 0.30-0.45), n=75 (style-guide-realism §3)",
         "name": "signoff-mix",
         "pass": true
       },
       {
-        "detail": "empty 0.01 (band 0.01-0.03), ≤2w 0.19 (band 0.15-0.25), 3–5w 0.54 (band 0.40-0.55), 6+w 0.26 (band 0.22-0.35), mean 4.8 (band 4.2–5.2), n=81 (style-guide-realism §3)",
+        "detail": "empty 0.01 (band 0.01-0.03), ≤2w 0.18 (band 0.15-0.25), 3–5w 0.55 (band 0.40-0.55), 6+w 0.26 (band 0.22-0.35), mean 4.8 (band 4.2–5.2), n=82 (style-guide-realism §3)",
         "name": "subject-shapes",
         "pass": true
       },
       {
-        "detail": "median 70 words (band 70–100), ≥500-word share 0.09 (band 0.07-0.15), n=81 (style-guide-realism §3)",
+        "detail": "median 70 words (band 70–100), ≥500-word share 0.09 (band 0.07-0.15), n=82 (style-guide-realism §3)",
         "name": "length-originals",
         "pass": true
       },
       {
-        "detail": "reply/original median ratio 1.37 (band 1.2–1.6); replies n=17 median 96, originals n=81 median 70 (style-guide-realism §3)",
+        "detail": "reply/original median ratio 1.35 (band 1.2–1.6); replies n=18 median 94, originals n=82 median 70 (style-guide-realism §3)",
         "name": "reply-ratio",
         "pass": true
       },
       {
-        "detail": "typo-carrier share 0.05 (band 0.05-0.07), n=98 (style-guide-realism §3)",
+        "detail": "typo-carrier share 0.05 (band 0.05-0.07), n=100 (style-guide-realism §3)",
         "name": "messiness",
         "pass": true
       },
@@ -70,23 +70,23 @@
         "pass": true
       },
       {
-        "detail": "FR share of personal mail 0.18 (band 0.17-0.21), n=89 (style-guide-realism §3)",
+        "detail": "FR share of personal mail 0.18 (band 0.17-0.21), n=91 (style-guide-realism §3)",
         "name": "french-share",
         "pass": true
       },
       {
-        "detail": "member-evidence 0.85 (band 0.65-0.88), strict-count min 1.00 over 2 matters (must be 1.00), profiles fully 0.27/0.20-0.30, loose 0.53/0.50-0.65, mute 0.19/0.10-0.20 of 62 matters, (style-guide-realism §3)",
+        "detail": "member-evidence 0.86 (band 0.65-0.88), strict-count min 1.00 over 2 matters (must be 1.00), profiles fully 0.27/0.20-0.30, loose 0.53/0.50-0.65, mute 0.19/0.10-0.20 of 62 matters, (style-guide-realism §3)",
         "name": "anchoring-band",
         "pass": true
       },
       {
-        "detail": "0 of 11 multi-subject threads rewrote mid-thread (band 0) (style-guide-realism §3)",
+        "detail": "0 of 14 multi-subject threads rewrote mid-thread (band 0) (style-guide-realism §3)",
         "name": "thread-law",
         "pass": true
       }
     ]
   },
-  "email_count": 168,
+  "email_count": 175,
   "model": "glm-5.3",
   "per_email": {
     "E001": {
@@ -126,7 +126,7 @@
       "warns": 0
     },
     "E007": {
-      "attempts": 2,
+      "attempts": 1,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -402,19 +402,19 @@
       "warns": 0
     },
     "E053": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
     },
     "E054": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
     },
     "E055": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -426,7 +426,7 @@
       "warns": 0
     },
     "E057": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -606,10 +606,10 @@
       "warns": 0
     },
     "E087": {
-      "attempts": 4,
+      "attempts": 7,
       "flagged": false,
       "reused": true,
-      "warns": 1
+      "warns": 0
     },
     "E088": {
       "attempts": 1,
@@ -650,8 +650,8 @@
     "E094": {
       "attempts": 1,
       "flagged": false,
-      "reused": true,
-      "warns": 1
+      "reused": false,
+      "warns": 0
     },
     "E095": {
       "attempts": 1,
@@ -1014,7 +1014,7 @@
       "warns": 0
     },
     "E155": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
       "reused": true,
       "warns": 0
@@ -1052,13 +1052,13 @@
     "E161": {
       "attempts": 1,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E162": {
-      "attempts": 1,
+      "attempts": 2,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E163": {
@@ -1082,19 +1082,61 @@
     "E166": {
       "attempts": 1,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E167": {
       "attempts": 1,
       "flagged": false,
-      "reused": false,
+      "reused": true,
       "warns": 0
     },
     "E168": {
       "attempts": 1,
       "flagged": false,
-      "reused": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E169": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E170": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E171": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E172": {
+      "attempts": 1,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E173": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E174": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": true,
+      "warns": 0
+    },
+    "E175": {
+      "attempts": 2,
+      "flagged": false,
+      "reused": true,
       "warns": 0
     }
   },

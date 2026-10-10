@@ -341,10 +341,22 @@ fn resolution_body(line: &ResolutionLine) -> String {
 }
 
 fn ask_body(line: &AskLine) -> String {
-    format!(
-        "{}/{} deterministic answers correct · prose {} · no-path {} · no-match literals {}",
-        line.strict_correct, line.strict_total, line.prose, line.no_path, line.no_match_literal
-    )
+    let mut body = format!(
+        "{}/{} deterministic answers correct · recorded {} · no-path {} · no-match literals {}",
+        line.strict_correct, line.strict_total, line.recorded, line.no_path, line.no_match_literal
+    );
+    for item in &line.recorded_items {
+        let actual = item.actual.as_deref().unwrap_or(EM_DASH);
+        body.push_str(&format!(
+            "\n{:width$}  {} expected {} · actual {}",
+            "",
+            item.query_id,
+            item.expected,
+            actual,
+            width = LABEL_WIDTH
+        ));
+    }
+    body
 }
 
 fn trust_body(line: &TrustLine) -> String {
@@ -356,10 +368,10 @@ fn trust_body(line: &TrustLine) -> String {
 }
 
 fn coverage_body(line: &AskLine) -> String {
-    let total = line.strict_total + line.prose + line.no_path;
+    let total = line.strict_total + line.recorded + line.no_path;
     format!(
-        "{} deterministic · {} prose · {} no-path · {total} total queries",
-        line.strict_total, line.prose, line.no_path
+        "{} deterministic · {} recorded · {} no-path · {total} total queries",
+        line.strict_total, line.recorded, line.no_path
     )
 }
 
@@ -407,7 +419,7 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::score::dims::SurfaceRecall;
+    use crate::score::dims::{RecordedAsk, SurfaceRecall};
 
     fn row_str(label: &str, rest: &str) -> String {
         format!("{label:<width$}{rest}", width = LABEL_WIDTH)
@@ -492,9 +504,10 @@ mod tests {
             ask: AskLine {
                 strict_total: 4,
                 strict_correct: 4,
-                prose: 5,
+                recorded: 5,
                 no_path: 1,
                 no_match_literal: 0,
+                recorded_items: Vec::new(),
             },
             trust: TrustLine {
                 trap_inventions: 0,
@@ -550,9 +563,10 @@ mod tests {
             ask: AskLine {
                 strict_total: 4,
                 strict_correct: 2,
-                prose: 3,
+                recorded: 3,
                 no_path: 1,
                 no_match_literal: 1,
+                recorded_items: Vec::new(),
             },
             trust: TrustLine {
                 trap_inventions: 1,
@@ -637,9 +651,37 @@ mod tests {
         assert!(out.contains(&row_str(
             "Ask Answers:",
             &format!(
-                "4/4 deterministic answers correct · prose 5 · no-path 1 · no-match literals 0 \
+                "4/4 deterministic answers correct · recorded 5 · no-path 1 · no-match literals 0 \
                  · over 2 runs: mean 0.75, spread 0.50, min{EN_DASH}max 0.50{EN_DASH}1.00"
             )
+        )));
+    }
+
+    /// The recorded tier's section: every recorded question shows its
+    /// expected answer beside the repeat's actual text, indented under
+    /// the count row.
+    #[test]
+    fn recorded_section_lists_expected_and_actual_side_by_side() {
+        let mut card = perfect_card();
+        card.ask.recorded_items = vec![
+            RecordedAsk {
+                query_id: "Q20".to_string(),
+                expected: "490".to_string(),
+                actual: Some("You still owe 490, due 8 May.".to_string()),
+            },
+            RecordedAsk {
+                query_id: "Q25".to_string(),
+                expected: "42 items: P02, P03, P04, P09, P13…".to_string(),
+                actual: None,
+            },
+        ];
+        let out = render(&input(vec![card]));
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q20 expected 490 · actual You still owe 490, due 8 May."
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}  Q25 expected 42 items: P02, P03, P04, P09, P13… · actual {EM_DASH}"
         )));
     }
 

@@ -199,7 +199,7 @@ fn json_compare_command(args: &[String]) -> ExitCode {
 }
 
 const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
-                          [--repeats N (default 1)] [--no-score] [--json-events] \
+                          [--repeats N (default 1)] [--no-score] [--json-events] [--with-drawer] \
                           [--timeout-<phase>-secs N] \
                           (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
                           (inbox: a scenario id like northlight-machine, or a scenario directory path)";
@@ -223,6 +223,7 @@ struct RunArgs {
     repeats: Option<usize>,
     no_score: bool,
     json_events: bool,
+    with_drawer: bool,
     timeout_secs: BTreeMap<String, u64>,
 }
 
@@ -235,6 +236,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         repeats: None,
         no_score: false,
         json_events: false,
+        with_drawer: false,
         timeout_secs: BTreeMap::new(),
     };
     let mut args = args.iter();
@@ -267,6 +269,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
             }
             "--no-score" => parsed.no_score = true,
             "--json-events" => parsed.json_events = true,
+            "--with-drawer" => parsed.with_drawer = true,
             flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
                 let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
                 if !anymatter_eval::client::PHASES.contains(&phase) {
@@ -494,6 +497,13 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let fixed_now = match anymatter_eval::client::resolve_fixed_now(&manifest_path) {
+        Ok(fixed_now) => fixed_now,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let corpus_abs = match std::fs::canonicalize(&corpus_path) {
         Ok(path) => path,
         Err(err) => {
@@ -588,11 +598,19 @@ async fn run_command(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // The locked drawer rides only in checkpoint mode: default runs
+    // ask the core set alone, so drawer questions stay never-debugged
+    // between checkpoints.
+    let queries: Vec<_> = expected
+        .queries
+        .iter()
+        .filter(|query| parsed.with_drawer || !query.drawer)
+        .cloned()
+        .collect();
     let spec = anymatter_eval::client::RepeatSpec {
         cli_path: cli_abs.clone(),
         corpus_path: corpus_abs,
-        queries: expected
-            .queries
+        queries: queries
             .iter()
             .map(|query| anymatter_eval::client::AskQuery {
                 id: query.id.clone(),
@@ -601,6 +619,7 @@ async fn run_command(args: &[String]) -> ExitCode {
             .collect(),
         seeds,
         model_base_url: model_session.child_base_url(),
+        fixed_now,
         timeouts,
     };
     out.line(&format!(
@@ -1521,6 +1540,15 @@ mod tests {
     fn run_usage_advertises_the_no_score_flag() {
         assert!(RUN_USAGE.contains("--no-score"));
         assert!(RUN_USAGE.contains("--json-events"));
+        assert!(RUN_USAGE.contains("--with-drawer"));
+    }
+
+    #[test]
+    fn run_args_drawer_is_opt_in() {
+        let parsed = parse_run_args(&arg_vec(&["north"])).unwrap();
+        assert!(!parsed.with_drawer, "default runs leave the drawer locked");
+        let parsed = parse_run_args(&arg_vec(&["north", "--with-drawer"])).unwrap();
+        assert!(parsed.with_drawer, "--with-drawer opens the drawer");
     }
 
     #[test]

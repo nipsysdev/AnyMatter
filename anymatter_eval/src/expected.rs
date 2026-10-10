@@ -39,6 +39,10 @@ pub struct ExpectedQuery {
     /// grading stage, never embedded in the run record.
     pub answer_json: String,
     pub refusal: bool,
+    /// The locked-drawer marker: checkpoint-only, excluded from
+    /// default runs. A manifest predating the column (schema 3) reads
+    /// as all-core — old scenarios stay runnable against new code.
+    pub drawer: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,11 +84,15 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
     let scenario_id = meta_value(&conn, "scenario_id")?;
     let world_hash = meta_value(&conn, "world_hash")?;
 
-    let mut query_stmt = conn.prepare(
-        "SELECT q.id, q.question, a.answer, a.refusal
-           FROM queries q JOIN answers a ON a.query_id = q.id
-          ORDER BY q.id",
-    )?;
+    // The drawer column arrived with schema 4; a schema-3 manifest
+    // (an older scenario dir) has none, and every query reads as
+    // core. The SELECT names the column only when it exists so the
+    // prepare cannot fail on the older shape.
+    let drawer_column = queries_drawer_column(&conn)?;
+    let mut query_stmt = conn.prepare(&format!(
+        "SELECT q.id, q.question, a.answer, a.refusal{} FROM queries q JOIN answers a ON a.query_id = q.id ORDER BY q.id",
+        if drawer_column { ", q.drawer" } else { "" }
+    ))?;
     let queries = query_stmt
         .query_map([], |row| {
             Ok(ExpectedQuery {
@@ -92,6 +100,7 @@ pub fn read(path: &Path) -> Result<ExpectedManifest, ExpectedError> {
                 question: row.get(1)?,
                 answer_json: row.get(2)?,
                 refusal: row.get::<_, i64>(3)? != 0,
+                drawer: drawer_column && row.get::<_, i64>(4)? != 0,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -164,6 +173,15 @@ fn reject_legacy_emails_table(conn: &Connection) -> Result<(), ExpectedError> {
         return Err(ExpectedError::LegacySchema);
     }
     Ok(())
+}
+
+/// Whether the queries table carries the schema-4 drawer column.
+fn queries_drawer_column(conn: &Connection) -> Result<bool, ExpectedError> {
+    let mut stmt = conn.prepare("PRAGMA table_info(queries)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(columns.iter().any(|name| name == "drawer"))
 }
 
 pub fn manifest_sha256(path: &Path) -> Result<String, ExpectedError> {
@@ -257,8 +275,30 @@ mod tests {
             Some(3),
             "the frozen fixture carries its corpus vintage"
         );
-        assert_eq!(manifest.queries.len(), 10, "frozen fixture has 10 queries");
-        assert_eq!(manifest.emails.len(), 168, "frozen fixture has 168 emails");
+        let drawer: Vec<&ExpectedQuery> = manifest
+            .queries
+            .iter()
+            .filter(|query| query.drawer)
+            .collect();
+        assert_eq!(
+            manifest.queries.len() - drawer.len(),
+            35,
+            "the frozen fixture's core set is untouched by the drawer"
+        );
+        assert_eq!(
+            drawer.len(),
+            7,
+            "the frozen fixture carries the locked drawer"
+        );
+        assert_eq!(
+            drawer
+                .iter()
+                .map(|query| query.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Q36", "Q37", "Q38", "Q39", "Q40", "Q41", "Q42"],
+            "drawer rows are the appended Q36-Q42 block"
+        );
+        assert_eq!(manifest.emails.len(), 175, "frozen fixture has 175 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -287,13 +327,13 @@ mod tests {
                 });
         assert_eq!(
             by_mailbox.get("archive").copied(),
-            Some(155),
+            Some(161),
             "archive holds the non-owner mail"
         );
         assert_eq!(
             by_mailbox.get("sent").copied(),
-            Some(13),
-            "owner-sent mail (ten originals plus the DSN-wrapped externals)"
+            Some(14),
+            "owner-sent mail (eleven originals plus the DSN-wrapped externals)"
         );
         let classes: BTreeSet<&str> = manifest
             .emails
@@ -492,6 +532,45 @@ mod tests {
             text.contains("predates schema 2") && text.contains("re-render"),
             "error names the condition and the fix: {text}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A schema-3 manifest (queries before the drawer column) reads as
+    /// all-core, so an older scenario dir stays runnable against
+    /// current code instead of dying on the missing column.
+    #[test]
+    fn manifest_without_the_drawer_column_reads_all_core() {
+        let dir = std::env::temp_dir().join(format!(
+            "anymatter-eval-schema3-manifest-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("manifest_eval.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+                 INSERT INTO meta VALUES ('scenario_id', 's3'), ('world_hash', 'h');
+                 CREATE TABLE queries (id TEXT PRIMARY KEY, question TEXT);
+                 CREATE TABLE answers (query_id TEXT PRIMARY KEY, answer TEXT, refusal INTEGER NOT NULL);
+                 INSERT INTO queries VALUES ('Q01', 'q');
+                 INSERT INTO answers VALUES ('Q01', '{\"count\": 2}', 0);
+                 CREATE TABLE emails (
+                    id TEXT PRIMARY KEY, from_addr TEXT, class TEXT, mailbox TEXT,
+                    date_utc TEXT, is_mailing_list INTEGER NOT NULL DEFAULT 0);
+                 INSERT INTO emails VALUES ('E001', 'a@b.example', 'personal', 'archive',
+                    '2025-01-01T00:00:00+00:00', 0);
+                 CREATE TABLE entities (canonical_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    type TEXT NOT NULL, role TEXT, organization_id TEXT);
+                 CREATE TABLE entity_aliases (id INTEGER PRIMARY KEY, entity_id TEXT NOT NULL,
+                    alias TEXT NOT NULL, source_email_id TEXT);",
+            )
+            .unwrap();
+        }
+        let manifest = read(&path).unwrap();
+        assert_eq!(manifest.queries.len(), 1);
+        assert!(!manifest.queries[0].drawer, "schema 3 has no drawer rows");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
