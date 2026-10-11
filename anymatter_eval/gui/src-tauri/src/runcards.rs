@@ -50,7 +50,7 @@ pub struct RunCard {
     pub done: u64,
     pub total: u64,
     pub rate_per_sec: f64,
-    pub eta_ms: u64,
+    pub eta_ms: Option<u64>,
     pub elapsed_ms: u64,
     pub events: Vec<String>,
     #[serde(skip_deserializing)]

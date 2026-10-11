@@ -125,7 +125,7 @@ async fn run_start(
         runner::spawn_run(
             &bin,
             &engine::eval_root(),
-            &["run", &scenario],
+            &["run", &scenario, "--owner", "gui"],
             move |outcome| {
                 // The GUI-owned run's end story: exit outcome + stderr
                 // tail, straight from the process plumbing.

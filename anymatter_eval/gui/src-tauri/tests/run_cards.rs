@@ -214,3 +214,35 @@ fn cards_missing_optional_fields_still_parse() {
     assert!(!card.dead);
     assert_eq!(card.phase, "");
 }
+
+/// The engine serializes a missing time estimate as JSON null (ask
+/// phase, pre-first-tick) — the reader must keep that card, not drop
+/// it on a u64 parse failure.
+#[test]
+fn a_card_with_no_eta_estimate_still_parses() {
+    let dir = TempDir::new("null-eta");
+    let now = runcards::now_ms();
+    let card = json!({
+        "schema": CARD_SCHEMA,
+        "v": 1,
+        "run_id": "asking",
+        "scenario": "northlight-machine",
+        "owner": "terminal",
+        "started_at_unix_ms": now - 60_000,
+        "alive_at_unix_ms": now,
+        "repeats": 1,
+        "repeat": 1,
+        "phase": "ask",
+        "done": 0,
+        "total": 0,
+        "rate_per_sec": 0.0,
+        "eta_ms": null,
+        "elapsed_ms": 500,
+        "events": [],
+    });
+    std::fs::write(dir.path.join("asking.json"), card.to_string()).expect("card written");
+
+    let cards = read_cards(&dir.path, now);
+    let parsed = cards.first().expect("null-eta card parsed");
+    assert_eq!(parsed.eta_ms, None);
+}
