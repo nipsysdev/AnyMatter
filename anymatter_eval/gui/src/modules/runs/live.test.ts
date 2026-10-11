@@ -71,12 +71,44 @@ describe("refreshLiveCards", () => {
       if (cmd === "live_run_cards") return [card()];
       throw new Error(`unexpected command: ${cmd}`);
     });
-    $liveRun.set({ cards: [], pendingStart: "north", ownedEnded: null });
+    $liveRun.set({
+      cards: [],
+      pendingStart: "north",
+      ownedEnded: null,
+      ownedRunId: null,
+    });
 
     await refreshLiveCards();
     const state = $liveRun.get();
     expect(state.cards).toHaveLength(1);
     expect(state.pendingStart).toBeNull();
+  });
+
+  it("remembers the owned card's run id for the ended summary", async () => {
+    mockIPC((cmd): unknown => {
+      if (cmd === "live_run_cards") return [card()];
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await refreshLiveCards();
+    // The engine deletes the card on a clean finish, so the id must
+    // outlive the card it came from.
+    ingestCards([]);
+    expect($liveRun.get().ownedRunId).toBe("own-1");
+
+    ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    expect($liveRun.get().ownedEnded?.runId).toBe("own-1");
+  });
+
+  it("never lets a foreign card name the owned record", async () => {
+    mockIPC((cmd): unknown => {
+      if (cmd === "live_run_cards") return [foreign()];
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await refreshLiveCards();
+    ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    expect($liveRun.get().ownedEnded?.runId).toBeNull();
   });
 
   it("triggers the history refresh when a foreign run finishes cleanly", async () => {
@@ -135,6 +167,8 @@ describe("ingestOwnedEnded", () => {
       exit: 1,
       stoppedByUser: false,
       stderrTail: "boom",
+      // No owned card was ever seen, so no record to name.
+      runId: null,
     });
     expect(engineCmds).toBeGreaterThan(0);
   });
@@ -162,5 +196,21 @@ describe("startRun", () => {
     const state = $liveRun.get();
     expect(state.pendingStart).toBeNull();
     expect(state.ownedEnded?.stderrTail).toContain("a run is already active");
+    expect(state.ownedEnded?.runId).toBeNull();
+  });
+
+  it("forgets the previous run's record id when a new run starts", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "run_start") return null;
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    ingestCards([card()]);
+    ingestCards([]);
+    expect($liveRun.get().ownedRunId).toBe("own-1");
+
+    expect(await startRun("north")).toBe(true);
+    // The next card belongs to the new run; the old id must never
+    // pose as its record.
+    expect($liveRun.get().ownedRunId).toBeNull();
   });
 });

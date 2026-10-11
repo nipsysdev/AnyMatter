@@ -13,7 +13,7 @@ afterEach(() => {
 function endRun(exit: number | null, stopped: boolean) {
   $liveRun.set({
     ...$liveRun.get(),
-    ownedEnded: { exit, stoppedByUser: stopped, stderrTail: "" },
+    ownedEnded: { exit, stoppedByUser: stopped, stderrTail: "", runId: null },
   });
 }
 

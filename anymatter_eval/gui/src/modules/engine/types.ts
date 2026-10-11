@@ -186,11 +186,15 @@ export interface OwnedEndedWire {
 }
 
 // The same outcome as the store holds it — the wire casing is
-// normalized once, at the ingest boundary.
+// normalized once, at the ingest boundary. The run id is a GUI-side
+// attachment: the backend wire carries no identity, so the store
+// stamps in the owned card's run_id (the run record's file stem)
+// while it is still on the whiteboard.
 export interface OwnedEndedOutcome {
   exit: number | null;
   stoppedByUser: boolean;
   stderrTail: string;
+  runId: string | null;
 }
 
 // The seven graded dimensions, in engine order — the dashboard's card

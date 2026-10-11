@@ -57,10 +57,11 @@ describe("Compare", () => {
 
     render(<Compare />);
 
-    // not_honest: numbers stay visible, but the banner says so.
+    // not_honest: numbers stay visible, but the banner says so and
+    // names the two sides' inbox stamps.
     expect(
       await screen.findByText(
-        "Different inbox versions — this comparison is not honest",
+        "Different inbox versions (111aaa → 9a8b7c) — this comparison is not honest",
       ),
     ).toBeInTheDocument();
 
@@ -95,10 +96,31 @@ describe("Compare", () => {
 
     expect(await screen.findByText("Improved")).toBeInTheDocument();
     expect(
-      screen.queryByText(
+      screen.queryByText(/this comparison is not honest/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the honesty warning generic when both runs share a stamp", async () => {
+    mockEngineDocs({
+      runs: compareRunsFixture,
+      "north-run-b>north-run-a": {
+        ...compareDocFixture,
+        vintages: {
+          a: { run_id: "north-run-a", world_hash: "111aaa", manifest_sha256: "a".repeat(64) },
+          b: { run_id: "north-run-b", world_hash: "111aaa", manifest_sha256: "b".repeat(64) },
+        },
+      },
+    });
+
+    render(<Compare />);
+
+    // Same inbox on both sides: the mismatch is against the current
+    // manifest, which the doc cannot quote — so no stamps.
+    expect(
+      await screen.findByText(
         "Different inbox versions — this comparison is not honest",
       ),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
   });
 
   it("shows the empty state when fewer than two graded runs exist", async () => {

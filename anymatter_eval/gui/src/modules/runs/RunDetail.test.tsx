@@ -41,6 +41,38 @@ describe("RunDetail", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the provenance line with the model and engine build", async () => {
+    mockEngineDocs({ report: reportDetailFixture });
+    $page.set({ kind: "run", runId: RUN_ID });
+
+    render(<RunDetail />);
+
+    expect(await screen.findByTestId("provenance-line")).toHaveTextContent(
+      "model sidecar via door-adopted · engine build abc1234",
+    );
+  });
+
+  it("carries the dirty flag and skips the via for legacy records", async () => {
+    mockEngineDocs({
+      report: {
+        ...reportDetailFixture,
+        run: {
+          ...reportDetailFixture.run,
+          git_hash: "abc1234-dirty",
+          model_acquisition: "",
+        },
+      },
+    });
+    $page.set({ kind: "run", runId: RUN_ID });
+
+    render(<RunDetail />);
+
+    const line = await screen.findByTestId("provenance-line");
+    expect(line).toHaveTextContent("engine build abc1234-dirty");
+    expect(line).toHaveTextContent("model sidecar ·");
+    expect(line).not.toHaveTextContent("via");
+  });
+
   it("orders failures before all-correct questions", async () => {
     mockEngineDocs({ report: reportDetailFixture });
     $page.set({ kind: "run", runId: RUN_ID });

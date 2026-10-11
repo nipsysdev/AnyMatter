@@ -16,12 +16,18 @@ export interface LiveRunState {
   /// How this app's last spawned run ended, straight from the
   /// backend's process plumbing. Survives until the next start.
   ownedEnded: OwnedEndedOutcome | null;
+  /// The run id of the last owned card seen on the whiteboard — the
+  /// run record's file stem. The engine deletes the card on a clean
+  /// finish before the end event lands, so the id is remembered here
+  /// to let the ended summary fetch the run's record.
+  ownedRunId: string | null;
 }
 
 export const $liveRun = atom<LiveRunState>({
   cards: [],
   pendingStart: null,
   ownedEnded: null,
+  ownedRunId: null,
 });
 
 export function isOwnedCard(card: RunCard): boolean {
@@ -53,7 +59,10 @@ export function ingestCards(cards: RunCard[]) {
     cards.some((card) => card.scenario === prev.pendingStart)
       ? null
       : prev.pendingStart;
-  $liveRun.set({ ...prev, cards, pendingStart });
+  // Only an owned card names the record this app's run will write; a
+  // foreign one never overwrites the memory.
+  const ownedRunId = cards.find(isOwnedCard)?.run_id ?? prev.ownedRunId;
+  $liveRun.set({ ...prev, cards, pendingStart, ownedRunId });
   // A foreign card that was alive and vanished finished cleanly: the
   // engine deletes its card and records the outcome itself, so the
   // GUI only refreshes its history views.
@@ -71,11 +80,12 @@ export function ingestOwnedEnded(outcome: OwnedEndedWire) {
   $liveRun.set({
     ...prev,
     // Normalize the wire shape once, here, so every reader sees one
-    // casing.
+    // casing; the run id rides along from the whiteboard memory.
     ownedEnded: {
       exit: outcome.exit,
       stoppedByUser: outcome.stopped_by_user,
       stderrTail: outcome.stderr_tail,
+      runId: prev.ownedRunId,
     },
     pendingStart: null,
   });
@@ -116,7 +126,14 @@ export async function startRun(scenario: string): Promise<boolean> {
   if (displayCard(current) !== null || current.pendingStart !== null) {
     return false;
   }
-  $liveRun.set({ ...current, pendingStart: scenario, ownedEnded: null });
+  $liveRun.set({
+    ...current,
+    pendingStart: scenario,
+    ownedEnded: null,
+    // The next card belongs to the new run; the old id must never
+    // pose as its record.
+    ownedRunId: null,
+  });
   try {
     await runStart(scenario);
     return true;
@@ -128,6 +145,7 @@ export async function startRun(scenario: string): Promise<boolean> {
         exit: null,
         stoppedByUser: false,
         stderrTail: error instanceof Error ? error.message : String(error),
+        runId: null,
       },
     });
     return true;
@@ -141,5 +159,10 @@ export async function stopRun(): Promise<void> {
 }
 
 export function resetLiveRun() {
-  $liveRun.set({ cards: [], pendingStart: null, ownedEnded: null });
+  $liveRun.set({
+    cards: [],
+    pendingStart: null,
+    ownedEnded: null,
+    ownedRunId: null,
+  });
 }

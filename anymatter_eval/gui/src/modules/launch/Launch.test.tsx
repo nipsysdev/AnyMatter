@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RunCard } from "../engine/types";
+import type { RunCard, RunSummaryDoc, RunsDoc } from "../engine/types";
 import { $page } from "../nav/store";
 import {
   ingestCards,
@@ -23,7 +23,7 @@ import Launch from "./Launch";
 // functions, so the queue advances on hand-set owned-ended outcomes
 // with no real timers. Each branch returns the shape its real invoke
 // would, so the handler's return type is unknown by construction.
-function mockEngine(liveCards: RunCard[] = []) {
+function mockEngine(liveCards: RunCard[] = [], runsDoc: RunsDoc = launchRunsFixture) {
   const started: string[] = [];
   let stopCalls = 0;
   let engineCmds = 0;
@@ -32,7 +32,7 @@ function mockEngine(liveCards: RunCard[] = []) {
       const subcommand = (args as { args: string[] }).args[0];
       const docs: Record<string, unknown> = {
         scenarios: launchScenariosFixture,
-        runs: launchRunsFixture,
+        runs: runsDoc,
       };
       if (subcommand === undefined || !(subcommand in docs)) {
         return { exit: 1, stdout: "", stderr: "unused" };
@@ -85,6 +85,39 @@ const foreignCard = (overrides: Partial<RunCard> = {}) =>
 const tail = (count: number): string[] =>
   Array.from({ length: count }, (_, index) => `generate ${String(100 + index)}/151`);
 
+// A runs doc whose newest record is the owned card's run id, so the
+// ended summary's record fetch resolves.
+function runsWith(runOverrides: Partial<RunSummaryDoc>): RunsDoc {
+  return {
+    schema_version: 1,
+    runs: [
+      {
+        id: "own-1",
+        created: "2026-10-02T00:00:00Z",
+        scenario: "northlight-machine",
+        repeats_ok: 2,
+        repeats_failed: 0,
+        graded: true,
+        duration_ms: 600_000,
+        world_hash: "9a8b7c",
+        manifest_sha256: "a".repeat(64),
+        ...runOverrides,
+      },
+    ],
+    unreadable: [],
+  };
+}
+
+const repeatDoneLine = (repeat: number, status: string): string =>
+  JSON.stringify({
+    event: "repeat_done",
+    schema_version: 1,
+    repeat,
+    status,
+    duration_ms: 60_000,
+    phases_ms: {},
+  });
+
 beforeEach(() => {
   $launchData.set({ status: "loading" });
   $launchQueue.set({ remaining: [], done: [] });
@@ -115,6 +148,47 @@ describe("Launch", () => {
 
     await user.click(screen.getByRole("checkbox", { name: /quiet-desk/ }));
     expect(screen.getByText("2 scenarios · ~40 min")).toBeInTheDocument();
+  });
+
+  it("lists an unreadable scenario greyed, unclickable, with its reason", async () => {
+    mockEngine();
+    const user = userEvent.setup();
+
+    render(<Launch />);
+
+    expect(await screen.findByText("Northlight Machine")).toBeInTheDocument();
+    expect(screen.getByText("manifest unreadable")).toBeInTheDocument();
+
+    const broken = screen.getByRole("checkbox", { name: /broken-scenario/ });
+    // Base UI's checkbox renders the ARIA disabled state, not the
+    // HTML attribute.
+    expect(broken).toHaveAttribute("aria-disabled", "true");
+    await user.click(broken);
+    // The default pick is untouched: the click never registered.
+    expect(screen.getByText("1 scenario · ~25 min")).toBeInTheDocument();
+  });
+
+  it("names the failed repeat while the run is live", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          events: [
+            repeatDoneLine(0, "ok"),
+            repeatDoneLine(1, "failed"),
+            "generate 40/151",
+          ],
+        }),
+      ]);
+    });
+
+    expect(await screen.findByText("repeat 2 failed")).toBeInTheDocument();
+    // An ok repeat_done line names nothing; the raw lines stay in the
+    // tail box, so the absence check targets the rendered verdict.
+    expect(screen.queryByText("repeat 1 failed")).not.toBeInTheDocument();
   });
 
   it("recovers the live run from the card list on mount", async () => {
@@ -251,6 +325,45 @@ describe("Launch", () => {
       ingestOwnedEnded({ exit: 1, stopped_by_user: false, stderr_tail: "boom" });
     });
     expect(await screen.findByText("boom")).toBeInTheDocument();
+  });
+
+  it("reads the run record's failed outcome into the ended summary", async () => {
+    mockEngine(
+      [],
+      runsWith({ repeats_ok: 2, repeats_failed: 1, graded: true }),
+    );
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([card()]);
+    });
+    act(() => {
+      ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    });
+
+    // Exit 0 alone reads as a clean finish; the record's failed
+    // repeat is what says otherwise.
+    expect(
+      await screen.findByText("Run finished — outcome failed."),
+    ).toBeInTheDocument();
+  });
+
+  it("reads the run record's ok outcome into the ended summary", async () => {
+    mockEngine([], runsWith({ repeats_ok: 3, repeats_failed: 0, graded: true }));
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([card()]);
+    });
+    act(() => {
+      ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    });
+
+    expect(
+      await screen.findByText("Run finished — outcome ok."),
+    ).toBeInTheDocument();
   });
 
   it("refreshes the records when a foreign run finishes cleanly", async () => {

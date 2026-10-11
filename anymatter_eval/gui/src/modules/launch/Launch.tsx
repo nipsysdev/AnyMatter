@@ -27,6 +27,7 @@ import type {
   ScenarioDoc,
 } from "../engine/types";
 import { go } from "../nav/store";
+import { readRuns } from "../engine/client";
 import { $liveRun, deadCard, displayCard } from "../runs/live";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
@@ -107,10 +108,13 @@ export default function Launch() {
           {scenarios.scenarios.map((scenario) => (
             <label
               key={scenario.id}
-              className="flex items-center gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
+              className={`flex items-center gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800 ${
+                scenario.readable ? "" : "cursor-not-allowed opacity-50"
+              }`}
             >
               <Checkbox
                 checked={selected.includes(scenario.id)}
+                disabled={!scenario.readable}
                 onCheckedChange={(checked) => {
                   toggle(scenario.id, checked);
                 }}
@@ -259,6 +263,7 @@ function RunningCardView({
   const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
   const rate = friendlyRate(card.rate_per_sec);
   const eta = card.eta_ms !== null && card.eta_ms > 0 ? card.eta_ms : null;
+  const failedRepeats = failedRepeatIndices(card.events);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
@@ -273,6 +278,13 @@ function RunningCardView({
           running for {elapsedLabel(card.elapsed_ms)}
         </span>
       </div>
+      {failedRepeats.length > 0 && (
+        <p className="text-sm text-red-600">
+          {failedRepeats
+            .map((index) => `repeat ${String(index + 1)} failed`)
+            .join(", ")}
+        </p>
+      )}
       {kind === "foreign" && (
         <p className="text-xs text-neutral-500">
           started from {card.owner} — watch only
@@ -311,11 +323,87 @@ function EndedSummary({ ended }: { readonly ended: OwnedEndedOutcome }) {
       </p>
     );
   }
+  // Keyed by the run id so a next run's summary starts from a fresh
+  // fetch instead of showing the previous record's verdict.
+  return <RecordOutcome key={ended.runId ?? "none"} runId={ended.runId} />;
+}
+
+/// The record verdict of a clean-looking exit: the run record, keyed
+/// by the card's run id, tells ok from failed repeats from a run that
+/// produced nothing scoreable. Fetched once per run id; until it
+/// lands (or without a record) the plain finish line stands.
+function RecordOutcome({ runId }: { readonly runId: string | null }) {
+  const [outcome, setOutcome] = useState<RunOutcome | null>(null);
+
+  useEffect(() => {
+    if (runId === null) return;
+    let cancelled = false;
+    readRuns()
+      .then((doc) => {
+        if (cancelled) return;
+        const run = doc.runs.find((entry) => entry.id === runId);
+        if (run) setOutcome(recordOutcome(run));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
+
+  if (outcome === null) {
+    return (
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">
+        Run finished.
+      </p>
+    );
+  }
   return (
-    <p className="text-sm text-neutral-600 dark:text-neutral-400">
-      Run finished.
+    <p
+      className={
+        outcome === "failed"
+          ? "text-sm text-red-600"
+          : "text-sm text-neutral-600 dark:text-neutral-400"
+      }
+    >
+      {`Run finished — outcome ${outcome}.`}
     </p>
   );
+}
+
+/// The run record's verdict over its repeats: any failed repeat is a
+/// failed run; otherwise graded means ok and ungraded means the run
+/// produced nothing scoreable.
+function recordOutcome(run: RunSummaryDoc): RunOutcome {
+  if (run.repeats_failed > 0) return "failed";
+  return run.graded ? "ok" : "skipped";
+}
+
+type RunOutcome = "ok" | "skipped" | "failed";
+
+/// The zero-based indices of repeats the event tail reported as
+/// failed. Lines are the engine's raw --json-events output, so each
+/// repeat_done line carries its own status; anything unparseable or
+/// foreign is skipped.
+function failedRepeatIndices(events: string[]): number[] {
+  const indices: number[] = [];
+  for (const line of events) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const failed = failedRepeatOf(parsed);
+    if (failed !== null) indices.push(failed);
+  }
+  return indices;
+}
+
+function failedRepeatOf(parsed: unknown): number | null {
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const fields = parsed as { event?: unknown; status?: unknown; repeat?: unknown };
+  if (fields.event !== "repeat_done" || fields.status !== "failed") return null;
+  return typeof fields.repeat === "number" ? fields.repeat : null;
 }
 
 function entryOutcome(entry: QueueDone): string {
@@ -330,6 +418,11 @@ function scenarioSummary(
   scenarios: ScenarioDoc[],
   runs: RunSummaryDoc[],
 ): string {
+  // An unreadable scenario cannot launch; its summary (when the doc
+  // carries one) or the plain reason is the visible hint.
+  if (!scenario.readable) {
+    return scenario.summary ?? "manifest unreadable";
+  }
   const parts: string[] = [];
   if (scenario.corpus_size !== null) parts.push(`${String(scenario.corpus_size)} emails`);
   const estimate = estimateRunMs(scenario, scenarios, runs);

@@ -2,7 +2,8 @@ import type { RunsDoc, ScenariosDoc } from "../engine/types";
 
 // Shape-true engine docs for RTL tests: two scenarios, four runs
 // across them, so per-scenario time costs and the selection total
-// are easy to hand-check.
+// are easy to hand-check. The third scenario is one whose manifest
+// could not be read — identity fields stay null, it never launches.
 export const launchScenariosFixture: ScenariosDoc = {
   schema_version: 1,
   scenarios: [
@@ -23,6 +24,15 @@ export const launchScenariosFixture: ScenariosDoc = {
       world_hash: "111aaa",
       manifest_sha256: "b".repeat(64),
       readable: true,
+    },
+    {
+      id: "broken-scenario",
+      display_name: null,
+      summary: null,
+      corpus_size: null,
+      world_hash: null,
+      manifest_sha256: null,
+      readable: false,
     },
   ],
 };
