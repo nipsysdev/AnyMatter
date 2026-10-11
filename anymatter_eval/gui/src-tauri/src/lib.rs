@@ -3,6 +3,7 @@
 //! this side only locates/spawns/stops the engine process.
 
 pub mod engine;
+pub mod runcards;
 pub mod runner;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,7 +93,7 @@ async fn engine_cmd(args: Vec<String>) -> Result<CmdOutcome, String> {
 #[tauri::command]
 async fn run_start(
     scenario: String,
-    on_event: tauri::ipc::Channel<String>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, RunnerState>,
 ) -> Result<(), String> {
     // Check the live run first, then claim the starting slot: an
@@ -100,6 +101,14 @@ async fn run_start(
     // every later start (and the app's exit path).
     if state.live_run().is_some() {
         return Err("a run is already active".into());
+    }
+    // A run started outside this app (terminal, agent) writes a live
+    // card even though the GUI holds no process handle for it — it
+    // blocks a second engine just the same.
+    let now = runcards::now_ms();
+    let cards = runcards::read_cards(&runcards::runs_dir(), now);
+    if let Some(card) = runcards::first_alive(&cards, now) {
+        return Err(runcards::active_run_error(card));
     }
     if state
         .starting
@@ -116,10 +125,11 @@ async fn run_start(
         runner::spawn_run(
             &bin,
             &engine::eval_root(),
-            &["run", &scenario, "--json-events"],
-            move |line| {
-                // Best effort: a closed webview must not stall the engine.
-                let _ = on_event.send(line.to_string());
+            &["run", &scenario],
+            move |outcome| {
+                // The GUI-owned run's end story: exit outcome + stderr
+                // tail, straight from the process plumbing.
+                let _ = app.emit(runcards::OWNED_ENDED_EVENT, outcome);
             },
         )
         .map_err(|e| format!("failed to spawn the engine: {e}"))
@@ -173,15 +183,31 @@ fn run_status(state: tauri::State<RunnerState>) -> Result<bool, String> {
     Ok(state.has_live_run())
 }
 
+/// The current card list, called by the webview on mount/reload —
+/// the poller only pushes changes to whoever is listening now.
+#[tauri::command]
+fn live_run_cards() -> Vec<runcards::RunCard> {
+    let now = runcards::now_ms();
+    runcards::read_cards(&runcards::runs_dir(), now)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(RunnerState::new())
+        .setup(|app| {
+            // Leftovers of runs that died more than a day ago never
+            // come back; sweep them before anything reads the dir.
+            runcards::sweep_stale_cards(&runcards::runs_dir(), runcards::now_ms());
+            runcards::start_poller(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             engine_ensure_built,
             engine_cmd,
             run_start,
             run_stop,
-            run_status
+            run_status,
+            live_run_cards
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
