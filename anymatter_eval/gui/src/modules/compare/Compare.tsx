@@ -49,6 +49,16 @@ function movementOf(dimension: CompareDimensionDoc): Movement {
   return good ? "improved" : "regressed";
 }
 
+/// The warning's text names the two sides' inbox stamps so the verdict
+/// carries its evidence; when both runs share a stamp the mismatch is
+/// against the current manifest, which the doc cannot quote.
+function honestBanner(doc: CompareDoc): string {
+  const stampA = doc.vintages.a.world_hash.slice(0, 6);
+  const stampB = doc.vintages.b.world_hash.slice(0, 6);
+  const stamps = stampA === stampB ? "" : ` (${stampA} → ${stampB})`;
+  return `Different inbox versions${stamps} — this comparison is not honest`;
+}
+
 export default function Compare() {
   const data = useStore($compareRuns);
   const [runA, setRunA] = useState<string | null>(null);
@@ -176,7 +186,7 @@ function CompareBody({
     <>
       {honestIssue && (
         <div className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
-          Different inbox versions — this comparison is not honest
+          {honestBanner(doc)}
         </div>
       )}
 

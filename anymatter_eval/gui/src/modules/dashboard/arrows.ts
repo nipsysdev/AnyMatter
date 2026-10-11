@@ -120,6 +120,9 @@ export interface VintageMarker {
   atIndex: number;
   /// Short world-hash stamp for the label.
   stamp: string;
+  /// The corpus generation of the run at the boundary — the value the
+  /// movement math buckets by. Null on pre-vintage runs.
+  vintage: number | null;
 }
 
 /// A marker wherever the inbox version (world hash) changed between
@@ -132,10 +135,23 @@ export function vintageMarkers(points: TrendPointDoc[]): VintageMarker[] {
     const previous = points[i - 1];
     if (!current || !previous) continue;
     if (current.world_hash !== previous.world_hash) {
-      markers.push({ atIndex: i, stamp: current.world_hash.slice(0, 6) });
+      markers.push({
+        atIndex: i,
+        stamp: current.world_hash.slice(0, 6),
+        vintage: current.corpus_vintage ?? null,
+      });
     }
   }
   return markers;
+}
+
+/// The boundary marker's label: the inbox stamp plus the corpus
+/// generation that arrows reset on — pre-vintage runs name the inbox
+/// alone.
+export function markerLabel(marker: VintageMarker): string {
+  const vintage =
+    marker.vintage === null ? "" : ` · vintage ${String(marker.vintage)}`;
+  return `inbox ${marker.stamp}${vintage}`;
 }
 
 /// "last 20 runs on this inbox · Aug 28 → Oct 3" — the run-count

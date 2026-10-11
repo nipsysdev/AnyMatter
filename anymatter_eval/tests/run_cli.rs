@@ -60,8 +60,10 @@ fn scratch_dir(tag: &str) -> PathBuf {
 /// Build the `run` command with a deterministic model environment:
 /// every model var is stripped first (the parent test process might
 /// carry them), then the fake base URL is set when asked for. Records
-/// are redirected into the test's own runs dir.
-fn eval_run(cli: &Path, runs_dir: &Path, base_url: Option<&str>) -> Command {
+/// are redirected into the test's own runs dir and the state dir into
+/// a fresh temp dir, so run cards never land in the real
+/// `~/.anymatter/runs` where the dev GUI's start gate would see them.
+fn eval_run(cli: &Path, runs_dir: &Path, state_dir: &Path, base_url: Option<&str>) -> Command {
     let mut cmd = Command::new(eval_bin());
     cmd.arg("run")
         .arg(scenario_dir())
@@ -80,6 +82,7 @@ fn eval_run(cli: &Path, runs_dir: &Path, base_url: Option<&str>) -> Command {
         cmd.env("ANYMATTER_MLX_BASE_URL", base_url);
     }
     cmd.env("ANYMATTER_EVAL_RUNS_DIR", runs_dir);
+    cmd.env("ANYMATTER_MLX_STATE_DIR", state_dir);
     cmd
 }
 
@@ -216,10 +219,16 @@ fn claims_lock_is_free(state_dir: &Path) -> bool {
 fn happy_path_single_repeat() {
     let dir = scratch_dir("happy");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let port = spawn_fake_swiftlm();
     let outcome = finish_eval(
-        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}")))
-            .args(["--repeats", "1"]),
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1"]),
     );
     assert_success(&outcome);
 
@@ -375,13 +384,16 @@ fn happy_path_single_repeat() {
 fn with_drawer_run_unlocks_the_locked_drawer() {
     let dir = scratch_dir("drawer");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let port = spawn_fake_swiftlm();
     let outcome = finish_eval(
-        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
-            "--repeats",
-            "1",
-            "--with-drawer",
-        ]),
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1", "--with-drawer"]),
     );
     assert_success(&outcome);
 
@@ -462,13 +474,16 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
 fn json_events_stream_is_machine_readable() {
     let dir = scratch_dir("events");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let port = spawn_fake_swiftlm();
     let outcome = finish_eval(
-        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
-            "--repeats",
-            "1",
-            "--json-events",
-        ]),
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1", "--json-events"]),
     );
     assert_success(&outcome);
 
@@ -630,6 +645,7 @@ fn fake_server_survives_a_client_that_stalls_mid_request() {
 fn missing_sent_mbox_skips_with_a_recorded_note() {
     let dir = scratch_dir("no-sent");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let scenario = dir.join("scenario");
     std::fs::create_dir_all(&scenario).unwrap();
     std::fs::copy(
@@ -660,6 +676,7 @@ fn missing_sent_mbox_skips_with_a_recorded_note() {
     let port = spawn_fake_swiftlm();
     cmd.env("ANYMATTER_MLX_BASE_URL", format!("http://127.0.0.1:{port}"));
     cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+    cmd.env("ANYMATTER_MLX_STATE_DIR", &state);
     let outcome = finish_eval(&mut cmd);
     assert_success(&outcome);
 
@@ -685,10 +702,16 @@ fn missing_sent_mbox_skips_with_a_recorded_note() {
 fn determinism_self_test_two_repeats() {
     let dir = scratch_dir("determinism");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let port = spawn_fake_swiftlm();
     let outcome = finish_eval(
-        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}")))
-            .args(["--repeats", "2"]),
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "2"]),
     );
     assert_success(&outcome);
 
@@ -876,11 +899,12 @@ fn door_route_adopts_the_running_sidecar_end_to_end() {
 fn bad_cli_path_fails_cleanly() {
     let dir = scratch_dir("badcli");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     // The env makes the model plan external so the run reaches the
     // --cli check: on machines without a repo sidecar (CI checkouts)
     // the missing-sidecar fail-fast would fire first instead.
     let outcome = finish_eval(
-        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, None)
+        eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, &state, None)
             .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"))
             .args(["--repeats", "1"]),
     );
@@ -911,9 +935,8 @@ fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
     let runs = dir.join("runs");
     let state = dir.join("door-state");
     std::fs::create_dir_all(&state).unwrap();
-    let mut cmd = eval_run(&cli_bin(), &runs, None);
+    let mut cmd = eval_run(&cli_bin(), &runs, &state, None);
     cmd.args(["--repeats", "1"])
-        .env("ANYMATTER_MLX_STATE_DIR", &state)
         .env("ANYMATTER_MLX_PORT", unused_port().to_string())
         .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"));
     let outcome = finish_eval(&mut cmd);
@@ -928,8 +951,17 @@ fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
         "fix hint on stderr: {stderr}"
     );
     assert!(
-        !runs.exists(),
-        "no record is written when acquisition fails"
+        std::fs::read_dir(&runs)
+            .map(|entries| {
+                entries.flatten().all(|entry| {
+                    entry
+                        .metadata()
+                        .map(|meta| meta.len() == 0)
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false),
+        "a failed acquisition leaves only empty record reservations, no record"
     );
     assert!(
         claims_lock_is_free(&state),
@@ -949,10 +981,12 @@ fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
 fn dead_external_endpoint_times_out_at_readiness() {
     let dir = scratch_dir("deadendpoint");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let outcome = finish_eval(
         eval_run(
             &cli_bin(),
             &runs,
+            &state,
             Some(&format!("http://127.0.0.1:{}", unused_port())),
         )
         .args(["--repeats", "1", "--timeout-readiness-secs", "2"]),
@@ -983,10 +1017,16 @@ fn dead_external_endpoint_times_out_at_readiness() {
 fn no_orphan_temp_dirs_after_success() {
     let dir = scratch_dir("orphans");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let port = spawn_fake_swiftlm();
     let outcome = finish_eval(
-        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}")))
-            .args(["--repeats", "1"]),
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1"]),
     );
     assert_success(&outcome);
     assert!(
@@ -1002,13 +1042,16 @@ fn no_orphan_temp_dirs_after_success() {
 fn no_score_flag_skips_the_card_and_report() {
     let dir = scratch_dir("noscore");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let port = spawn_fake_swiftlm();
     let outcome = finish_eval(
-        eval_run(&cli_bin(), &runs, Some(&format!("http://127.0.0.1:{port}"))).args([
-            "--repeats",
-            "1",
-            "--no-score",
-        ]),
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1", "--no-score"]),
     );
     assert_success(&outcome);
 
@@ -1036,6 +1079,7 @@ fn no_score_flag_skips_the_card_and_report() {
 fn scoring_failure_after_success_warns_without_failing_the_run() {
     let dir = scratch_dir("scorefail");
     let runs = dir.join("runs");
+    let state = dir.join("state");
     let scenario = dir.join("scenario");
     std::fs::create_dir_all(&scenario).unwrap();
     let manifest = scenario.join("manifest_eval.db");
@@ -1067,6 +1111,7 @@ fn scoring_failure_after_success_warns_without_failing_the_run() {
     let port = spawn_fake_swiftlm();
     cmd.env("ANYMATTER_MLX_BASE_URL", format!("http://127.0.0.1:{port}"));
     cmd.env("ANYMATTER_EVAL_RUNS_DIR", &runs);
+    cmd.env("ANYMATTER_MLX_STATE_DIR", &state);
 
     let mut child = cmd
         .stdout(Stdio::piped())

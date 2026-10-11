@@ -36,7 +36,13 @@ import {
   type GateEntry,
 } from "./gates";
 import { loadDashboard, $dashboard } from "./store";
-import { movementsOf, spanLabel, verdictSentence, vintageMarkers } from "./arrows";
+import {
+  markerLabel,
+  movementsOf,
+  spanLabel,
+  verdictSentence,
+  vintageMarkers,
+} from "./arrows";
 import type { MovementWord } from "./arrows";
 
 // Click a card → that capability's trend line lights up, the rest
@@ -222,7 +228,7 @@ export default function Dashboard() {
                   label={
                     markers.length <= 6
                       ? {
-                          value: `inbox ${marker.stamp}`,
+                          value: markerLabel(marker),
                           position: "top",
                           fontSize: 10,
                         }

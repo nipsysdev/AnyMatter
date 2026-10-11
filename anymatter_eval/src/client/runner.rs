@@ -214,6 +214,9 @@ async fn run_repeat<W: Write + Send + 'static>(
     index: usize,
     mut progress: RepeatProgress<W>,
 ) -> RepeatRecord {
+    if let Some(card) = &spec.card {
+        card.set_repeat(index + 1);
+    }
     let mut record = RepeatRecord::new(index);
     let Some(dir) = TempDirGuard::create(index) else {
         record.mark_failed("cannot create the repeat temp dir".to_string());
@@ -326,7 +329,14 @@ async fn phases<W: Write>(
         .insert("ingest".into(), elapsed_ms(started));
 
     let started = tokio::time::Instant::now();
-    pipeline_phase(session, spec.timeouts.pipeline, record, progress).await?;
+    pipeline_phase(
+        session,
+        spec.timeouts.pipeline,
+        record,
+        progress,
+        spec.card.as_ref(),
+    )
+    .await?;
     record
         .phases_ms
         .insert("pipeline".into(), elapsed_ms(started));
@@ -387,6 +397,15 @@ async fn phases<W: Write>(
             form: envelope.form,
         });
         progress.asks(record.asks.len(), spec.queries.len());
+        if let Some(card) = &spec.card {
+            card.set_progress(
+                "ask",
+                record.asks.len() as u64,
+                spec.queries.len() as u64,
+                0.0,
+                None,
+            );
+        }
     }
     record.phases_ms.insert("asks".into(), elapsed_ms(started));
 
@@ -402,6 +421,7 @@ async fn pipeline_phase<W: Write>(
     budget: Duration,
     record: &mut RepeatRecord,
     progress: &mut RepeatProgress<W>,
+    card: Option<&crate::run_card::RunCardHandle>,
 ) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + budget;
     loop {
@@ -452,6 +472,15 @@ async fn pipeline_phase<W: Write>(
         }
         if let (Some(phase), Some(pipeline_progress)) = (&status.phase, &status.progress) {
             progress.pipeline_progress(phase, pipeline_progress);
+            if let Some(card) = card {
+                card.set_progress(
+                    phase,
+                    pipeline_progress.done,
+                    pipeline_progress.total,
+                    pipeline_progress.rate_per_sec,
+                    pipeline_progress.eta_ms,
+                );
+            }
         }
         if tokio::time::Instant::now() >= deadline {
             return Err("pipeline did not reach a terminal state within the budget".to_string());

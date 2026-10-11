@@ -1,8 +1,9 @@
-import { invoke, Channel } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import type {
   CmdOutcome,
   CompareDoc,
   ReportDoc,
+  RunCard,
   RunsDoc,
   ScenariosDoc,
   TrendDoc,
@@ -16,17 +17,20 @@ export async function engineCmd(args: string[]): Promise<CmdOutcome> {
   return invoke<CmdOutcome>("engine_cmd", { args });
 }
 
-export async function runStart(
-  scenario: string,
-  onLine: (line: string) => void,
-): Promise<void> {
-  const channel = new Channel<string>();
-  channel.onmessage = onLine;
-  await invoke("run_start", { scenario, onEvent: channel });
+// Resolves right after the spawn; run progress arrives through the
+// card store, not through this call.
+export async function runStart(scenario: string): Promise<void> {
+  await invoke("run_start", { scenario });
 }
 
 export async function runStop(): Promise<boolean> {
   return invoke<boolean>("run_stop");
+}
+
+// The current card list — the poller only pushes changes, so a fresh
+// webview reads the full state once on mount.
+export async function readLiveRunCards(): Promise<RunCard[]> {
+  return invoke<RunCard[]>("live_run_cards");
 }
 
 // Typed reads over the one-shot bridge: parse the engine's stdout as

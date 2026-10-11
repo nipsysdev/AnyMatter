@@ -1,11 +1,11 @@
-//! Live `run --json-events` invocations. The app owns the engine
-//! process end to end: the child leads its own process group, stdout
-//! JSON lines stream to the consumer one per line, and stop tears the
-//! whole group down (SIGTERM, then SIGKILL after a grace period) so
-//! engine-spawned helpers never outlive the run. Kept free of Tauri
-//! types so lifecycle tests drive it with a plain channel.
+//! Live owned-run invocations. The app owns the engine process end to
+//! end: the child leads its own process group, runs to completion
+//! without anyone reading its streams (stdout is a null sink so a
+//! verbose engine can never fill a pipe), and one final outcome — exit
+//! code, user-stop flag, bounded stderr tail — is delivered through a
+//! single callback when the child exits. Kept free of Tauri types so
+//! lifecycle tests drive it with a plain channel.
 
-use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -14,21 +14,25 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::json;
+use serde::Serialize;
 
 /// How much of the engine's human stderr to keep for failure display.
 const STDERR_TAIL_LIMIT: usize = 64 * 1024;
 
-/// The terminal line appended after the engine exits: a `gui_`-prefixed
-/// tag so it can never collide with the engine's event vocabulary.
-fn terminal_line(exit: Option<i32>, stopped_by_user: bool, stderr_tail: &str) -> String {
-    json!({
-        "event": "gui_stream_end",
-        "exit": exit,
-        "stopped_by_user": stopped_by_user,
-        "stderr_tail": stderr_tail,
-    })
-    .to_string()
+/// How long the watcher waits for the stderr drain to finish after
+/// the child exits, so a crash reason reaches the tail — but a
+/// descendant holding the pipe open (an adopted sidecar inherits it)
+/// must not stall the outcome forever.
+const STDERR_DRAIN: Duration = Duration::from_secs(2);
+
+/// The end-of-run report for a GUI-spawned engine: exit code (None
+/// when the child was signalled), whether a user stop caused it, and
+/// the bounded tail of the engine's human stderr.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunOutcome {
+    pub exit: Option<i32>,
+    pub stopped_by_user: bool,
+    pub stderr_tail: String,
 }
 
 fn kill_group(pgid: i32, sig: i32) {
@@ -40,7 +44,7 @@ fn kill_group(pgid: i32, sig: i32) {
 
 /// A live engine invocation: cheap to clone (all state is shared); it
 /// survives until the child is reaped and `is_finished` flips exactly
-/// once, after the terminal line.
+/// once, after the outcome callback.
 #[derive(Clone)]
 pub struct RunHandle {
     child: Arc<Mutex<Option<Child>>>,
@@ -78,23 +82,25 @@ impl RunHandle {
     }
 }
 
-/// Spawn the engine in its own process group and stream every stdout
-/// line to `on_line` as it arrives. When stdout closes the child is
-/// reaped and one final terminal line is delivered, so a consumer that
-/// reads until `gui_stream_end` sees the complete story.
-pub fn spawn_run<F>(bin: &Path, cwd: &Path, args: &[&str], on_line: F) -> std::io::Result<RunHandle>
+/// Spawn the engine in its own process group and deliver exactly one
+/// `RunOutcome` through `on_finished` when the child exits.
+pub fn spawn_run<F>(
+    bin: &Path,
+    cwd: &Path,
+    args: &[&str],
+    on_finished: F,
+) -> std::io::Result<RunHandle>
 where
-    F: Fn(&str) + Send + 'static,
+    F: FnOnce(RunOutcome) + Send + 'static,
 {
     let mut child = Command::new(bin)
         .args(args)
         .current_dir(cwd)
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()?;
     let pgid = child.id() as i32;
-    let stdout = child.stdout.take().expect("stdout was requested piped");
     let stderr = child.stderr.take().expect("stderr was requested piped");
 
     let handle = RunHandle {
@@ -109,7 +115,8 @@ where
     let stderr_done = Arc::new(AtomicBool::new(false));
     let drain_done = Arc::clone(&stderr_done);
     thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
+        use std::io::Read;
+        let mut reader = std::io::BufReader::new(stderr);
         let mut chunk = [0u8; 4096];
         loop {
             match reader.read(&mut chunk) {
@@ -125,23 +132,12 @@ where
     let finished = Arc::clone(&handle.finished);
     let stderr_tail = Arc::clone(&handle.stderr_tail);
     thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            match line {
-                Ok(line) => on_line(&line),
-                Err(_) => break,
-            }
-        }
         let exit = child_slot
             .lock()
             .expect("child slot lock")
             .take()
             .and_then(|mut child| child.wait().ok().and_then(|status| status.code()));
-        // Give the stderr drain a moment so the crash reason reaches
-        // the tail — but a descendant holding the pipe open (an
-        // adopted sidecar inherits it) must not stall the terminal
-        // line forever.
-        let drain_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let drain_deadline = std::time::Instant::now() + STDERR_DRAIN;
         while !stderr_done.load(Ordering::SeqCst) && std::time::Instant::now() < drain_deadline {
             thread::sleep(Duration::from_millis(20));
         }
@@ -149,11 +145,11 @@ where
             let buffer = stderr_tail.lock().expect("stderr tail lock");
             String::from_utf8_lossy(&buffer).into_owned()
         };
-        on_line(&terminal_line(
+        on_finished(RunOutcome {
             exit,
-            stopped_by_user.load(Ordering::SeqCst),
-            &tail,
-        ));
+            stopped_by_user: stopped_by_user.load(Ordering::SeqCst),
+            stderr_tail: tail,
+        });
         finished.store(true, Ordering::SeqCst);
     });
 

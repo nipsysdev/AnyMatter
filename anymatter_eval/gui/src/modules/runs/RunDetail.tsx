@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { readReport } from "../engine/client";
-import type { ReportDoc } from "../engine/types";
+import type { ReportDoc, ReportRunDoc } from "../engine/types";
 import { $page, go } from "../nav/store";
 import {
   durationLabel,
@@ -81,6 +81,9 @@ export default function RunDetail() {
           <p className="text-xs text-neutral-500">
             {`run ${report.run.id} · ${whenLabel(report.run.created)} · inbox ${report.run.world_hash.slice(0, 6)} · ${durationLabel(report.run.duration_ms)} · ${String(report.run.repeats_scored)} repeats scored${skippedNote}`}
           </p>
+          <p className="text-xs text-neutral-500" data-testid="provenance-line">
+            {provenanceLine(report.run)}
+          </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-col divide-y divide-neutral-200 dark:divide-neutral-800">
@@ -150,4 +153,13 @@ export default function RunDetail() {
 function spreadOf(values: number[]): string {
   if (values.length === 0) return "—";
   return `${scoreLabel(Math.min(...values))}–${scoreLabel(Math.max(...values))}`;
+}
+
+/// One compact provenance line: what produced the answers and from
+/// which engine build. The engine embeds its dirty flag in the git
+/// hash ("<short>[-dirty]"), so the build renders verbatim; records
+/// from before the acquisition field decode with "" and skip the via.
+function provenanceLine(run: ReportRunDoc): string {
+  const via = run.model_acquisition ? ` via ${run.model_acquisition}` : "";
+  return `model ${run.model_mode}${via} · engine build ${run.git_hash}`;
 }

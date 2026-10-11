@@ -1,5 +1,6 @@
 import { atom } from "nanostores";
-import { $liveRun, startRun, stopRun, type LiveRunState } from "../runs/live";
+import type { OwnedEndedOutcome } from "../engine/types";
+import { $liveRun, startRun, stopRun } from "../runs/live";
 
 export interface QueueDone {
   scenario: string;
@@ -62,7 +63,7 @@ async function drain() {
         });
         return;
       }
-      const ended = await waitForEnded(scenario);
+      const ended = await waitForOwnedEnded(scenario);
       const current = $launchQueue.get();
       // A user-stopped terminal clears the queue itself: the stop may
       // have gone through the backend directly (a reloaded webview
@@ -94,10 +95,10 @@ async function drain() {
 // terminal event can never latch the queue forever.
 const WAIT_BOUND_MS = 6 * 60 * 60 * 1000;
 
-function waitForEnded(fallbackScenario: string): Promise<QueueDone> {
+function waitForOwnedEnded(fallbackScenario: string): Promise<QueueDone> {
   const current = $liveRun.get();
-  if (current.status === "ended") {
-    return Promise.resolve(toDone(current, fallbackScenario));
+  if (current.ownedEnded !== null) {
+    return Promise.resolve(toDone(current.ownedEnded, fallbackScenario));
   }
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -110,21 +111,22 @@ function waitForEnded(fallbackScenario: string): Promise<QueueDone> {
       });
     }, WAIT_BOUND_MS);
     const unbind = $liveRun.subscribe((value) => {
-      if (value.status !== "ended") return;
+      if (value.ownedEnded === null) return;
       clearTimeout(timer);
       unbind();
-      resolve(toDone(value, fallbackScenario));
+      resolve(toDone(value.ownedEnded, fallbackScenario));
     });
   });
 }
 
 function toDone(
-  state: Extract<LiveRunState, { status: "ended" }>,
+  outcome: OwnedEndedOutcome,
   fallbackScenario: string,
 ): QueueDone {
+  // The queue started this scenario itself, so its name is the run's.
   return {
-    scenario: state.scenario || fallbackScenario,
-    exit: state.exit,
-    stoppedByUser: state.stoppedByUser,
+    scenario: fallbackScenario,
+    exit: outcome.exit,
+    stoppedByUser: outcome.stoppedByUser,
   };
 }
