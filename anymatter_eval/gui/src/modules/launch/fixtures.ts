@@ -1,7 +1,8 @@
 import type { RunCard, RunsDoc, ScenariosDoc } from "../engine/types";
 
 // Shape-true live card of a single-repeat run: the UI must show no
-// repeat-position language for it.
+// repeat-position language for it. The phase token is one the
+// engine's pipeline drain really emits.
 export const singleRepeatCardFixture: RunCard = {
   schema: "anymatter.eval.runcard",
   run_id: "single-1",
@@ -11,7 +12,7 @@ export const singleRepeatCardFixture: RunCard = {
   alive_at_unix_ms: 900_000,
   repeats: 1,
   repeat: 1,
-  phase: "generate",
+  phase: "extracting",
   done: 40,
   total: 151,
   rate_per_sec: 4.5,

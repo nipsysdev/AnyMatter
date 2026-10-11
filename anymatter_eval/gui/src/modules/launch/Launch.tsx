@@ -257,7 +257,7 @@ function RunningCardView({
   readonly card: RunCard;
 }) {
   const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
-  const wholePct = card.repeats > 1 ? wholeRunFraction(card) * 100 : null;
+  const whole = wholeRunProgress(card);
   const rate = friendlyRate(card.rate_per_sec);
   const eta = card.eta_ms !== null && card.eta_ms > 0 ? card.eta_ms : null;
   const failedRepeats = failedRepeatIndices(card.events);
@@ -296,14 +296,12 @@ function RunningCardView({
           </p>
         </div>
       )}
-      {wholePct !== null && (
-        <div className="flex flex-col gap-1">
-          <Progress value={wholePct} aria-label="whole run" />
-          <p className="text-xs text-neutral-500">
-            whole run · {String(Math.round(wholePct))}%
-          </p>
-        </div>
-      )}
+      <div className="flex flex-col gap-1">
+        <Progress value={whole.percent} aria-label="whole run" />
+        <p className="text-xs text-neutral-500">
+          {wholeRunLabel(whole.step, card.phase, whole.percent)}
+        </p>
+      </div>
       <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
         {card.events.slice(-8).map((line, index) => (
           <p key={index}>{eventLogLine(line)}</p>
@@ -677,13 +675,47 @@ function friendlyRate(perSec: number): string | null {
   return `${String(Math.max(1, Math.round(perSec * 60)))}/min`;
 }
 
-/// Whole-run progress across repeats: the completed repeats plus the
-/// live phase's fraction of its work, so a 3-repeat run sits at 50%
-/// when repeat 2 of 3 is half done. Card repeats are 1-based.
-function wholeRunFraction(card: RunCard): number {
-  const phaseFraction = card.total > 0 ? card.done / card.total : 0;
-  const overall = (card.repeat - 1 + phaseFraction) / card.repeats;
-  return Math.min(1, Math.max(0, overall));
+/// The run's progress-emitting steps in engine emission order: the
+/// pipeline drain's extracting → filing → embedding, then the ask
+/// loop's counter. This is the card's real phase vocabulary — the
+/// engine's other phases (readiness, ingest, labels) emit no progress
+/// events, so the card never carries their names.
+const RUN_STEPS: readonly string[] = [
+  "extracting",
+  "filing",
+  "embedding",
+  "ask",
+];
+
+/// Whole-run progress across the run's steps and repeats: completed
+/// steps plus the live step's own fraction, spread over the repeats.
+/// A phase outside [`RUN_STEPS`] (the card's pre-tick "starting", a
+/// future token) falls back to the repeat-based fraction so the bar
+/// neither lies nor vanishes. Card repeats are 1-based.
+function wholeRunProgress(card: RunCard): { step: number | null; percent: number } {
+  const stepFraction = card.total > 0 ? card.done / card.total : 0;
+  const stepIndex = RUN_STEPS.indexOf(card.phase);
+  const withinRun =
+    stepIndex >= 0
+      ? (stepIndex + stepFraction) / RUN_STEPS.length
+      : stepFraction;
+  const overall = (card.repeat - 1 + withinRun) / card.repeats;
+  return {
+    step: stepIndex >= 0 ? stepIndex : null,
+    percent: Math.min(1, Math.max(0, overall)) * 100,
+  };
+}
+
+/// The bar's caption: a known step names its position and phase, an
+/// unknown one stays at the plain whole-run line.
+function wholeRunLabel(
+  step: number | null,
+  phase: string,
+  percent: number,
+): string {
+  const pct = `${String(Math.round(percent))}%`;
+  if (step === null) return `whole run · ${pct}`;
+  return `whole run — step ${String(step + 1)} of ${String(RUN_STEPS.length)} · ${phase} · ${pct}`;
 }
 
 function formatEta(etaMs: number): string {
