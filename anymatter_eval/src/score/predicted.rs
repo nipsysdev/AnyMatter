@@ -192,6 +192,26 @@ fn is_current_claim(source: &str, status: &str) -> bool {
     source == "model" && matches!(status, "candidate" | "auto_accepted")
 }
 
+/// The typed-fact kinds the fact-agreement card grades. Superseded
+/// history rows count as stored for recall — latest-wins is app-side
+/// read logic, never graded here.
+const GRADED_FACT_KINDS: [&str; 4] = ["deadline", "amount", "promise", "status"];
+
+/// The verbatim spans a FactLabel claims as evidence, out of its
+/// additive JSON evidence payload (an array of `{message_id, span}`).
+fn evidence_spans(evidence: Option<&serde_json::Value>) -> Vec<String> {
+    evidence
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("span").and_then(serde_json::Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn app_type_to_corpus(category: &str) -> Option<(String, model::Flags)> {
     let (class, is_mailing_list, is_otp) = match category {
         "newsletter" => ("newsletter", false, false),
@@ -355,6 +375,24 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
         })
         .collect();
 
+    let facts = labels
+        .facts
+        .iter()
+        .filter(|fact| GRADED_FACT_KINDS.contains(&fact.kind.as_str()))
+        .filter_map(|fact| {
+            fact.message_id
+                .and_then(|id| bare_by_message_id.get(&id))
+                .map(|bare| model::PredictedFact {
+                    message: bare.clone(),
+                    kind: fact.kind.clone(),
+                    value: fact.value.clone(),
+                    value_date: fact.value_date.clone(),
+                    value_number: fact.value_number.clone(),
+                    evidence: evidence_spans(fact.evidence.as_ref()),
+                })
+        })
+        .collect();
+
     Ok(model::Predictions {
         messages,
         mentions,
@@ -363,6 +401,7 @@ pub fn predictions_from_repeat(repeat: &RepeatRecord) -> Result<model::Predictio
         // card stays dashed until it does.
         resolutions: None,
         asks,
+        facts,
     })
 }
 
@@ -721,6 +760,7 @@ mod tests {
             matters: vec![],
             entities: vec![],
             queries: vec![],
+            fact_gold: model::FactGold::default(),
         };
         let card = crate::score::dims::score(&predictions, &truth);
         assert!(
@@ -884,6 +924,67 @@ mod tests {
             predictions.asks[1].form.is_none(),
             "formless records stay formless through the adapter"
         );
+    }
+
+    /// Typed facts adapt for every supersession status — history rows
+    /// count as stored — with evidence spans lifted out of the JSON
+    /// payload, and non-graded kinds stay out.
+    #[test]
+    fn typed_facts_adapt_regardless_of_supersession() {
+        let typed = |kind: &str,
+                     status: &str,
+                     message_id: Option<i64>,
+                     evidence: Option<serde_json::Value>| FactLabel {
+            kind: kind.to_string(),
+            status: status.to_string(),
+            source: "model".to_string(),
+            message_id,
+            value_date: (kind == "deadline").then(|| "2024-01-06".to_string()),
+            value_number: (kind == "amount").then(|| "490".to_string()),
+            evidence,
+            ..FactLabel::default()
+        };
+        let mut repeat = RepeatRecord::new(0);
+        repeat.labels = Some(LabelsDoc {
+            messages: vec![message("e001@x.example", -1, None, None)],
+            facts: vec![
+                typed(
+                    "deadline",
+                    "auto_accepted",
+                    Some(-1),
+                    Some(serde_json::json!([{"message_id": -1, "span": "by 6 January 2024"}])),
+                ),
+                typed("amount", "superseded", Some(-1), None),
+                typed(
+                    "promise",
+                    "candidate",
+                    Some(-1),
+                    Some(serde_json::json!([])),
+                ),
+                typed("status", "auto_accepted", None, None),
+                typed("contact_name", "auto_accepted", Some(-1), None),
+            ],
+            ..LabelsDoc::default()
+        });
+
+        let predictions = predictions_from_repeat(&repeat).unwrap();
+        assert_eq!(
+            predictions.facts.len(),
+            3,
+            "the messageless status row and contact_name stay out"
+        );
+        let deadline = &predictions.facts[0];
+        assert_eq!(deadline.message, "e001@x.example");
+        assert_eq!(deadline.kind, "deadline");
+        assert_eq!(deadline.value_date.as_deref(), Some("2024-01-06"));
+        assert_eq!(deadline.evidence, vec!["by 6 January 2024".to_string()]);
+        let amount = &predictions.facts[1];
+        assert_eq!(
+            amount.kind, "amount",
+            "a superseded history row still counts as stored"
+        );
+        assert_eq!(amount.value_number.as_deref(), Some("490"));
+        assert!(predictions.facts[2].evidence.is_empty());
     }
 
     #[test]

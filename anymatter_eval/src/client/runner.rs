@@ -361,6 +361,15 @@ async fn phases<W: Write>(
     record
         .phases_ms
         .insert("labels".into(), elapsed_ms(started));
+    if std::env::var_os("ANYMATTER_EVAL_CHILD_STDERR").is_some() {
+        if let Ok(tail) = session.stderr_tail().lock() {
+            let recent = tail.recent(40);
+            eprintln!("--- child stderr tail ({} lines) ---", recent.len());
+            for line in recent {
+                eprintln!("{line}");
+            }
+        }
+    }
 
     let started = tokio::time::Instant::now();
     for query in &spec.queries {

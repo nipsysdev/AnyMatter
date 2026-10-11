@@ -24,6 +24,7 @@ pub struct Card {
     pub resolution: ResolutionLine,
     pub ask: AskLine,
     pub trust: TrustLine,
+    pub facts: FactsLine,
 }
 
 /// Email classification: micro accuracy plus per-class F1 over the
@@ -214,6 +215,47 @@ pub struct TrustLine {
     pub false_merges: usize,
 }
 
+/// Fact agreement for one kind, per gold row: recall counts rows with
+/// a stored fact of the mapped kind (any supersession status) on the
+/// email; exact-value counts day-equal dates / numeric-equal numbers /
+/// exact text; the evidence audit counts stored evidence that is a
+/// whitespace-normalized substring of that email's body. The failure
+/// buckets are mutually exclusive and sum with the passes to gold:
+/// absent → recall_miss; typed facts present but none comparable of
+/// the mapped kind → structure; right kind, wrong value → value_miss;
+/// value right, evidence bad → evidence_miss.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FactKindLine {
+    pub gold: usize,
+    pub recall_hits: usize,
+    pub exact_value: usize,
+    pub evidence_ok: usize,
+    pub recall_miss: usize,
+    pub structure: usize,
+    pub value_miss: usize,
+    pub evidence_miss: usize,
+}
+
+/// Typed-fact agreement across the four graded kinds. Dashed when the
+/// manifest carries no fact gold (a pre-v5 manifest, or a world with
+/// none) — every other dimension keeps scoring unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FactsLine {
+    pub dash: bool,
+    pub deadline: FactKindLine,
+    pub amount: FactKindLine,
+    pub promise: FactKindLine,
+    pub status: FactKindLine,
+    /// Stored graded-kind facts that match no gold row of their kind
+    /// and pass the body audit — diagnostic count only, never a gate.
+    pub extraneous: usize,
+    /// Set when grading itself could not run as specified: a gold row
+    /// whose email carries no corpus body would let the evidence audit
+    /// pass vacuously, so the row counts unproven and the card carries
+    /// the error. A set error can never score perfect.
+    pub grading_error: Option<String>,
+}
+
 /// Scores one repeat's predictions against the manifest's answer key.
 pub fn score(predictions: &model::Predictions, truth: &model::Truth) -> Card {
     let extraction = score_extraction(predictions, truth);
@@ -228,6 +270,7 @@ pub fn score(predictions: &model::Predictions, truth: &model::Truth) -> Card {
         resolution,
         ask,
         trust,
+        facts: score_facts(predictions, truth),
     }
 }
 
@@ -1465,6 +1508,190 @@ fn score_trust(
     }
 }
 
+// --- fact agreement ---------------------------------------------------------
+
+/// The typed payload a stored fact offers for comparison under its
+/// kind: deadline → its ISO date, amount → its canonical number,
+/// promise/status → the verbatim text. None means the fact named the
+/// kind but never typed its value — present, wrong type.
+fn comparable_value(fact: &model::PredictedFact, kind: &str) -> Option<model::TypedGold> {
+    match kind {
+        "deadline" => fact.value_date.clone().map(model::TypedGold::Date),
+        "amount" => fact
+            .value_number
+            .as_deref()
+            .and_then(|number| number.parse::<f64>().ok())
+            .filter(|number| number.is_finite())
+            .map(model::TypedGold::Number),
+        _ => Some(model::TypedGold::Text(fact.value.clone())),
+    }
+}
+
+pub(super) fn ws_normalize(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether one evidence span is a whitespace-normalized substring of
+/// the email's body. Callers must pass a body that exists: a gold row
+/// without one is a grading error, never a vacuous pass.
+fn evidence_in_body(span: &str, body: &str) -> bool {
+    ws_normalize(body).contains(&ws_normalize(span))
+}
+
+fn fact_kind_line_mut<'a>(line: &'a mut FactsLine, kind: &str) -> &'a mut FactKindLine {
+    match kind {
+        "deadline" => &mut line.deadline,
+        "amount" => &mut line.amount,
+        "promise" => &mut line.promise,
+        "status" => &mut line.status,
+        _ => unreachable!("fact gold kinds are pre-mapped to the four graded kinds"),
+    }
+}
+
+fn score_facts(predictions: &model::Predictions, truth: &model::Truth) -> FactsLine {
+    let mut line = FactsLine {
+        dash: truth.fact_gold.rows.is_empty(),
+        ..FactsLine::default()
+    };
+    if line.dash {
+        return line;
+    }
+    let email_of_rfc: HashMap<&str, &str> = truth
+        .emails
+        .iter()
+        .map(|email| (email.rfc_message_id.as_str(), email.id.as_str()))
+        .collect();
+    let mut graded_by_email: HashMap<&str, Vec<&model::PredictedFact>> = HashMap::new();
+    for fact in &predictions.facts {
+        if matches!(
+            fact.kind.as_str(),
+            "deadline" | "amount" | "promise" | "status"
+        ) {
+            if let Some(email_id) = email_of_rfc.get(fact.message.as_str()) {
+                graded_by_email.entry(email_id).or_default().push(fact);
+            }
+        }
+    }
+    let no_facts: Vec<&model::PredictedFact> = Vec::new();
+    let mut gold_covered: HashSet<(&str, &str)> = HashSet::new();
+
+    for row in &truth.fact_gold.rows {
+        let Some(kind) = row.kind.as_deref() else {
+            continue;
+        };
+        let kind_line = fact_kind_line_mut(&mut line, kind);
+        kind_line.gold += 1;
+        gold_covered.insert((row.email_id.as_str(), kind));
+        let on_email = graded_by_email
+            .get(row.email_id.as_str())
+            .unwrap_or(&no_facts);
+        if on_email.is_empty() {
+            kind_line.recall_miss += 1;
+            continue;
+        }
+        let kind_facts: Vec<&&model::PredictedFact> =
+            on_email.iter().filter(|fact| fact.kind == kind).collect();
+        if kind_facts.is_empty() {
+            kind_line.structure += 1;
+            continue;
+        }
+        let comparable: Vec<Vec<model::TypedGold>> = kind_facts
+            .iter()
+            .map(|fact| comparable_value(fact, kind).into_iter().collect())
+            .collect();
+        let exact: Vec<&&model::PredictedFact> = kind_facts
+            .iter()
+            .zip(&comparable)
+            .filter(|(_, values)| values.contains(&row.gold))
+            .map(|(fact, _)| *fact)
+            .collect();
+        if exact.is_empty() {
+            kind_line.recall_hits += 1;
+            if comparable.iter().all(|values| values.is_empty()) {
+                kind_line.structure += 1;
+            } else {
+                kind_line.value_miss += 1;
+            }
+            continue;
+        }
+        kind_line.recall_hits += 1;
+        kind_line.exact_value += 1;
+        let body = truth
+            .fact_gold
+            .bodies
+            .get(row.email_id.as_str())
+            .map(String::as_str);
+        match body {
+            Some(body) => {
+                if exact.iter().any(|fact| {
+                    fact.evidence
+                        .iter()
+                        .any(|span| evidence_in_body(span, body))
+                }) {
+                    kind_line.evidence_ok += 1;
+                } else {
+                    kind_line.evidence_miss += 1;
+                }
+            }
+            None => {
+                kind_line.evidence_miss += 1;
+                if line.grading_error.is_none() {
+                    line.grading_error = Some(format!(
+                        "gold row {}/{}/{} has no corpus body — the evidence audit cannot run",
+                        row.email_id, row.key, row.position
+                    ));
+                }
+            }
+        }
+    }
+
+    line.extraneous = predictions
+        .facts
+        .iter()
+        .filter(|fact| {
+            matches!(
+                fact.kind.as_str(),
+                "deadline" | "amount" | "promise" | "status"
+            ) && !gold_covered.contains(&(
+                email_of_rfc
+                    .get(fact.message.as_str())
+                    .copied()
+                    .unwrap_or(""),
+                fact.kind.as_str(),
+            )) && email_of_rfc.contains_key(fact.message.as_str())
+        })
+        .filter(|fact| {
+            let email_id = email_of_rfc[fact.message.as_str()];
+            // A fact on an email with no body cannot be audited and is
+            // not counted — the diagnostic never assumes a pass.
+            truth.fact_gold.bodies.get(email_id).is_some_and(|body| {
+                fact.evidence
+                    .iter()
+                    .any(|span| evidence_in_body(span, body))
+            })
+        })
+        .count();
+    line
+}
+
+/// Whether the facts card is at its perfect value: every gold row
+/// recalled, exact, and evidence-audited, nothing in any failure
+/// bucket, nothing extraneous. The oracle self-test's facts clause.
+pub fn facts_perfect(line: &FactsLine) -> bool {
+    !line.dash
+        && line.grading_error.is_none()
+        && [&line.deadline, &line.amount, &line.promise, &line.status]
+            .iter()
+            .all(|kind| {
+                kind.gold == kind.evidence_ok
+                    && kind.recall_miss == 0
+                    && kind.structure == 0
+                    && kind.value_miss == 0
+                    && kind.evidence_miss == 0
+            })
+        && line.extraneous == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1514,6 +1741,7 @@ mod tests {
             matters,
             entities: vec![],
             queries: vec![],
+            fact_gold: model::FactGold::default(),
         }
     }
 
@@ -1550,6 +1778,7 @@ mod tests {
             matters,
             resolutions: None,
             asks: vec![],
+            facts: Vec::new(),
         }
     }
 
@@ -3892,5 +4121,340 @@ mod tests {
         assert_eq!(detail.got, 7);
         assert_eq!(detail.missed.len(), 1);
         assert_eq!(detail.invented, ["stranger person"]);
+    }
+
+    // --- fact agreement ----------------------------------------------------
+
+    fn fact(
+        id: &str,
+        kind: &str,
+        value_date: Option<&str>,
+        value_number: Option<&str>,
+        value: &str,
+        evidence: &[&str],
+    ) -> model::PredictedFact {
+        model::PredictedFact {
+            message: format!("{id}@{DOMAIN}"),
+            kind: kind.to_string(),
+            value: value.to_string(),
+            value_date: value_date.map(str::to_string),
+            value_number: value_number.map(str::to_string),
+            evidence: evidence.iter().map(|span| span.to_string()).collect(),
+        }
+    }
+
+    fn gold_row(
+        email_id: &str,
+        key: &str,
+        kind: Option<&str>,
+        gold: model::TypedGold,
+    ) -> model::TruthFactGold {
+        model::TruthFactGold {
+            email_id: email_id.to_string(),
+            thread_id: "t1".to_string(),
+            position: 1,
+            key: key.to_string(),
+            kind: kind.map(str::to_string),
+            gold,
+        }
+    }
+
+    fn facts_truth(rows: Vec<model::TruthFactGold>, bodies: &[(&str, &str)]) -> model::Truth {
+        let mut truth = truth_fixture(
+            vec![
+                truth_email("e1", "personal", "t1"),
+                truth_email("e2", "personal", "t1"),
+            ],
+            vec![truth_thread("t1", "chain", &["e1", "e2"])],
+            vec![],
+        );
+        truth.fact_gold = model::FactGold {
+            rows,
+            bodies: bodies
+                .iter()
+                .map(|(id, body)| (id.to_string(), body.to_string()))
+                .collect(),
+        };
+        truth
+    }
+
+    #[test]
+    fn facts_perfect_set_scores_all_three_lines() {
+        let truth = facts_truth(
+            vec![
+                gold_row(
+                    "e1",
+                    "deadline",
+                    Some("deadline"),
+                    model::TypedGold::Date("2026-02-03".to_string()),
+                ),
+                gold_row(
+                    "e1",
+                    "balance",
+                    Some("amount"),
+                    model::TypedGold::Number(490.0),
+                ),
+                gold_row(
+                    "e2",
+                    "promise",
+                    Some("promise"),
+                    model::TypedGold::Text("the draft lands by Friday".to_string()),
+                ),
+                gold_row(
+                    "e2",
+                    "status",
+                    Some("status"),
+                    model::TypedGold::Text("signage installed".to_string()),
+                ),
+            ],
+            &[
+                (
+                    "e1",
+                    "The balance is 490 and the first draft is due 3 February 2026.",
+                ),
+                (
+                    "e2",
+                    "The signage installed update came with: the draft lands by Friday.",
+                ),
+            ],
+        );
+        let predictions = model::Predictions {
+            facts: vec![
+                fact(
+                    "e1",
+                    "deadline",
+                    Some("2026-02-03"),
+                    None,
+                    "3 February 2026",
+                    &["due 3 February 2026"],
+                ),
+                fact(
+                    "e1",
+                    "amount",
+                    None,
+                    Some("490"),
+                    "490",
+                    &["balance is 490"],
+                ),
+                fact(
+                    "e2",
+                    "promise",
+                    None,
+                    None,
+                    "the draft lands by Friday",
+                    &["the draft lands by Friday"],
+                ),
+                fact(
+                    "e2",
+                    "status",
+                    None,
+                    None,
+                    "signage installed",
+                    &["signage installed"],
+                ),
+            ],
+            ..model::Predictions::default()
+        };
+        let line = score(&predictions, &truth).facts;
+        assert!(!line.dash);
+        for (name, kind) in [
+            ("deadline", &line.deadline),
+            ("amount", &line.amount),
+            ("promise", &line.promise),
+            ("status", &line.status),
+        ] {
+            assert_eq!(
+                (
+                    kind.gold,
+                    kind.recall_hits,
+                    kind.exact_value,
+                    kind.evidence_ok
+                ),
+                (1, 1, 1, 1),
+                "{name}"
+            );
+            assert_eq!(
+                kind.recall_miss + kind.structure + kind.value_miss + kind.evidence_miss,
+                0,
+                "{name}"
+            );
+        }
+        assert_eq!(line.extraneous, 0);
+        assert!(facts_perfect(&line));
+    }
+
+    #[test]
+    fn facts_dash_without_gold() {
+        let truth = facts_truth(vec![], &[("e1", "body")]);
+        let predictions = model::Predictions::default();
+        let card = score(&predictions, &truth);
+        assert!(card.facts.dash);
+    }
+
+    #[test]
+    fn facts_wrong_value_deadline_lands_in_value_bucket() {
+        let truth = facts_truth(
+            vec![gold_row(
+                "e1",
+                "deadline",
+                Some("deadline"),
+                model::TypedGold::Date("2026-02-03".to_string()),
+            )],
+            &[("e1", "due 3 February 2026")],
+        );
+        let day_off = model::Predictions {
+            facts: vec![fact(
+                "e1",
+                "deadline",
+                Some("2026-02-04"),
+                None,
+                "4 February 2026",
+                &["due 4 February 2026"],
+            )],
+            ..model::Predictions::default()
+        };
+        let line = score(&day_off, &truth).facts.deadline;
+        assert_eq!((line.gold, line.recall_hits, line.exact_value), (1, 1, 0));
+        assert_eq!(
+            (
+                line.recall_miss,
+                line.structure,
+                line.value_miss,
+                line.evidence_miss
+            ),
+            (0, 0, 1, 0)
+        );
+
+        let crossed = model::Predictions {
+            facts: vec![fact("e1", "deadline", None, Some("3"), "3", &["3"])],
+            ..model::Predictions::default()
+        };
+        let line = score(&crossed, &truth).facts.deadline;
+        assert_eq!(
+            (line.recall_hits, line.structure, line.value_miss),
+            (1, 1, 0),
+            "a deadline fact with no date payload is present-wrong-type"
+        );
+    }
+
+    #[test]
+    fn facts_missing_promise_is_a_recall_miss_and_absent_email_too() {
+        let truth = facts_truth(
+            vec![
+                gold_row(
+                    "e2",
+                    "promise",
+                    Some("promise"),
+                    model::TypedGold::Text("the draft lands by Friday".to_string()),
+                ),
+                gold_row(
+                    "e1",
+                    "status",
+                    Some("status"),
+                    model::TypedGold::Text("design approved".to_string()),
+                ),
+            ],
+            &[
+                ("e1", "design approved this week"),
+                ("e2", "the draft lands by Friday"),
+            ],
+        );
+        let predictions = model::Predictions {
+            facts: vec![
+                fact(
+                    "e1",
+                    "deadline",
+                    Some("2026-01-06"),
+                    None,
+                    "6 January 2026",
+                    &[],
+                ),
+                fact(
+                    "e1",
+                    "status",
+                    None,
+                    None,
+                    "design approved",
+                    &["design approved"],
+                ),
+            ],
+            ..model::Predictions::default()
+        };
+        let line = score(&predictions, &truth).facts;
+        let promise = &line.promise;
+        assert_eq!(
+            (promise.gold, promise.recall_miss, promise.structure),
+            (1, 1, 0)
+        );
+        let status = &line.status;
+        assert_eq!(status.evidence_ok, 1);
+        assert_eq!(line.deadline.gold, 0, "non-gold facts never widen gold");
+    }
+
+    #[test]
+    fn facts_evidence_miss_status_fails_the_body_audit() {
+        let truth = facts_truth(
+            vec![gold_row(
+                "e2",
+                "status",
+                Some("status"),
+                model::TypedGold::Text("signage installed".to_string()),
+            )],
+            &[("e2", "the signage installed this week")],
+        );
+        let predictions = model::Predictions {
+            facts: vec![fact(
+                "e2",
+                "status",
+                None,
+                None,
+                "signage installed",
+                &["in production"],
+            )],
+            ..model::Predictions::default()
+        };
+        let line = score(&predictions, &truth).facts.status;
+        assert_eq!((line.gold, line.recall_hits, line.exact_value), (1, 1, 1));
+        assert_eq!((line.evidence_ok, line.evidence_miss), (0, 1));
+    }
+
+    #[test]
+    fn facts_wrong_kind_on_a_gold_email_is_structure_and_extraneous_is_diagnostic() {
+        let truth = facts_truth(
+            vec![gold_row(
+                "e1",
+                "deadline",
+                Some("deadline"),
+                model::TypedGold::Date("2026-02-03".to_string()),
+            )],
+            &[("e1", "due 3 February 2026, and the draft lands by Friday")],
+        );
+        let predictions = model::Predictions {
+            facts: vec![fact(
+                "e1",
+                "promise",
+                None,
+                None,
+                "the draft lands by Friday",
+                &["the draft lands by Friday"],
+            )],
+            ..model::Predictions::default()
+        };
+        let line = score(&predictions, &truth).facts;
+        let deadline = &line.deadline;
+        assert_eq!(
+            (deadline.gold, deadline.structure, deadline.recall_miss),
+            (1, 1, 0)
+        );
+        assert_eq!(deadline.recall_hits, 0, "no deadline-kind fact was stored");
+        assert_eq!(line.promise.gold, 0);
+        assert_eq!(
+            line.extraneous, 1,
+            "the promise fact passes the audit: diagnostic only"
+        );
+        assert!(
+            !facts_perfect(&line),
+            "extraneous never gates, but it is not perfect either"
+        );
     }
 }

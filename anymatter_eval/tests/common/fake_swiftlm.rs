@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 const HEALTH_OK: &str = r#"{"status":"ok","model":"fake-model"}"#;
+const TYPED_REPLY: &str = "[]";
 const EXTRACTION_REPLY: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 /// The filing drain answers every assign-or-create call with a
 /// fixed create decision (a file decision would need a live
@@ -119,7 +120,9 @@ pub fn spawn_fake_swiftlm_with_read_timeout(read_timeout: Duration) -> u16 {
                 );
                 ROUTER_COUNTS.to_string()
             } else {
-                let content = if body.contains("You extract structured facts") {
+                let content = if body.contains("You extract typed facts from one email message") {
+                    TYPED_REPLY
+                } else if body.contains("You extract structured facts") {
                     EXTRACTION_REPLY
                 } else if body.contains("You file one email conversation") {
                     FILING_REPLY
@@ -132,7 +135,7 @@ pub fn spawn_fake_swiftlm_with_read_timeout(read_timeout: Duration) -> u16 {
                 } else {
                     panic!(
                         "fake swiftlm: completion request matched no discriminator (len={}): \
-                          tried 'You extract structured facts', 'You convert a question', \
+                          tried 'You extract typed facts from one email message', 'You extract structured facts', 'You convert a question', \
                           'You file one email conversation', 'You are AnyMatter', \
                           'You are selecting rows from a numbered list.', \
                           'You verify one row against a criterion.'",

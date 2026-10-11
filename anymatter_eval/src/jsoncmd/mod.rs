@@ -377,6 +377,7 @@ pub(crate) mod fixture {
                 layer0_version: 2,
                 bodies_derivation_version: 4,
                 mirror_derivation_version: 1,
+                typed_facts: 1,
             },
             messages,
             ..LabelsDoc::default()

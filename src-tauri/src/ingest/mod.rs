@@ -38,8 +38,12 @@ use crate::store::facts::extraction::{
     call_extraction_llm, extraction_progress, extraction_tick, TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError, LlmOk};
+use crate::store::facts::typed::{
+    call_typed_facts_llm, typed_facts_tick, TypedFactsTelemetry, TypedTickOutcome,
+};
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_tick, FilingOutcome};
+use crate::store::kb;
 use crate::store::Store;
 use access::AccessProbe;
 
@@ -281,6 +285,9 @@ fn spawn_extraction_backfill(app: AppHandle) {
     thread::spawn(move || {
         let mut telemetry = ExtractionTelemetry::default();
         let mut outcomes: u64 = 0;
+        let mut typed_telemetry = TypedFactsTelemetry::default();
+        let mut typed_outcomes: u64 = 0;
+        let mut typed_book_ensured = false;
         loop {
             thread::sleep(EXTRACTION_BACKFILL_INTERVAL);
             let Some(store) = app.try_state::<Store>() else {
@@ -330,6 +337,30 @@ fn spawn_extraction_backfill(app: AppHandle) {
                 &mut || eprintln!("[anymatter:extraction] {}", telemetry.line()),
                 &mut || jobs::report_error(&app, JobId::ExtractionBackfill),
             );
+            // The typed pass rides the same loop body after the
+            // layer-1 tick, inside the same guard window and busy
+            // claim: both ticks are cheap when idle, and one endpoint
+            // serves both prompts. The entity book must exist for the
+            // typed claim predicate; reproject before the first tick
+            // (and after it only when the sweep found nothing yet —
+            // idempotent, no model cost).
+            if !typed_book_ensured {
+                let _ = store.with_conn(|conn| kb::rebuild_kb(conn, now_unix_ms()));
+                typed_book_ensured = true;
+            }
+            let typed_result = typed_facts_tick_isolated(
+                &store,
+                Some(model.as_str()),
+                |input, retry| call_typed_facts_llm(&agent, &base, &model, input, retry),
+                &mut typed_telemetry,
+                now_unix_ms(),
+            );
+            handle_typed_tick(
+                typed_result,
+                &mut typed_outcomes,
+                &mut || eprintln!("[anymatter:typed-facts] {}", typed_telemetry.line()),
+                &mut || eprintln!("[anymatter:typed-facts] typed facts backfill error"),
+            );
         }
     });
 }
@@ -369,6 +400,51 @@ where
         Ok(Ok(outcome)) => Ok(outcome),
         Ok(Err(_)) => Err(ExtractionTickFailure::Store),
         Err(_) => Err(ExtractionTickFailure::Panicked),
+    }
+}
+
+/// One typed tick inside the loop's panic isolation, the extraction
+/// tick's contract: a panic anywhere in one tick must not kill the
+/// loop thread — nothing was committed, so the next tick re-claims
+/// the same message.
+fn typed_facts_tick_isolated<L>(
+    store: &Store,
+    model: Option<&str>,
+    mut llm: L,
+    telemetry: &mut TypedFactsTelemetry,
+    now_unix_ms: u64,
+) -> Result<TypedTickOutcome, ExtractionTickFailure>
+where
+    L: FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        typed_facts_tick(store, model, &mut llm, telemetry, now_unix_ms)
+    })) {
+        Ok(Ok(outcome)) => Ok(outcome),
+        Ok(Err(_)) => Err(ExtractionTickFailure::Store),
+        Err(_) => Err(ExtractionTickFailure::Panicked),
+    }
+}
+
+/// Loop-level handling of one isolated typed tick: cadence telemetry
+/// on non-idle outcomes, a fixed-code error line on failure. The
+/// typed pass has no jobs slot — its sweep reports through telemetry
+/// lines only.
+fn handle_typed_tick(
+    result: Result<TypedTickOutcome, ExtractionTickFailure>,
+    outcomes: &mut u64,
+    on_telemetry: &mut dyn FnMut(),
+    on_error: &mut dyn FnMut(),
+) {
+    match result {
+        Ok(TypedTickOutcome::Idle) => {}
+        Ok(_) => {
+            *outcomes += 1;
+            if telemetry_due(*outcomes) {
+                on_telemetry();
+            }
+        }
+        Err(_) => on_error(),
     }
 }
 
@@ -1137,6 +1213,44 @@ mod tests {
         assert!(telemetry_due(EXTRACTION_TELEMETRY_EVERY));
         assert!(!telemetry_due(EXTRACTION_TELEMETRY_EVERY + 1));
         assert!(telemetry_due(2 * EXTRACTION_TELEMETRY_EVERY));
+    }
+
+    /// The typed tick rides the same cadence: non-idle outcomes
+    /// advance the counter, the telemetry line fires on the 25th, and
+    /// a failure fires the error report.
+    #[test]
+    fn typed_tick_results_route_to_cadence_and_error_report() {
+        use std::cell::Cell;
+
+        let errors = Cell::new(0u32);
+        let telemetry_lines = Cell::new(0u32);
+        let mut on_error = || errors.set(errors.get() + 1);
+        let mut on_telemetry = || telemetry_lines.set(telemetry_lines.get() + 1);
+        let mut outcomes = 0u64;
+
+        handle_typed_tick(
+            Ok(TypedTickOutcome::Idle),
+            &mut outcomes,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!((outcomes, telemetry_lines.get(), errors.get()), (0, 0, 0));
+
+        handle_typed_tick(
+            Ok(TypedTickOutcome::Stamped),
+            &mut outcomes,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!((outcomes, telemetry_lines.get(), errors.get()), (1, 0, 0));
+
+        handle_typed_tick(
+            Err(ExtractionTickFailure::Panicked),
+            &mut outcomes,
+            &mut on_telemetry,
+            &mut on_error,
+        );
+        assert_eq!((outcomes, telemetry_lines.get(), errors.get()), (1, 0, 1));
     }
 
     #[test]
