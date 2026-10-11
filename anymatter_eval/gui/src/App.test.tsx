@@ -2,34 +2,147 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "./App";
-import { $liveRun } from "./modules/runs/live";
+import type { RunCard } from "./modules/engine/types";
+import { resetLiveRun } from "./modules/runs/live";
 import { mockCommands } from "./testing/mock-commands";
 
+function card(overrides: Partial<RunCard> = {}): RunCard {
+  return {
+    schema: "anymatter.eval.runcard",
+    run_id: "own-1",
+    scenario: "north",
+    owner: "gui",
+    started_at_unix_ms: 1_000,
+    alive_at_unix_ms: 900_000,
+    repeats: 3,
+    repeat: 1,
+    phase: "ask",
+    done: 1,
+    total: 10,
+    rate_per_sec: 2,
+    eta_ms: 5_000,
+    elapsed_ms: 60_000,
+    events: [],
+    dead: false,
+    ...overrides,
+  };
+}
+
+const ownedCard = () => card();
+const foreignCard = () =>
+  card({ run_id: "ext-1", scenario: "quiet-desk", owner: "terminal" });
+
 afterEach(() => {
-  $liveRun.set({ status: "idle" });
+  resetLiveRun();
 });
 
-describe("close while a run is live", () => {
-  it("asks, stops through the backend, and closes once the backend is idle", async () => {
-    $liveRun.set({
-      status: "running",
-      scenario: "north",
-      repeats: 3,
-      repeat: 0,
-      phase: "ask",
-      done: 1,
-      total: 10,
-      etaMs: null,
-      recordPath: null,
-      events: [],
-    });
-    const invoked = mockCommands((cmd) => {
-      if (cmd === "run_stop") return true;
-      if (cmd === "run_status") return false;
+describe("RunControl strip", () => {
+  it("recovers a live run from the card list on mount", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [ownedCard()];
       return null;
     });
 
     render(<App />);
+
+    expect(await screen.findByText("north")).toBeInTheDocument();
+    expect(screen.getByText(/ask · 1\/10/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop run" })).toBeInTheDocument();
+  });
+
+  it("shows the owned run over a foreign one", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [foreignCard(), ownedCard()];
+      return null;
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("north")).toBeInTheDocument();
+    expect(screen.queryByText("quiet-desk")).not.toBeInTheDocument();
+    expect(screen.getByText("owned")).toBeInTheDocument();
+    expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop run" })).toBeInTheDocument();
+  });
+
+  it("shows a foreign run labeled as watched, without a stop", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [foreignCard()];
+      return null;
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("quiet-desk")).toBeInTheDocument();
+    expect(screen.getByText("repeat 1/3 · ask · 1/10")).toBeInTheDocument();
+    expect(screen.getByText("watched")).toBeInTheDocument();
+    expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Stop run" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("stays idle when no card is alive", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [];
+      return null;
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Start a run" })).toBeInTheDocument();
+  });
+
+  it("follows card changes pushed over the live event", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [];
+      return null;
+    });
+
+    render(<App />);
+    await screen.findByRole("button", { name: "Start a run" });
+
+    await act(async () => {
+      await emit("runs://live", { cards: [ownedCard()] });
+    });
+    expect(await screen.findByText("north")).toBeInTheDocument();
+  });
+});
+
+describe("owned run end", () => {
+  it("shows the idle shortcut again once the owned run's end landed", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [ownedCard()];
+      return null;
+    });
+
+    render(<App />);
+    expect(await screen.findByText("north")).toBeInTheDocument();
+
+    await act(async () => {
+      await emit("runs://owned-ended", {
+        exit: 0,
+        stopped_by_user: false,
+        stderr_tail: "",
+      });
+      await emit("runs://live", { cards: [] });
+    });
+
+    expect(await screen.findByRole("button", { name: "Start a run" })).toBeInTheDocument();
+  });
+});
+
+describe("close while a run is live", () => {
+  it("asks, stops through the backend, and closes once the run ended", async () => {
+    const invoked = mockCommands((cmd): unknown => {
+      if (cmd === "run_stop") return true;
+      if (cmd === "run_status") return false;
+      if (cmd === "live_run_cards") return [ownedCard()];
+      return null;
+    });
+
+    render(<App />);
+    await screen.findByText("north");
     await act(async () => {
       await emit("close-requested-while-running");
     });
@@ -42,16 +155,50 @@ describe("close while a run is live", () => {
       expect(invoked).toContain("run_stop");
     });
 
-    // The engine's terminal line ends the store-side run; only then
-    // may the pending close poll the backend and go through.
-    act(() => {
-      $liveRun.set({
-        status: "ended",
-        scenario: "north",
+    // The engine's process ends: the terminal outcome lands and the
+    // card disappears; only then may the pending close poll the
+    // backend and go through.
+    await act(async () => {
+      await emit("runs://owned-ended", {
         exit: null,
-        stoppedByUser: true,
-        stderrTail: "",
+        stopped_by_user: true,
+        stderr_tail: "",
       });
+      await emit("runs://live", { cards: [] });
+    });
+
+    await waitFor(() => {
+      expect(invoked).toContain("run_status");
+    });
+    await waitFor(() => {
+      expect(invoked).toContain("plugin:window|close");
+    });
+  });
+
+  it("a foreign run alone never blocks the pending close", async () => {
+    const invoked = mockCommands((cmd): unknown => {
+      if (cmd === "run_stop") return true;
+      if (cmd === "run_status") return false;
+      if (cmd === "live_run_cards") return [foreignCard(), ownedCard()];
+      return null;
+    });
+
+    render(<App />);
+    await screen.findByText("north");
+    await act(async () => {
+      await emit("close-requested-while-running");
+    });
+    fireEvent.click(await screen.findByText("Stop and close"));
+
+    // The GUI's own run ends while the foreign card is still alive —
+    // only the owned run ever gated the close, so it must go through.
+    await act(async () => {
+      await emit("runs://owned-ended", {
+        exit: null,
+        stopped_by_user: true,
+        stderr_tail: "",
+      });
+      await emit("runs://live", { cards: [foreignCard()] });
     });
 
     await waitFor(() => {
@@ -63,21 +210,13 @@ describe("close while a run is live", () => {
   });
 
   it("cancelling keeps the window open and the run untouched", async () => {
-    const invoked = mockCommands(() => null);
-    $liveRun.set({
-      status: "running",
-      scenario: "north",
-      repeats: 3,
-      repeat: 0,
-      phase: "ask",
-      done: 1,
-      total: 10,
-      etaMs: null,
-      recordPath: null,
-      events: [],
+    const invoked = mockCommands((cmd) => {
+      if (cmd === "live_run_cards") return [ownedCard()];
+      return null;
     });
 
     render(<App />);
+    await screen.findByText("north");
     await act(async () => {
       await emit("close-requested-while-running");
     });
@@ -92,38 +231,27 @@ describe("close while a run is live", () => {
   });
 
   it("a busy backend answer blocks the pending close", async () => {
-    $liveRun.set({
-      status: "running",
-      scenario: "north",
-      repeats: 3,
-      repeat: 0,
-      phase: "ask",
-      done: 1,
-      total: 10,
-      etaMs: null,
-      recordPath: null,
-      events: [],
-    });
-    const invoked = mockCommands((cmd) => {
+    const invoked = mockCommands((cmd): unknown => {
       if (cmd === "run_stop") return true;
       if (cmd === "run_status") return true;
+      if (cmd === "live_run_cards") return [ownedCard()];
       return null;
     });
 
     render(<App />);
+    await screen.findByText("north");
     await act(async () => {
       await emit("close-requested-while-running");
     });
     fireEvent.click(await screen.findByText("Stop and close"));
 
-    act(() => {
-      $liveRun.set({
-        status: "ended",
-        scenario: "north",
+    await act(async () => {
+      await emit("runs://owned-ended", {
         exit: null,
-        stoppedByUser: true,
-        stderrTail: "",
+        stopped_by_user: true,
+        stderr_tail: "",
       });
+      await emit("runs://live", { cards: [] });
     });
 
     // The backend still reports a live run: the window must stay open.

@@ -196,38 +196,94 @@ pub fn utc_stamp(at: chrono::DateTime<chrono::Utc>) -> String {
     at.format("%Y%m%dT%H%M%SZ").to_string()
 }
 
+/// The scenario id lands verbatim in record and card filenames, so a
+/// path-shaped id would escape the runs dir.
+fn valid_scenario_id(scenario_id: &str) -> Result<(), String> {
+    if scenario_id.is_empty()
+        || scenario_id.contains('/')
+        || scenario_id.contains('\\')
+        || scenario_id.contains("..")
+    {
+        return Err(format!(
+            "invalid scenario id {scenario_id:?}: it becomes a record filename, \
+             so '/', '\\', and \"..\" are not allowed"
+        ));
+    }
+    Ok(())
+}
+
 pub fn record_filename(
     scenario_id: &str,
     stamp: &str,
     git_short_hash: &str,
     dirty: bool,
-) -> String {
-    if dirty {
+) -> Result<String, String> {
+    valid_scenario_id(scenario_id)?;
+    Ok(if dirty {
         format!("{scenario_id}-{stamp}-{git_short_hash}-dirty.json")
     } else {
         format!("{scenario_id}-{stamp}-{git_short_hash}.json")
+    })
+}
+
+/// The record's final path for a stamp, reserved against the runs dir
+/// now. The reservation is an empty placeholder file created with
+/// create_new: two same-second same-scenario starts can therefore
+/// never mint the same path (an exists()-only check raced because the
+/// record content lands only at run end). Runs that must publish
+/// their record filename before the record exists (the run card's
+/// run_id is the file stem) mint here at run start and write later
+/// with [`write_record_at`], which overwrites the placeholder.
+/// Record readers skip zero-length files, so the placeholder never
+/// surfaces as an unreadable record. The runs dir is created here so
+/// the minted promise stays writable; a dir that cannot be created
+/// surfaces here as the error.
+pub fn mint_record_path(
+    runs_dir: &Path,
+    scenario_id: &str,
+    stamp: &str,
+    git_short_hash: &str,
+    dirty: bool,
+) -> Result<PathBuf, String> {
+    let base = record_filename(scenario_id, stamp, git_short_hash, dirty)?;
+    std::fs::create_dir_all(runs_dir)
+        .map_err(|err| format!("cannot create {}: {err}", runs_dir.display()))?;
+    let stem = base.strip_suffix(".json").unwrap_or(base.as_str());
+    let mut counter = 1u32;
+    loop {
+        let path = runs_dir.join(if counter == 1 {
+            base.clone()
+        } else {
+            format!("{stem}-{counter}.json")
+        });
+        match std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(path),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => counter += 1,
+            Err(err) => return Err(format!("cannot reserve {}: {err}", path.display())),
+        }
     }
 }
 
 pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(runs_dir)
-        .map_err(|err| format!("cannot create {}: {err}", runs_dir.display()))?;
     let stamp = utc_stamp(chrono::Utc::now());
-    let base = record_filename(
+    let path = mint_record_path(
+        runs_dir,
         &record.scenario_id,
         &stamp,
         &record.config.git_short_hash,
         record.config.dirty,
-    );
-    // Same-second reruns of one scenario would silently overwrite the
-    // earlier record; a counter suffix keeps every run on disk.
-    let mut path = runs_dir.join(&base);
-    let mut counter = 1u32;
-    while path.exists() {
-        counter += 1;
-        let stem = base.strip_suffix(".json").unwrap_or(base.as_str());
-        path = runs_dir.join(format!("{stem}-{counter}.json"));
-    }
+    )?;
+    write_record_at(&path, record)?;
+    Ok(path)
+}
+
+/// Write the record to an exact, pre-minted path (atomic temp file +
+/// rename, same as [`write_record`]).
+pub fn write_record_at(path: &Path, record: &RunRecord) -> Result<(), String> {
     let json = serde_json::to_string_pretty(record)
         .map_err(|err| format!("cannot serialize the run record: {err}"))?;
     let temp = path.with_file_name(format!(
@@ -238,9 +294,8 @@ pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, Stri
         std::process::id()
     ));
     std::fs::write(&temp, json)
-        .and_then(|()| std::fs::rename(&temp, &path))
-        .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
-    Ok(path)
+        .and_then(|()| std::fs::rename(&temp, path))
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))
 }
 
 #[cfg(test)]
@@ -302,12 +357,35 @@ mod tests {
     #[test]
     fn filename_carries_stamp_hash_and_dirty_suffix() {
         assert_eq!(
-            record_filename("northlight-machine", "20260914T053000Z", "abc1234", false),
+            record_filename("northlight-machine", "20260914T053000Z", "abc1234", false).unwrap(),
             "northlight-machine-20260914T053000Z-abc1234.json"
         );
         assert_eq!(
-            record_filename("northlight-machine", "20260914T053000Z", "abc1234", true),
+            record_filename("northlight-machine", "20260914T053000Z", "abc1234", true).unwrap(),
             "northlight-machine-20260914T053000Z-abc1234-dirty.json"
+        );
+    }
+
+    /// Scenario ids become record filenames verbatim, so a
+    /// path-shaped id would escape the runs dir — rejected with a
+    /// clear error before anything is created.
+    #[test]
+    fn path_shaped_scenario_ids_are_rejected() {
+        for bad in ["a/b", "a\\b", "..", "a/../b"] {
+            let err = record_filename(bad, "20260914T053000Z", "abc1234", false).expect_err(bad);
+            assert!(err.contains("invalid scenario id"), "{err}");
+            let dir = std::env::temp_dir().join(format!(
+                "anymatter-eval-record-reject-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let err =
+                mint_record_path(&dir, bad, "20260914T053000Z", "abc1234", false).expect_err(bad);
+            assert!(err.contains("invalid scenario id"), "{err}");
+            assert!(!dir.exists(), "nothing is created for a rejected id");
+        }
+        assert!(
+            record_filename("northlight-machine", "20260914T053000Z", "abc1234", false).is_ok()
         );
     }
 
@@ -461,6 +539,97 @@ mod tests {
         let third = write_record(&dir, &sample_record()).unwrap();
         assert_ne!(third, first);
         assert_ne!(third, second);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Minting up front and writing later lands the record exactly at
+    /// the minted path: the mint reserves the name with an empty
+    /// placeholder that write_record_at overwrites.
+    #[test]
+    fn minted_paths_write_where_they_promised() {
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-eval-record-m-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let minted = mint_record_path(
+            &dir,
+            "northlight-machine",
+            "20261011T040000Z",
+            "abc1234",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            minted,
+            dir.join("northlight-machine-20261011T040000Z-abc1234.json")
+        );
+        assert!(minted.is_file(), "the mint reserves its name");
+        assert_eq!(
+            std::fs::metadata(&minted).unwrap().len(),
+            0,
+            "the reservation is an empty placeholder"
+        );
+        write_record_at(&minted, &sample_record()).unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&minted).unwrap()).unwrap();
+        assert_eq!(
+            stored["scenario_id"],
+            serde_json::json!("northlight-machine"),
+            "the write overwrites the placeholder"
+        );
+        let second_mint = mint_record_path(
+            &dir,
+            "northlight-machine",
+            "20261011T040000Z",
+            "abc1234",
+            false,
+        )
+        .unwrap();
+        assert_ne!(second_mint, minted, "the written mint shifts the counter");
+        assert!(second_mint.is_file(), "the second mint reserves too");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two runs started in the same second mint distinct paths: the
+    /// second create_new fails with AlreadyExists and bumps the
+    /// counter, so the later record can never overwrite the earlier
+    /// one and the two runs keep separate run ids.
+    #[test]
+    fn same_second_mints_reserve_distinct_paths() {
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-eval-record-d-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = mint_record_path(
+            &dir,
+            "northlight-machine",
+            "20261011T040000Z",
+            "abc1234",
+            false,
+        )
+        .unwrap();
+        let second = mint_record_path(
+            &dir,
+            "northlight-machine",
+            "20261011T040000Z",
+            "abc1234",
+            false,
+        )
+        .unwrap();
+        assert_ne!(first, second);
+        assert_eq!(
+            second,
+            dir.join("northlight-machine-20261011T040000Z-abc1234-2.json")
+        );
+        assert!(first.is_file() && second.is_file(), "both names are held");
+        write_record_at(&first, &sample_record()).unwrap();
+        write_record_at(&second, &sample_record()).unwrap();
+        let first_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&first).unwrap()).unwrap();
+        let second_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&second).unwrap()).unwrap();
+        assert_eq!(first_json["schema_version"], serde_json::json!(1));
+        assert_eq!(second_json["schema_version"], serde_json::json!(1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

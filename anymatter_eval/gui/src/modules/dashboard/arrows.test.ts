@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrendPointDoc } from "../engine/types";
 import {
+  markerLabel,
   movementOf,
   movementsOf,
   spanLabel,
@@ -118,7 +119,29 @@ describe("vintageMarkers", () => {
       point("c", "hash-two", {}),
       point("d", "hash-two", {}),
     ];
-    expect(vintageMarkers(points)).toEqual([{ atIndex: 2, stamp: "hash-t" }]);
+    expect(vintageMarkers(points)).toEqual([
+      { atIndex: 2, stamp: "hash-t", vintage: null },
+    ]);
+  });
+
+  it("carries the corpus generation of the run at the boundary", () => {
+    const points = [
+      point("a", "hash-one", {}, 2),
+      point("b", "hash-two", {}, 5),
+    ];
+    expect(vintageMarkers(points)).toEqual([
+      { atIndex: 1, stamp: "hash-t", vintage: 5 },
+    ]);
+  });
+
+  it("labels the marker with the boundary run's vintage value", () => {
+    expect(
+      markerLabel({ atIndex: 1, stamp: "9a8b7c", vintage: 5 }),
+    ).toBe("inbox 9a8b7c · vintage 5");
+    // Pre-vintage runs carry no generation, so the label stays stamp-only.
+    expect(markerLabel({ atIndex: 1, stamp: "9a8b7c", vintage: null })).toBe(
+      "inbox 9a8b7c",
+    );
   });
 });
 
@@ -220,7 +243,9 @@ describe("corpus vintage partition", () => {
       point("a", "hash-one", { extraction: 0.6 }, 1),
       point("b", "hash-two", { extraction: 0.1 }, 3),
     ];
-    expect(vintageMarkers(points)).toEqual([{ atIndex: 1, stamp: "hash-t" }]);
+    expect(vintageMarkers(points)).toEqual([
+      { atIndex: 1, stamp: "hash-t", vintage: 3 },
+    ]);
     expect(movementsOf(points, ["extraction"])[0]?.word).toBeNull();
   });
 });

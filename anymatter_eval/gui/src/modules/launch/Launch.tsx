@@ -1,5 +1,4 @@
 import { useStore } from "@nanostores/react";
-import { atom } from "nanostores";
 import { useEffect, useState } from "react";
 import {
   AlertDialog,
@@ -22,77 +21,22 @@ import {
 } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import type {
-  RunStreamEvent,
+  OwnedEndedOutcome,
+  RunCard,
   RunSummaryDoc,
   ScenarioDoc,
 } from "../engine/types";
 import { go } from "../nav/store";
-import { $liveRun, type LiveRunState } from "../runs/live";
+import { readRuns } from "../engine/client";
+import { $liveRun, deadCard, displayCard } from "../runs/live";
+import { OwnerPill } from "../runs/OwnerPill";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
-
-type RunningLive = Extract<LiveRunState, { status: "running" }>;
-type EndedLive = Extract<LiveRunState, { status: "ended" }>;
-
-/// Presentation telemetry the live states themselves drop: the
-/// terminal state loses the record path, and no state carries the
-/// wall-clock start of the current repeat (the stream's elapsed
-/// fields are phase-scoped, so the whole-run estimate times the
-/// repeat from the window side). Derived in a store subscription so
-/// the component tree never mutates state or calls impure functions
-/// during render.
-/// BEHAVIOR: the clock survives Launch remounts — it times each
-/// repeat from when the live run actually entered it, so a page
-/// visited mid-run reports from the repeat's true start.
-interface RepeatClock {
-  scenario: string;
-  repeat: number;
-  startedAt: number;
-}
-
-interface RunTelemetry {
-  clock: RepeatClock | null;
-  recordPath: string | null;
-}
-
-let telemetry: RunTelemetry = { clock: null, recordPath: null };
-let streakClock: RepeatClock | null = null;
-
-const $runTelemetry = atom<RunTelemetry>(telemetry);
-
-$liveRun.subscribe((live) => {
-  if (live.status !== "running") {
-    streakClock = null;
-    return;
-  }
-  const clock =
-    streakClock !== null &&
-    streakClock.scenario === live.scenario &&
-    streakClock.repeat === live.repeat
-      ? streakClock
-      : { scenario: live.scenario, repeat: live.repeat, startedAt: Date.now() };
-  streakClock = clock;
-  const recordPath = live.recordPath ?? telemetry.recordPath;
-  if (clock === telemetry.clock && recordPath === telemetry.recordPath) return;
-  telemetry = { clock, recordPath };
-  $runTelemetry.set(telemetry);
-});
-
-/// Drops the latched record path, keeping only what the current live
-/// run still carries — used when a fresh mount must not show a path
-/// recorded by a previous visit, and when a new queue starts.
-function resetRecordPathLatch() {
-  const live = $liveRun.get();
-  const recordPath = live.status === "running" ? live.recordPath : null;
-  telemetry = { clock: telemetry.clock, recordPath };
-  $runTelemetry.set(telemetry);
-}
 
 export default function Launch() {
   const data = useStore($launchData);
   const queue = useStore($launchQueue);
   const live = useStore($liveRun);
-  const runTelemetry = useStore($runTelemetry);
   const [picked, setPicked] = useState<string[] | null>(null);
   const [stopAsk, setStopAsk] = useState(false);
 
@@ -103,22 +47,16 @@ export default function Launch() {
       ? data.runs.runs.find((run) => run.graded)
       : undefined;
   const selected = picked ?? (newestRun ? [newestRun.scenario] : []);
-  const recordPath = runTelemetry.recordPath;
 
-  const liveActive =
-    live.status === "starting" ||
-    live.status === "running" ||
-    live.status === "stopping";
+  const shown = displayCard(live);
+  // An ended run owns the story when one exists; only otherwise does a
+  // stale card of a run that died stand in for it.
+  const dead = shown === null && live.ownedEnded === null ? deadCard(live) : null;
+  const liveActive = shown !== null || live.pendingStart !== null;
 
   useEffect(() => {
     if (data.status === "loading") void loadLaunch();
   }, [data.status]);
-
-  // A fresh mount must not show a record path latched by a previous
-  // visit; re-latch only what the current live run still carries.
-  useEffect(() => {
-    resetRecordPathLatch();
-  }, []);
 
   if (data.status === "loading") {
     return <p className="text-sm text-neutral-500">Loading…</p>;
@@ -145,7 +83,6 @@ export default function Launch() {
   }
 
   function start() {
-    resetRecordPathLatch();
     startQueue(selected);
   }
 
@@ -172,10 +109,13 @@ export default function Launch() {
           {scenarios.scenarios.map((scenario) => (
             <label
               key={scenario.id}
-              className="flex items-center gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800"
+              className={`flex items-center gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800 ${
+                scenario.readable ? "" : "cursor-not-allowed opacity-50"
+              }`}
             >
               <Checkbox
                 checked={selected.includes(scenario.id)}
+                disabled={!scenario.readable}
                 onCheckedChange={(checked) => {
                   toggle(scenario.id, checked);
                 }}
@@ -237,7 +177,7 @@ export default function Launch() {
         <Card>
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-sm font-medium">Live</CardTitle>
-            {liveActive && (
+            {(shown?.kind === "owned" || live.pendingStart !== null) && (
               <Button
                 variant="destructive"
                 onClick={() => {
@@ -249,37 +189,15 @@ export default function Launch() {
             )}
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
-            {recordPath && (
+            {shown && <RunningCardView card={shown.card} />}
+            {live.pendingStart !== null && !shown && (
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                Recorded: {fileNameOf(recordPath)}
+                Starting {live.pendingStart}…
               </p>
             )}
-            {live.status === "starting" && (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                Starting {live.scenario}…
-              </p>
-            )}
-            {live.status === "stopping" && (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                Stopping {live.scenario}…
-              </p>
-            )}
-            {live.status === "running" && (
-              <RunningView
-                live={live}
-                historyPerPassMs={(() => {
-                  const liveScenario = data.scenarios.scenarios.find(
-                    (s) => s.id === live.scenario,
-                  );
-                  return liveScenario
-                    ? estimateRunMs(liveScenario, data.scenarios.scenarios, runs.runs)
-                    : null;
-                })()}
-              />
-            )}
-            {live.status === "ended" && (
+            {live.ownedEnded && (
               <div className="flex flex-col gap-1">
-                <EndedSummary live={live} />
+                <EndedSummary ended={live.ownedEnded} />
                 {queue.remaining.length > 0 && (
                   <p className="text-xs text-neutral-500">
                     Next: {queue.remaining[0]}
@@ -287,7 +205,8 @@ export default function Launch() {
                 )}
               </div>
             )}
-            {live.status === "idle" && queue.remaining.length === 0 && (
+            {dead && <DeadCardEnd card={dead} />}
+            {!shown && live.pendingStart === null && !live.ownedEnded && !dead && queue.remaining.length === 0 && (
               <p className="text-sm text-neutral-500">
                 Pick scenarios and press Start; they run one after another.
               </p>
@@ -328,26 +247,279 @@ export default function Launch() {
   );
 }
 
-function EndedSummary({ live }: { readonly live: EndedLive }) {
-  if (live.stoppedByUser) {
+/// The live card, rendered from the whiteboard. One layout for both
+/// run kinds; the pill beside the header names whose run it is.
+function RunningCardView({
+  card,
+}: {
+  readonly card: RunCard;
+}) {
+  const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
+  const whole = wholeRunProgress(card);
+  const rate = friendlyRate(card.rate_per_sec);
+  const eta = card.eta_ms !== null && card.eta_ms > 0 ? card.eta_ms : null;
+  const failedRepeats = failedRepeatIndices(card.events);
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
+        <span className="font-medium">{card.scenario}</span>
+        <span className="text-neutral-500">{headerLine(card)}</span>
+        <OwnerPill card={card} />
+      </div>
+      {failedRepeats.length > 0 && (
+        <p className="text-sm text-red-600">
+          {failedRepeats
+            .map((index) => `repeat ${String(index + 1)} failed`)
+            .join(", ")}
+        </p>
+      )}
+      <Progress value={whole} aria-label="whole run" />
+      {pct !== null && (
+        <div className="flex flex-col gap-1">
+          <Progress value={pct} aria-label={`${card.phase} phase`} />
+          <p className="text-xs text-neutral-500">
+            {stepCaption(card.phase, pct, rate, eta)}
+          </p>
+        </div>
+      )}
+      <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
+        {card.events.slice(-8).map((line, index) => (
+          <p key={index}>{eventLogLine(line)}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function EndedSummary({ ended }: { readonly ended: OwnedEndedOutcome }) {
+  if (ended.stoppedByUser) {
     return (
       <p className="text-sm text-neutral-600 dark:text-neutral-400">
         Stopped by user.
       </p>
     );
   }
-  if (live.exit !== null && live.exit !== 0) {
+  if (ended.exit !== null && ended.exit !== 0) {
     return (
       <p className="text-sm text-red-600">
-        {live.stderrTail || `Run failed with exit ${String(live.exit)}`}
+        {ended.stderrTail || `Run failed with exit ${String(ended.exit)}`}
+      </p>
+    );
+  }
+  // Keyed by the run id so a next run's summary starts from a fresh
+  // fetch instead of showing the previous record's verdict.
+  return <RecordOutcome key={ended.runId ?? "none"} runId={ended.runId} />;
+}
+
+/// The record verdict of a clean-looking exit: the run record, keyed
+/// by the card's run id, tells ok from failed repeats from a run that
+/// produced nothing scoreable. Fetched once per run id; until it
+/// lands (or without a record) the plain finish line stands.
+function RecordOutcome({ runId }: { readonly runId: string | null }) {
+  const [outcome, setOutcome] = useState<RunOutcome | null>(null);
+
+  useEffect(() => {
+    if (runId === null) return;
+    let cancelled = false;
+    readRuns()
+      .then((doc) => {
+        if (cancelled) return;
+        const run = doc.runs.find((entry) => entry.id === runId);
+        if (run) setOutcome(recordOutcome(run));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
+
+  if (outcome === null) {
+    return (
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">
+        Run finished.
       </p>
     );
   }
   return (
-    <p className="text-sm text-neutral-600 dark:text-neutral-400">
-      Run finished.
+    <p
+      className={
+        outcome === "failed"
+          ? "text-sm text-red-600"
+          : "text-sm text-neutral-600 dark:text-neutral-400"
+      }
+    >
+      {`Run finished — outcome ${outcome}.`}
     </p>
   );
+}
+
+/// The run record's verdict over its repeats: any failed repeat is a
+/// failed run; otherwise graded means ok and ungraded means the run
+/// produced nothing scoreable.
+function recordOutcome(run: RunSummaryDoc): RunOutcome {
+  if (run.repeats_failed > 0) return "failed";
+  return run.graded ? "ok" : "skipped";
+}
+
+/// A dead card is a heartbeat loss, not proof of how the run ended:
+/// the record may already be written (the run died after recording
+/// but before its card was deleted). The record's own verdict wins;
+/// the abrupt line only stands when no record is found.
+function DeadCardEnd({ card }: { readonly card: RunCard }) {
+  const [verdict, setVerdict] = useState<"abrupt" | RunOutcome | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    readRuns()
+      .then((doc) => {
+        if (cancelled) return;
+        const run = doc.runs.find((entry) => entry.id === card.run_id);
+        setVerdict(run === undefined ? "abrupt" : recordOutcome(run));
+      })
+      .catch(() => {
+        if (!cancelled) setVerdict("abrupt");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [card.run_id]);
+
+  if (verdict === null) return null;
+  if (verdict === "abrupt") {
+    return (
+      <p className="text-sm text-red-600">
+        {card.scenario} — ended abruptly at {formatClock(card.alive_at_unix_ms)}
+      </p>
+    );
+  }
+  return (
+    <p
+      className={
+        verdict === "failed"
+          ? "text-sm text-red-600"
+          : "text-sm text-neutral-600 dark:text-neutral-400"
+      }
+    >
+      {`${card.scenario} — heartbeats lost — finished ${verdict}.`}
+    </p>
+  );
+}
+
+type RunOutcome = "ok" | "skipped" | "failed";
+
+/// One decoded engine `--json-events` line, the shared shape behind
+/// both readers of the card's event tail — the failed-repeat verdict
+/// and the log box's display text. Field sets mirror
+/// anymatter_eval/src/run_events.rs; additive fields are ignored and
+/// absent ones decode to safe defaults.
+type RunEventLine =
+  | { kind: "run_start"; scenario: string | null }
+  | {
+      kind: "progress";
+      phase: string;
+      done: number;
+      total: number;
+      ratePerSec: number;
+    }
+  | { kind: "repeat_done"; repeat: number; status: string }
+  | { kind: "run_end"; score: string; exit: number | null };
+
+function parseRunEvent(line: string): RunEventLine | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const fields = parsed as { event?: unknown };
+  switch (fields.event) {
+    case "run_start": {
+      const { scenario } = parsed as { scenario?: unknown };
+      return {
+        kind: "run_start",
+        scenario: typeof scenario === "string" ? scenario : null,
+      };
+    }
+    case "progress": {
+      const { phase, done, total, rate_per_sec } = parsed as {
+        phase?: unknown;
+        done?: unknown;
+        total?: unknown;
+        rate_per_sec?: unknown;
+      };
+      if (
+        typeof phase !== "string" ||
+        typeof done !== "number" ||
+        typeof total !== "number"
+      ) {
+        return null;
+      }
+      return {
+        kind: "progress",
+        phase,
+        done,
+        total,
+        ratePerSec: typeof rate_per_sec === "number" ? rate_per_sec : 0,
+      };
+    }
+    case "repeat_done": {
+      const { repeat, status } = parsed as { repeat?: unknown; status?: unknown };
+      if (typeof repeat !== "number" || typeof status !== "string") return null;
+      return { kind: "repeat_done", repeat, status };
+    }
+    case "run_end": {
+      const { score, exit } = parsed as { score?: unknown; exit?: unknown };
+      return {
+        kind: "run_end",
+        score: typeof score === "string" ? score : "",
+        exit: typeof exit === "number" ? exit : null,
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/// The log box's display text for one event line: known events read
+/// as short human sentences, anything unparseable or foreign stays
+/// the raw line.
+function eventLogLine(line: string): string {
+  const parsed = parseRunEvent(line);
+  if (parsed === null) return line;
+  switch (parsed.kind) {
+    case "run_start":
+      return parsed.scenario === null
+        ? "run started"
+        : `run started — ${parsed.scenario}`;
+    case "progress": {
+      const rate = friendlyRate(parsed.ratePerSec);
+      return `${parsed.phase} ${String(parsed.done)}/${String(parsed.total)}${
+        rate === null ? "" : ` · ${rate}`
+      }`;
+    }
+    case "repeat_done":
+      // Event repeats are zero-based; the display counts from one.
+      return `repeat ${String(parsed.repeat + 1)} ${parsed.status}`;
+    case "run_end": {
+      if (parsed.score !== "") return `run ended — ${parsed.score}`;
+      if (parsed.exit !== null) return `run ended — exit ${String(parsed.exit)}`;
+      return "run ended";
+    }
+  }
+}
+
+/// The zero-based indices of repeats the event tail reported as
+/// failed, via the shared event parser.
+function failedRepeatIndices(events: string[]): number[] {
+  const indices: number[] = [];
+  for (const line of events) {
+    const parsed = parseRunEvent(line);
+    if (parsed?.kind === "repeat_done" && parsed.status === "failed") {
+      indices.push(parsed.repeat);
+    }
+  }
+  return indices;
 }
 
 function entryOutcome(entry: QueueDone): string {
@@ -357,145 +529,16 @@ function entryOutcome(entry: QueueDone): string {
   return entry.exit === 0 ? "recorded" : "failed, recorded nothing";
 }
 
-function RunningView({
-  live,
-  historyPerPassMs,
-}: {
-  readonly live: RunningLive;
-  readonly historyPerPassMs: number | null;
-}) {
-  const rate = lastRate(live.events);
-  const pct = live.total > 0 ? (live.done / live.total) * 100 : null;
-  const run = wholeRunProgress(live, historyPerPassMs, useRepeatClock(live));
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
-        <span className="font-medium">{live.scenario}</span>
-        <span className="text-neutral-500">
-          {live.repeats > 1 &&
-            `repeat ${String(live.repeat + 1)}/${String(live.repeats)} · `}
-          {live.phase}
-        </span>
-        {friendlyRate(rate ?? 0) && (
-          <span className="text-neutral-500">{friendlyRate(rate ?? 0)}</span>
-        )}
-      </div>
-      {run.pct !== null && (
-        <div className="flex flex-col gap-1">
-          <Progress value={run.pct} />
-          <p className="text-xs text-neutral-500">
-            whole run · {run.label}
-          </p>
-        </div>
-      )}
-      <div className="flex flex-col gap-1">
-        <Progress value={pct} />
-        <p className="text-xs text-neutral-500">
-          {live.phase} · {live.done}/{live.total}
-          {live.etaMs !== null && ` · ETA ${formatEta(live.etaMs)}`}
-        </p>
-      </div>
-      <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
-        {live.events.slice(-8).map((event, index) => (
-          <p key={index}>{terseEvent(event, live.repeats)}</p>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/// The whole-run estimate times the current repeat from when the
-/// repeat index last moved; the stream's elapsed fields are
-/// phase-scoped and cannot serve. The clock is maintained by the
-/// live-run subscription in the telemetry store, so nothing mutates
-/// during render; a repeat the store has not clocked yet reads as 0,
-/// which can only overestimate progress for one frame.
-function useRepeatClock(live: RunningLive): number {
-  const { clock } = useStore($runTelemetry);
-  if (
-    clock !== null &&
-    clock.scenario === live.scenario &&
-    clock.repeat === live.repeat
-  ) {
-    return clock.startedAt;
-  }
-  return 0;
-}
-
-function wholeRunProgress(
-  live: RunningLive,
-  historyPerPassMs: number | null,
-  repeatStartedAt: number,
-): { pct: number | null; label: string } {
-  if (live.repeats < 1) return { pct: null, label: "" };
-  // Completed repeats this run are definite; their measured durations
-  // refine the estimate as the run progresses.
-  const completedDurations = live.events
-    .filter((event): event is Extract<RunStreamEvent, { event: "repeat_done" }> => event.event === "repeat_done")
-    .map((event) => event.duration_ms);
-  const measured =
-    completedDurations.length > 0
-      ? completedDurations.reduce((sum, value) => sum + value, 0) /
-        completedDurations.length
-      : historyPerPassMs;
-  // With a single pass and no duration to estimate against, the
-  // phase bar already tells the whole story.
-  if (measured === null || measured <= 0) {
-    return { pct: null, label: "" };
-  }
-  const completed = live.repeat;
-  const inRepeat = Math.min(1, (Date.now() - repeatStartedAt) / measured);
-  const fraction = Math.min(1, (completed + inRepeat) / live.repeats);
-  const label = `~${String(Math.round(fraction * 100))}% · ETA ${formatEta(
-    Math.max(0, (1 - fraction) * measured * live.repeats),
-  )}`;
-  return { pct: fraction * 100, label };
-}
-
-function terseEvent(event: RunStreamEvent, repeats: number): string {
-  switch (event.event) {
-    case "run_start": {
-      const passes =
-        event.repeats > 1 ? `${String(event.repeats)} repeats` : "single pass";
-      return `run ${event.scenario} · ${passes}`;
-    }
-    case "progress": {
-      const rate = friendlyRate(event.rate_per_sec);
-      const repeatPrefix =
-        event.repeats > 1
-          ? `repeat ${String(event.repeat)}/${String(event.repeats)} · `
-          : "";
-      const rateSuffix = rate ? ` · ${rate}` : "";
-      return `${repeatPrefix}${event.phase} ${String(event.done)}/${String(event.total)}${rateSuffix}`;
-    }
-    case "repeat_done": {
-      const prefix = repeats > 1 ? `repeat ${String(event.repeat)} ` : "";
-      return `${prefix}done · ${minutesLabel(event.duration_ms)}`;
-    }
-    case "run_end":
-      return event.record_path
-        ? `run ended · recorded ${fileNameOf(event.record_path)}`
-        : `run ended · exit ${String(event.exit)}`;
-    case "gui_stream_end":
-      return event.stopped_by_user
-        ? "stopped by user"
-        : `stream closed · exit ${String(event.exit)}`;
-  }
-}
-
-function lastRate(events: RunStreamEvent[]): number | null {
-  for (let i = events.length - 1; i >= 0; i--) {
-    const event = events[i];
-    if (event?.event === "progress") return event.rate_per_sec;
-  }
-  return null;
-}
-
 function scenarioSummary(
   scenario: ScenarioDoc,
   scenarios: ScenarioDoc[],
   runs: RunSummaryDoc[],
 ): string {
+  // An unreadable scenario cannot launch; its summary (when the doc
+  // carries one) or the plain reason is the visible hint.
+  if (!scenario.readable) {
+    return scenario.summary ?? "manifest unreadable";
+  }
   const parts: string[] = [];
   if (scenario.corpus_size !== null) parts.push(`${String(scenario.corpus_size)} emails`);
   const estimate = estimateRunMs(scenario, scenarios, runs);
@@ -612,25 +655,91 @@ function friendlyRate(perSec: number): string | null {
   return `${String(Math.max(1, Math.round(perSec * 60)))}/min`;
 }
 
-function fileNameOf(path: string): string {
-  return path.split("/").at(-1) ?? path;
+/// The run's progress-emitting steps in engine emission order: the
+/// pipeline drain's extracting → filing → embedding, then the ask
+/// loop's counter. This is the card's real phase vocabulary — the
+/// engine's other phases (readiness, ingest, labels) emit no progress
+/// events, so the card never carries their names.
+const RUN_STEPS: readonly string[] = [
+  "extracting",
+  "filing",
+  "embedding",
+  "ask",
+];
+
+/// Whole-run progress across the run's steps and repeats: completed
+/// steps plus the live step's own fraction, spread over the repeats.
+/// A phase outside [`RUN_STEPS`] (the card's pre-tick "starting", a
+/// future token) falls back to the repeat-based fraction so the bar
+/// neither lies nor vanishes. Card repeats are 1-based.
+function wholeRunProgress(card: RunCard): number {
+  const stepFraction = card.total > 0 ? card.done / card.total : 0;
+  const stepIndex = RUN_STEPS.indexOf(card.phase);
+  const withinRun =
+    stepIndex >= 0
+      ? (stepIndex + stepFraction) / RUN_STEPS.length
+      : stepFraction;
+  const overall = (card.repeat - 1 + withinRun) / card.repeats;
+  return Math.min(1, Math.max(0, overall)) * 100;
 }
 
-function formatEta(etaMs: number | null): string {
-  if (etaMs === null) return "—";
+/// The header line beside the scenario id: the run's step position
+/// and live elapsed time, with the repeat position when the run has
+/// more than one repeat. A phase outside [`RUN_STEPS`] claims no
+/// step, leaving just the elapsed time.
+function headerLine(card: RunCard): string {
+  const parts: string[] = [];
+  if (card.repeats > 1) {
+    parts.push(`repeat ${String(card.repeat)} of ${String(card.repeats)}`);
+  }
+  const stepIndex = RUN_STEPS.indexOf(card.phase);
+  if (stepIndex >= 0) {
+    parts.push(
+      `step ${String(stepIndex + 1)} of ${String(RUN_STEPS.length)}`,
+    );
+  }
+  parts.push(`running for ${elapsedLabel(card.elapsed_ms)}`);
+  return parts.join(" · ");
+}
+
+/// The caption under the step bar: phase, the step bar's own
+/// percent, then the live rate and ETA when the card carries them.
+function stepCaption(
+  phase: string,
+  stepPercent: number,
+  rate: string | null,
+  etaMs: number | null,
+): string {
+  const parts = [`${phase} · ${String(Math.round(stepPercent))}%`];
+  if (rate !== null) parts.push(rate);
+  if (etaMs !== null) parts.push(`ETA ${formatEta(etaMs)}`);
+  return parts.join(" · ");
+}
+
+/// ETA reads as m:ss below an hour and h:mm:ss from an hour up, so
+/// the hour form keeps its seconds.
+function formatEta(etaMs: number): string {
   const totalSeconds = Math.round(etaMs / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   return hours > 0
-    ? `${String(hours)}:${String(minutes).padStart(2, "0")}`
+    ? `${String(hours)}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
     : `${String(minutes)}:${String(seconds).padStart(2, "0")}`;
 }
 
-function minutesLabel(ms: number): string {
-  return ms >= 3_600_000
-    ? `~${(ms / 3_600_000).toFixed(1)} h`
-    : `~${String(Math.max(1, Math.round(ms / 60000)))} min`;
+/// Elapsed time reads compactly: `25min` below an hour, `1h 05min`
+/// from an hour up.
+function elapsedLabel(elapsedMs: number): string {
+  const minutes = Math.max(1, Math.round(elapsedMs / 60000));
+  if (minutes < 60) return `${String(minutes)}min`;
+  const hours = Math.floor(minutes / 60);
+  return `${String(hours)}h ${String(minutes % 60).padStart(2, "0")}min`;
+}
+
+function formatClock(unixMs: number): string {
+  const date = new Date(unixMs);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function plural(count: number, word: string): string {

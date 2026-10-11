@@ -37,7 +37,14 @@ import { $launchQueue, queueBusy, stopQueue } from "./modules/launch/queue";
 import QuestionPage from "./modules/runs/QuestionPage";
 import RunDetail from "./modules/runs/RunDetail";
 import RunsList from "./modules/runs/RunsList";
-import { $liveRun } from "./modules/runs/live";
+import { OwnerPill } from "./modules/runs/OwnerPill";
+import {
+  connectLiveRuns,
+  displayCard,
+  isOwnedCard,
+  $liveRun,
+  type LiveRunState,
+} from "./modules/runs/live";
 import { $refreshing, refreshAllData } from "./modules/data/refresh";
 
 const NAV: { label: string; icon: typeof LayoutDashboard; page: Page }[] = [
@@ -62,15 +69,10 @@ export default function App() {
     void refreshAllData();
   }, []);
 
-  // A finished run changes the history every page shows — reload all
-  // of it in the background (the toolbar indicator shows the work).
-  useEffect(() => {
-    return $liveRun.subscribe((value) => {
-      if (value.status === "ended") {
-        void refreshAllData();
-      }
-    });
-  }, []);
+  // Live-run state comes from the backend's card stream: an initial
+  // read (so a mid-run webview reload shows the run again) plus
+  // change events, for owned and foreign runs alike.
+  useEffect(() => connectLiveRuns(), []);
 
   const [closeAsk, setCloseAsk] = useState(false);
   const [stopAsk, setStopAsk] = useState(false);
@@ -88,16 +90,20 @@ export default function App() {
     };
   }, []);
 
-  const runLive =
-    live.status === "running" ||
-    live.status === "starting" ||
-    live.status === "stopping";
+  // The pending-close concern is the GUI's OWN run only: the Rust
+  // close gate checks the spawned process, not cards — a foreign run
+  // must never keep this window from closing.
+  const shown = displayCard(live);
+  const ownRunLive =
+    (shown !== null && isOwnedCard(shown.card)) ||
+    live.pendingStart !== null ||
+    queueActive;
 
   // Backend truth gates the pending close: the store can read idle
   // (e.g. after a webview reload) while an engine run is still alive,
   // and a mid-start spawn has no store presence at all.
   useEffect(() => {
-    if (!closeAsk || runLive || queueActive) return;
+    if (!closeAsk || ownRunLive) return;
     // Holder instead of a bare `let` flag: the literal initializer
     // narrows a plain boolean to `false` inside the async loop, which
     // would hide the cleanup's cancellation from the type checker.
@@ -118,7 +124,7 @@ export default function App() {
     return () => {
       cancelled.current = true;
     };
-  }, [closeAsk, runLive, queueActive]);
+  }, [closeAsk, ownRunLive]);
 
   return (
     <TooltipProvider>
@@ -256,48 +262,48 @@ export default function App() {
 }
 
 /// The always-visible run section: quiet when idle (a start shortcut
-/// into the launch page), live status plus Stop while a run or queue
-/// is going.
+/// into the launch page), live card status while any run is going —
+/// this app's own run first, otherwise an externally started one,
+/// which is watch-only. A pending spawn shows as starting.
 function RunControl({
   live,
   queueActive,
   onStop,
 }: {
-  readonly live: ReturnType<typeof $liveRun.get>;
+  readonly live: LiveRunState;
   readonly queueActive: boolean;
   readonly onStop: () => void;
 }) {
-  if (live.status === "running") {
+  const shown = displayCard(live);
+  if (shown !== null) {
+    const { kind, card } = shown;
     return (
       <div className="flex items-center gap-3 text-xs text-neutral-500">
         <span className="max-w-52 truncate font-medium text-neutral-700 dark:text-neutral-300">
-          {live.scenario}
+          {card.scenario}
         </span>
         <span>
-          {live.repeats > 1 &&
-            `repeat ${String(live.repeat + 1)}/${String(live.repeats)} · `}
-          {live.phase}
-          {live.total > 0 && ` · ${String(live.done)}/${String(live.total)}`}
+          {card.repeats > 1 &&
+            `repeat ${String(card.repeat)}/${String(card.repeats)} · `}
+          {card.phase}
+          {card.total > 0 && ` · ${String(card.done)}/${String(card.total)}`}
         </span>
-        <Button size="sm" variant="destructive" onClick={onStop}>
-          Stop run
-        </Button>
-      </div>
-    );
-  }
-  if (live.status === "starting" || live.status === "stopping" || queueActive) {
-    const scenario = "scenario" in live ? live.scenario : "";
-    return (
-      <div className="flex items-center gap-3 text-xs text-neutral-500">
-        <span>
-          {live.status === "stopping" ? "Stopping" : "Starting"}{" "}
-          {scenario || "queue"}…
-        </span>
-        {live.status !== "stopping" && (
+        <OwnerPill card={card} />
+        {kind === "owned" && (
           <Button size="sm" variant="destructive" onClick={onStop}>
             Stop run
           </Button>
         )}
+      </div>
+    );
+  }
+  if (live.pendingStart !== null || queueActive) {
+    return (
+      <div className="flex items-center gap-3 text-xs text-neutral-500">
+        <span>Starting {live.pendingStart ?? "queue"}…</span>
+        <Button size="sm" variant="destructive" onClick={onStop}>
+          Stop run
+        </Button>
       </div>
     );
   }

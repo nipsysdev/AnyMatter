@@ -1,190 +1,174 @@
+import { listen } from "@tauri-apps/api/event";
 import { atom } from "nanostores";
-import { runStart, runStop } from "../engine/client";
-import { parseStreamLine, type RunStreamEvent } from "../engine/types";
+import { refreshAllData } from "../data/refresh";
+import { readLiveRunCards, runStart, runStop } from "../engine/client";
+import type { OwnedEndedOutcome, OwnedEndedWire, RunCard } from "../engine/types";
 
-// Exactly one engine invocation at a time — the GUI queues scenarios
-// itself, so this store tracks a single live run. The terminal state
-// survives until the next start so the launch page and the
-// close-confirmation can read how the last run ended.
-export type LiveRunState =
-  | { status: "idle" }
-  | { status: "starting"; scenario: string }
-  | {
-      status: "running";
-      scenario: string;
-      repeats: number;
-      repeat: number;
-      phase: string;
-      done: number;
-      total: number;
-      etaMs: number | null;
-      recordPath: string | null;
-      events: RunStreamEvent[];
-    }
-  | { status: "stopping"; scenario: string }
-  | {
-      status: "ended";
-      scenario: string;
-      exit: number | null;
-      stoppedByUser: boolean;
-      stderrTail: string;
-    };
-
-export const $liveRun = atom<LiveRunState>({ status: "idle" });
-
-// Progress samples are throttled by the engine; keep a bounded tail
-// so a long run cannot grow the store without limit.
-const MAX_EVENTS = 400;
-
-/// Returns true when the run actually initiated; false when another
-/// run occupies the store (the queue treats that as a skip).
-export async function startRun(scenario: string): Promise<boolean> {
-  const current = $liveRun.get();
-  if (current.status === "starting" || current.status === "running" || current.status === "stopping") {
-    return false;
-  }
-  $liveRun.set({ status: "starting", scenario });
-  try {
-    await runStart(scenario, (line) => {
-      const event = parseStreamLine(line);
-      if (!event) return;
-      absorbEvent(event);
-    });
-    return true;
-  } catch (error) {
-    $liveRun.set({
-      status: "ended",
-      scenario,
-      exit: null,
-      stoppedByUser: false,
-      stderrTail: error instanceof Error ? error.message : String(error),
-    });
-    return true;
-  }
+// One engine run at a time across every starter. The card list is the
+// shared whiteboard the backend republishes on every change: cards of
+// this app's own spawns are "owned", every other card belongs to a
+// terminal or agent start and is watch-only.
+export interface LiveRunState {
+  cards: RunCard[];
+  /// Scenario whose spawn is in flight; set optimistically at start
+  /// and cleared when the engine's first card (or an error) lands.
+  pendingStart: string | null;
+  /// How this app's last spawned run ended, straight from the
+  /// backend's process plumbing. Survives until the next start.
+  ownedEnded: OwnedEndedOutcome | null;
+  /// The run id of the last alive owned card seen on the whiteboard —
+  /// the run record's file stem. The engine deletes the card on a clean
+  /// finish before the end event lands, so the id is remembered here
+  /// to let the ended summary fetch the run's record.
+  ownedRunId: string | null;
 }
 
-export async function stopRun() {
-  const current = $liveRun.get();
-  if (current.status !== "running" && current.status !== "starting") return;
-  // Latch "stopping" only when the backend registered the stop AND the
-  // terminal line has not already landed (the kill can beat this
-  // invoke's response).
-  if (await runStop()) {
-    if ($liveRun.get().status !== "ended") {
-      $liveRun.set({ status: "stopping", scenario: current.scenario });
-    }
-  }
+export const $liveRun = atom<LiveRunState>({
+  cards: [],
+  pendingStart: null,
+  ownedEnded: null,
+  ownedRunId: null,
+});
+
+export function isOwnedCard(card: RunCard): boolean {
+  return card.owner === "gui";
 }
 
-// Exported for tests; app code drives events through startRun.
-export function absorbEvent(event: RunStreamEvent) {
-  const current = $liveRun.get();
-  if (event.event === "gui_stream_end") {
-    absorbTerminal(event, current);
-    return;
-  }
-  if (current.status !== "running" && current.status !== "starting") return;
-  const events = [
-    ...(current.status === "running" ? current.events : []),
-    event,
-  ].slice(-MAX_EVENTS);
-  if (event.event === "run_start") {
-    $liveRun.set({
-      status: "running",
-      scenario: event.scenario,
-      repeats: event.repeats,
-      repeat: 0,
-      phase: "starting",
-      done: 0,
-      total: 0,
-      etaMs: null,
-      recordPath: null,
-      events,
-    });
-    return;
-  }
-  const carry = runningFieldsOf(current);
-  const progress =
-    event.event === "progress" ? progressFieldsOf(event) : undefined;
+/// The run the UI should show: an owned card wins over a foreign one;
+/// dead cards are never shown as live.
+export function displayCard(
+  state: LiveRunState,
+): { kind: "owned" | "foreign"; card: RunCard } | null {
+  const alive = state.cards.filter((card) => !card.dead);
+  const owned = alive.find(isOwnedCard);
+  if (owned !== undefined) return { kind: "owned", card: owned };
+  const foreign = alive.find((card) => !isOwnedCard(card));
+  return foreign !== undefined ? { kind: "foreign", card: foreign } : null;
+}
+
+/// The newest dead card — an abrupt end the UI surfaces once nothing
+/// is live (the engine only deletes cards on a clean finish).
+export function deadCard(state: LiveRunState): RunCard | null {
+  return state.cards.find((card) => card.dead) ?? null;
+}
+
+export function ingestCards(cards: RunCard[]) {
+  const prev = $liveRun.get();
+  // A DEAD card must not count as the spawn's arrival: a leftover of a
+  // crashed run is swept only after a day, and clearing on it would
+  // kill the starting state of a genuinely new run.
+  const pendingStart =
+    prev.pendingStart !== null &&
+    cards.some((card) => card.scenario === prev.pendingStart && !card.dead)
+      ? null
+      : prev.pendingStart;
+  // Only an owned card names the record this app's run will write; a
+  // foreign one never overwrites the memory, and a dead one is a
+  // stale leftover that must never be adopted after a start reset.
+  const ownedRunId =
+    cards.find((card) => isOwnedCard(card) && !card.dead)?.run_id ??
+    prev.ownedRunId;
+  $liveRun.set({ ...prev, cards, pendingStart, ownedRunId });
+  // A foreign card that was alive and vanished finished cleanly: the
+  // engine deletes its card and records the outcome itself, so the
+  // GUI only refreshes its history views.
+  const finishedCleanly = prev.cards.some(
+    (card) =>
+      !isOwnedCard(card) &&
+      !card.dead &&
+      !cards.some((next) => next.run_id === card.run_id),
+  );
+  if (finishedCleanly) void refreshAllData();
+}
+
+export function ingestOwnedEnded(outcome: OwnedEndedWire) {
+  const prev = $liveRun.get();
   $liveRun.set({
-    status: "running",
-    ...carry,
-    ...progress,
-    // repeat_done keeps the carried path; run_end surfaces its own.
-    recordPath:
-      event.event === "run_end" ? event.record_path : carry.recordPath,
-    events,
+    ...prev,
+    // Normalize the wire shape once, here, so every reader sees one
+    // casing; the run id rides along from the whiteboard memory.
+    ownedEnded: {
+      exit: outcome.exit,
+      stoppedByUser: outcome.stopped_by_user,
+      stderrTail: outcome.stderr_tail,
+      runId: prev.ownedRunId,
+    },
+    pendingStart: null,
   });
+  // A finished run changes the history every page shows.
+  void refreshAllData();
 }
 
-interface RunningFields {
-  scenario: string;
-  repeats: number;
-  repeat: number;
-  phase: string;
-  done: number;
-  total: number;
-  etaMs: number | null;
-  recordPath: string | null;
+/// One-time read for mount and reload recovery: the poller only
+/// pushes changes, so a fresh webview pulls the full card list.
+export async function refreshLiveCards(): Promise<void> {
+  ingestCards(await readLiveRunCards());
 }
 
-// Fields carried between ephemeral events; a "starting" run has none
-// of them yet, so each falls back to its empty value.
-function runningFieldsOf(current: LiveRunState): RunningFields {
-  return current.status === "running"
-    ? {
-        scenario: current.scenario,
-        repeats: current.repeats,
-        repeat: current.repeat,
-        phase: current.phase,
-        done: current.done,
-        total: current.total,
-        etaMs: current.etaMs,
-        recordPath: current.recordPath,
-      }
-    : {
-        scenario: "",
-        repeats: 0,
-        repeat: 0,
-        phase: "",
-        done: 0,
-        total: 0,
-        etaMs: null,
-        recordPath: null,
-      };
-}
-
-function progressFieldsOf(
-  event: Extract<RunStreamEvent, { event: "progress" }>,
-): Partial<RunningFields> {
-  return {
-    repeats: event.repeats,
-    repeat: event.repeat,
-    phase: event.phase,
-    done: event.done,
-    total: event.total,
-    etaMs: event.eta_ms,
+/// Wire the store to the backend: an initial read plus the change
+/// events. Returns the unlisten cleanup for unmount.
+export function connectLiveRuns(): () => void {
+  void refreshLiveCards().catch(() => undefined);
+  const cards = listen<{ cards: RunCard[] }>("runs://live", (event) => {
+    ingestCards(event.payload.cards);
+  });
+  const ownedEnded = listen<OwnedEndedWire>("runs://owned-ended", (event) => {
+    ingestOwnedEnded(event.payload);
+  });
+  return () => {
+    void Promise.all([cards, ownedEnded]).then(([unCards, unOwned]) => {
+      unCards();
+      unOwned();
+    });
   };
 }
 
-// A late or duplicate terminal line must not overwrite the ended
-// record (e.g. one already written by a start failure).
-function absorbTerminal(
-  event: Extract<RunStreamEvent, { event: "gui_stream_end" }>,
-  current: LiveRunState,
-) {
-  if (current.status === "ended") return;
-  const knownScenario =
-    current.status === "running" || current.status === "stopping";
+/// Returns true when the run actually initiated; false when another
+/// run is already live (the queue treats that as a skip). A refused
+/// start — including the backend's active-run gate — lands in
+/// `ownedEnded` so the queue records the failure.
+export async function startRun(scenario: string): Promise<boolean> {
+  const current = $liveRun.get();
+  if (displayCard(current) !== null || current.pendingStart !== null) {
+    return false;
+  }
   $liveRun.set({
-    status: "ended",
-    scenario: knownScenario ? current.scenario : "",
-    exit: event.exit,
-    stoppedByUser: event.stopped_by_user,
-    stderrTail: event.stderr_tail,
+    ...current,
+    pendingStart: scenario,
+    ownedEnded: null,
+    // The next card belongs to the new run; the old id must never
+    // pose as its record.
+    ownedRunId: null,
   });
+  try {
+    await runStart(scenario);
+    return true;
+  } catch (error) {
+    $liveRun.set({
+      ...$liveRun.get(),
+      pendingStart: null,
+      ownedEnded: {
+        exit: null,
+        stoppedByUser: false,
+        stderrTail: error instanceof Error ? error.message : String(error),
+        runId: null,
+      },
+    });
+    return true;
+  }
+}
+
+// No store latch: the card vanishes (or goes dead) when the process
+// ends, and a second stop is a harmless backend no-op.
+export async function stopRun(): Promise<void> {
+  await runStop();
 }
 
 export function resetLiveRun() {
-  $liveRun.set({ status: "idle" });
+  $liveRun.set({
+    cards: [],
+    pendingStart: null,
+    ownedEnded: null,
+    ownedRunId: null,
+  });
 }

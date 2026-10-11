@@ -3,8 +3,10 @@
 //! this side only locates/spawns/stops the engine process.
 
 pub mod engine;
+pub mod runcards;
 pub mod runner;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -89,10 +91,19 @@ async fn engine_cmd(args: Vec<String>) -> Result<CmdOutcome, String> {
     Ok(engine::run_cmd(&bin, &args))
 }
 
+/// The refusal when a live card occupies the shared runs dir, or None
+/// when a start may proceed. Read before claiming the starting slot
+/// and again right before the spawn: the engine build in between can
+/// take minutes, and a run started elsewhere meanwhile must win.
+fn card_gate_error(dir: &Path, now_ms: u64) -> Option<String> {
+    let cards = runcards::read_cards(dir, now_ms);
+    runcards::first_alive(&cards, now_ms).map(runcards::active_run_error)
+}
+
 #[tauri::command]
 async fn run_start(
     scenario: String,
-    on_event: tauri::ipc::Channel<String>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, RunnerState>,
 ) -> Result<(), String> {
     // Check the live run first, then claim the starting slot: an
@@ -100,6 +111,12 @@ async fn run_start(
     // every later start (and the app's exit path).
     if state.live_run().is_some() {
         return Err("a run is already active".into());
+    }
+    // A run started outside this app (terminal, agent) writes a live
+    // card even though the GUI holds no process handle for it — it
+    // blocks a second engine just the same.
+    if let Some(error) = card_gate_error(&runcards::runs_dir(), runcards::now_ms()) {
+        return Err(error);
     }
     if state
         .starting
@@ -113,13 +130,20 @@ async fn run_start(
     // minutes and must not freeze the window.
     let spawned = tauri::async_runtime::spawn_blocking(move || {
         let bin = engine::ensure_engine_built()?;
+        if let Some(error) = card_gate_error(&runcards::runs_dir(), runcards::now_ms()) {
+            return Err(error);
+        }
         runner::spawn_run(
             &bin,
             &engine::eval_root(),
-            &["run", &scenario, "--json-events"],
-            move |line| {
-                // Best effort: a closed webview must not stall the engine.
-                let _ = on_event.send(line.to_string());
+            // --json-events keeps the engine's card event tail fed;
+            // stdout itself is a null sink, the engine tees the lines
+            // into the card regardless.
+            &["run", &scenario, "--owner", "gui", "--json-events"],
+            move |outcome| {
+                // The GUI-owned run's end story: exit outcome + stderr
+                // tail, straight from the process plumbing.
+                let _ = app.emit(runcards::OWNED_ENDED_EVENT, outcome);
             },
         )
         .map_err(|e| format!("failed to spawn the engine: {e}"))
@@ -173,15 +197,31 @@ fn run_status(state: tauri::State<RunnerState>) -> Result<bool, String> {
     Ok(state.has_live_run())
 }
 
+/// The current card list, called by the webview on mount/reload —
+/// the poller only pushes changes to whoever is listening now.
+#[tauri::command]
+fn live_run_cards() -> Vec<runcards::RunCard> {
+    let now = runcards::now_ms();
+    runcards::read_cards(&runcards::runs_dir(), now)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(RunnerState::new())
+        .setup(|app| {
+            // Leftovers of runs that died more than a day ago never
+            // come back; sweep them before anything reads the dir.
+            runcards::sweep_stale_cards(&runcards::runs_dir(), runcards::now_ms());
+            runcards::start_poller(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             engine_ensure_built,
             engine_cmd,
             run_start,
             run_stop,
-            run_status
+            run_status,
+            live_run_cards
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -224,4 +264,81 @@ pub fn run() {
                 });
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct TempRunsDir(PathBuf);
+
+    impl TempRunsDir {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "anymatter-eval-gui-gate-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("temp runs dir created");
+            TempRunsDir(path)
+        }
+    }
+
+    impl Drop for TempRunsDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_card(dir: &Path, run_id: &str, alive_at_unix_ms: u64) {
+        let card = serde_json::json!({
+            "schema": runcards::CARD_SCHEMA,
+            "v": runcards::CARD_VERSION,
+            "run_id": run_id,
+            "scenario": "northlight-machine",
+            "owner": "terminal",
+            "started_at_unix_ms": alive_at_unix_ms - 60_000,
+            "alive_at_unix_ms": alive_at_unix_ms,
+            "repeats": 1,
+            "repeat": 1,
+            "phase": "extracting",
+            "done": 0,
+            "total": 149,
+            "rate_per_sec": 0.0,
+            "eta_ms": null,
+            "elapsed_ms": 0,
+            "events": [],
+        });
+        std::fs::write(dir.join(format!("{run_id}.json")), card.to_string()).expect("card written");
+    }
+
+    #[test]
+    fn the_card_gate_opens_on_an_empty_dir_and_closes_on_a_live_card() {
+        let dir = TempRunsDir::new("gate");
+        let now = runcards::now_ms();
+        assert!(
+            card_gate_error(&dir.0, now).is_none(),
+            "no cards, a start may proceed"
+        );
+
+        write_card(&dir.0, "terminal-run", now - 5_000);
+        let error = card_gate_error(&dir.0, now).expect("a live card blocks the start");
+        assert!(error.contains("already active"));
+        assert!(error.contains("terminal"));
+    }
+
+    #[test]
+    fn the_card_gate_recheck_ignores_cards_that_died_during_the_build() {
+        let dir = TempRunsDir::new("gate-recheck");
+        let now = runcards::now_ms();
+        write_card(&dir.0, "died-while-building", now - 40_000);
+        assert!(
+            card_gate_error(&dir.0, now).is_none(),
+            "a card gone stale mid-build must not block the spawn"
+        );
+    }
 }

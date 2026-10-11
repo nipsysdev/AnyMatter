@@ -1,7 +1,10 @@
 //! `runs`: newest-first summary over the runs directory. Records are
 //! read through the scoring layer's tolerant loader, so additive
 //! record fields never break the listing; files that still fail to
-//! decode surface in `unreadable` instead of vanishing.
+//! decode surface in `unreadable` instead of vanishing, while
+//! zero-length files are the reservations a running hold mints at
+//! start and are skipped outright — a record being written is not an
+//! unreadable one.
 
 use super::docs::{RunSummaryDoc, RunsDoc, JSONCMD_SCHEMA_VERSION};
 use super::{list_run_refs, report_path_of, JsonCmdError};
@@ -13,6 +16,12 @@ pub fn runs_command(runs_dir: &Path) -> Result<RunsDoc, JsonCmdError> {
     let mut summaries = Vec::new();
     let mut unreadable = Vec::new();
     for run_ref in list_run_refs(runs_dir) {
+        let reserved = std::fs::metadata(&run_ref.path)
+            .map(|meta| meta.len() == 0)
+            .unwrap_or(false);
+        if reserved {
+            continue;
+        }
         match predicted::load_run(&run_ref.path) {
             Ok(record) => summaries.push(run_summary(&run_ref.id, &run_ref.path, &record)),
             Err(_) => unreadable.push(run_ref.id),
@@ -168,6 +177,25 @@ mod tests {
         assert_eq!(old.report_path, None);
         assert_eq!(old.duration_ms, Some(500), "derived from phases_ms");
         assert_eq!(doc.unreadable, vec!["garbage".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A zero-length file is the empty placeholder a run reserves at
+    /// mint; it must not surface as a run row or an unreadable error
+    /// while the run is in flight.
+    #[test]
+    fn reserved_placeholders_are_skipped_not_unreadable() {
+        let dir = std::env::temp_dir().join(format!(
+            "anymatter-eval-jsoncmd-runs-placeholder-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("north-inflight.json"), b"").unwrap();
+
+        let doc = runs_command(&dir).unwrap();
+        assert!(doc.runs.is_empty());
+        assert!(doc.unreadable.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
