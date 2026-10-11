@@ -384,6 +384,9 @@ async fn phases<W: Write>(
     let started = tokio::time::Instant::now();
     for query in &spec.queries {
         let ask_started = tokio::time::Instant::now();
+        if let Some(card) = &spec.card {
+            card.set_ask(&query.id, &query.question);
+        }
         let envelope = session
             .ask(&query.question, spec.timeouts.ask)
             .await
@@ -406,6 +409,9 @@ async fn phases<W: Write>(
                 None,
             );
         }
+    }
+    if let Some(card) = &spec.card {
+        card.clear_ask();
     }
     record.phases_ms.insert("asks".into(), elapsed_ms(started));
 
@@ -469,6 +475,13 @@ async fn pipeline_phase<W: Write>(
                 .last_error
                 .unwrap_or_else(|| "pipeline finished without idle_done".to_string());
             return Err(format!("pipeline failed: {code}"));
+        }
+        if let Some(card) = card {
+            card.set_pipeline_facts(
+                status.current_email.clone(),
+                status.current_matter.clone(),
+                status.facts_tail.clone(),
+            );
         }
         if let (Some(phase), Some(pipeline_progress)) = (&status.phase, &status.progress) {
             progress.pipeline_progress(phase, pipeline_progress);

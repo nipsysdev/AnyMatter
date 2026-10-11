@@ -29,6 +29,10 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: 125_000,
     elapsed_ms: 900_000,
     events: ["generate 40/151"],
+    current_email: null,
+    current_matter: null,
+    facts_tail: [],
+    ask: null,
     dead: false,
     ...overrides,
   };

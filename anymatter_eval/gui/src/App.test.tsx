@@ -23,6 +23,10 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: 5_000,
     elapsed_ms: 60_000,
     events: [],
+    current_email: null,
+    current_matter: null,
+    facts_tail: [],
+    ask: null,
     dead: false,
     ...overrides,
   };
@@ -48,6 +52,24 @@ describe("RunControl strip", () => {
     expect(await screen.findByText("north")).toBeInTheDocument();
     expect(screen.getByText(/ask · 1\/10/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop run" })).toBeInTheDocument();
+  });
+
+  it("shows the now line beside the counters in the compact strip", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") {
+        return [
+          card({ current_email: { sender: "ada@example.com", subject: "kickoff" } }),
+        ];
+      }
+      return null;
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("north")).toBeInTheDocument();
+    expect(
+      screen.getByText("Reading · ada@example.com · kickoff"),
+    ).toBeInTheDocument();
   });
 
   it("shows the owned run over a foreign one", async () => {

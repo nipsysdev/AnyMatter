@@ -14,7 +14,11 @@
 //! consecutive transport-failure outcomes (Retryable or
 //! TransportTerminal) stop the drain with a fixed error code.
 //!
-//! PRIVACY: state and logs carry counts and fixed codes only.
+//! PRIVACY: logs stay counts-and-codes-only. The pipeline status
+//! payload may additionally name the current work — the claimed
+//! email's sender and subject, the filed matter's name — and carry the
+//! bounded facts tail, surfaced only when a local driver pulls
+//! pipeline_status.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,15 +34,17 @@ use crate::store::embedding_sync::{
     embedding_backfill_tick, embedding_state_counts, EmbeddingTick, EMBEDDING_FAILURE_STREAK_LIMIT,
 };
 use crate::store::facts::extraction::{
-    call_extraction_llm, extraction_claimable_count, extraction_tick, layer0_pass, TickOutcome,
-    EXTRACTION_READ_TIMEOUT,
+    call_extraction_llm, extraction_claimable_count, extraction_tick, layer0_pass, TickEvents,
+    TickOutcome, EXTRACTION_READ_TIMEOUT,
 };
 use crate::store::facts::layer1::{ExtractionInput, ExtractionTelemetry, LlmCallError, LlmOk};
 use crate::store::facts::typed::{
     call_typed_facts_llm, typed_facts_tick, TypedFactsTelemetry, TypedTickOutcome,
 };
+use crate::store::facts::Fact;
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
 use crate::store::filing::tick::{filing_counts, filing_tick, FilingOutcome};
+use crate::store::kb::matters::matter_name;
 use crate::store::{now_unix_ms, Store};
 
 /// Consecutive transport-failure outcomes (Retryable or
@@ -65,6 +71,9 @@ const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
 /// Completed items before an ETA is shown: the rate over the first
 /// few items is noise, and a wrong ETA is worse than none.
 const ETA_WARMUP_DONE: u64 = 5;
+/// How many extracted facts the status payload's tail keeps — the
+/// newest 30, oldest to newest.
+pub(crate) const FACTS_TAIL_LEN: usize = 30;
 
 pub(crate) type PipelineLlm =
     dyn FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError> + Send + 'static;
@@ -144,6 +153,24 @@ pub struct PipelineProgress {
     pub eta_ms: Option<u64>,
 }
 
+/// The email currently claimed for extraction, as the status payload
+/// names it. Present only while both fields are known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelineCurrentEmail {
+    pub sender: String,
+    pub subject: String,
+}
+
+/// One extracted fact as the status payload shows it — the four core
+/// strings of a model fact row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelineFact {
+    pub kind: String,
+    pub subject: String,
+    pub predicate: String,
+    pub value: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineState {
@@ -177,6 +204,23 @@ pub struct PipelineState {
     /// tick. Null when no phase is active.
     #[serde(default)]
     pub progress: Option<PipelineProgress>,
+    /// Additive (live facts): the message claimed for extraction,
+    /// replaced per claim, cleared when the extraction phase
+    /// completes. JSON from builds before the stage decodes with
+    /// null.
+    #[serde(default)]
+    pub current_email: Option<PipelineCurrentEmail>,
+    /// Additive (live facts): the matter name resolved from the
+    /// latest Filed outcome, replaced per filing, cleared when the
+    /// filing phase completes. JSON from builds before the stage
+    /// decodes with null.
+    #[serde(default)]
+    pub current_matter: Option<String>,
+    /// Additive (live facts): the extracted facts as written, oldest
+    /// to newest, capped at [`FACTS_TAIL_LEN`]. JSON from builds
+    /// before the stage decodes with an empty list.
+    #[serde(default)]
+    pub facts_tail: Vec<PipelineFact>,
 }
 
 /// How a phase's live (done, remaining) pair is read from the store
@@ -635,6 +679,42 @@ impl PipelineRunner {
     }
 }
 
+/// The drain's tick listener: mirrors the work in flight into the
+/// shared state as it happens. The claimed email lands at claim time
+/// — while the model call runs, not after — and each written fact
+/// joins the bounded tail in write order. A claim missing a sender or
+/// subject leaves the previous one standing: the payload names only
+/// fully identified work.
+struct LiveFacts<'a> {
+    state: &'a Mutex<PipelineState>,
+}
+
+impl TickEvents for LiveFacts<'_> {
+    fn claimed(&mut self, input: &ExtractionInput) {
+        let (Some(sender), Some(subject)) = (&input.sender, &input.subject) else {
+            return;
+        };
+        self.state.lock().unwrap().current_email = Some(PipelineCurrentEmail {
+            sender: sender.clone(),
+            subject: subject.clone(),
+        });
+    }
+
+    fn written(&mut self, facts: &[Fact]) {
+        let mut g = self.state.lock().unwrap();
+        for fact in facts {
+            g.facts_tail.push(PipelineFact {
+                kind: fact.kind.clone(),
+                subject: fact.subject.clone(),
+                predicate: fact.predicate.clone(),
+                value: fact.value.clone(),
+            });
+        }
+        let overflow = g.facts_tail.len().saturating_sub(FACTS_TAIL_LEN);
+        g.facts_tail.drain(..overflow);
+    }
+}
+
 /// The drain loop: extraction until idle, then filing until idle,
 /// then the embeddings drain, then the layer-0 pass. Divergences
 /// from the GUI loops: no in-process yield guard (GUI asks cannot
@@ -657,6 +737,7 @@ fn drain(
 ) {
     let mut telemetry = ExtractionTelemetry::default();
     let mut report = PhaseReporter::new(phase_run);
+    let mut events = LiveFacts { state: &state };
     'drain: {
         let mut transport_streak = 0u32;
         report.begin(
@@ -702,6 +783,7 @@ fn drain(
                     &mut llm,
                     &mut telemetry,
                     now_unix_ms(),
+                    &mut events,
                 )
             }));
             let outcome = match tick {
@@ -742,6 +824,7 @@ fn drain(
             if transport_streak >= TRANSPORT_STREAK_LIMIT {
                 g.last_error = Some("pipeline endpoint unavailable".to_string());
                 g.running = false;
+                g.current_email = None;
                 break 'drain;
             }
             drop(g);
@@ -754,8 +837,9 @@ fn drain(
         // Extraction is over on every loop exit (idle, stop): a
         // snapshot in the handoff window before filing begins must
         // not report a stale extracting phase while running stays
-        // true.
+        // true — nor a stale current email while filing runs.
         report.end();
+        state.lock().unwrap().current_email = None;
         let filing_ok = drain_filing(
             &store,
             &state,
@@ -766,6 +850,10 @@ fn drain(
             ask_door.as_ref(),
             &mut report,
         );
+        // Filing's phase work is over on every exit (idle, stop,
+        // streak, error): the typed sweep and embeddings drain are
+        // neither extraction nor filing work.
+        state.lock().unwrap().current_matter = None;
         if filing_ok && !stop.load(Ordering::Acquire) {
             // The typed-facts sweep runs after filing so the entity
             // book already resolves senders: the claim predicate
@@ -988,6 +1076,13 @@ fn drain_filing(
                 return false;
             }
         };
+        if let FilingOutcome::Filed { matter_id, .. } = outcome {
+            let name = store
+                .with_conn(|conn| matter_name(conn, matter_id))
+                .and_then(Result::ok)
+                .flatten();
+            state.lock().unwrap().current_matter = name;
+        }
         match outcome {
             FilingOutcome::Filed { .. }
             | FilingOutcome::TagsOnly { .. }
@@ -1173,6 +1268,10 @@ fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
         g.last_error = Some(code.to_string());
     }
     g.running = false;
+    // A finished run names no current work — covers the error exits
+    // that never reach a phase-end clear.
+    g.current_email = None;
+    g.current_matter = None;
 }
 
 /// The drain's single combined idle is the deterministic layer-0
@@ -1385,6 +1484,166 @@ mod tests {
         let _ = release_tx.send(());
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The claimed email names itself in the state from claim time —
+    /// during the model call, not after it — and clears when the
+    /// extraction phase completes, so the filing phase and the idle
+    /// landing report no current work.
+    #[test]
+    fn drain_reports_the_claimed_email_from_claim_time() {
+        use std::sync::mpsc;
+        let (store, dir) = crafted_arc("pipeline-current-email");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        let (claimed_tx, claimed_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(move |_, _| -> Result<LlmOk, LlmCallError> {
+                    let _ = claimed_tx.send(());
+                    let _ = release_rx.recv();
+                    Ok(llm_ok(GOOD_JSON))
+                }),
+                typed_idle_fake(),
+                filing_fake(),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        claimed_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("extraction claimed the message");
+        let state = runner.snapshot();
+        assert_eq!(
+            state.current_email,
+            Some(PipelineCurrentEmail {
+                sender: "someone@example.test".to_string(),
+                subject: "A subject".to_string(),
+            })
+        );
+        let _ = release_tx.send(());
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.current_email, None, "cleared once extraction ends");
+        assert_eq!(state.current_matter, None, "cleared once filing ends");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every written fact joins the tail in write order: the plain
+    /// extraction output mints the two message_meta rows per message,
+    /// keyed on the message id. Which message claims first is the
+    /// cursor's business, so the comparison is order-free across
+    /// messages.
+    #[test]
+    fn drain_appends_written_facts_to_the_tail() {
+        let (store, dir) = crafted_arc("pipeline-facts-tail");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        ready_row(&store, 2, 102, "Hello,\n\nTwo.");
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
+                filing_fake(),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        let mut meta = state
+            .facts_tail
+            .iter()
+            .map(|fact| {
+                (
+                    fact.kind.as_str(),
+                    fact.subject.as_str(),
+                    fact.predicate.as_str(),
+                    fact.value.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        meta.sort();
+        assert_eq!(
+            meta,
+            vec![
+                ("message_meta", "101", "language", "en"),
+                ("message_meta", "101", "sender_class", "person"),
+                ("message_meta", "102", "language", "en"),
+                ("message_meta", "102", "sender_class", "person"),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tail keeps exactly the newest FACTS_TAIL_LEN facts, in
+    /// write order, when writes overrun the cap.
+    #[test]
+    fn facts_tail_keeps_only_the_newest_thirty() {
+        let state = Mutex::new(PipelineState::default());
+        let mut events = LiveFacts { state: &state };
+        let total = FACTS_TAIL_LEN + 5;
+        for i in 0..total {
+            events.written(&[Fact {
+                kind: "kind".to_string(),
+                subject: format!("s{i}"),
+                predicate: "predicate".to_string(),
+                value: format!("v{i}"),
+                status: crate::store::facts::FactStatus::Candidate,
+                evidence: Vec::new(),
+            }]);
+        }
+        let tail = &state.lock().unwrap().facts_tail;
+        assert_eq!(tail.len(), FACTS_TAIL_LEN);
+        assert_eq!(tail.first().unwrap().subject, "s5");
+        assert_eq!(tail.last().unwrap().subject, format!("s{}", total - 1));
+    }
+
+    /// A Filed outcome resolves the matter's name into the state while
+    /// the filing phase is still running, and the phase-end clear
+    /// empties it for the rest of the drain.
+    #[test]
+    fn filing_names_the_created_matter_while_filing() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc;
+        let (store, dir) = crafted_arc("pipeline-current-matter");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        ready_row(&store, 2, 102, "Hello,\n\nOne.");
+        let (filed_tx, filed_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let tick = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&tick);
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
+                Box::new(move |_| -> Result<String, LlmCallError> {
+                    if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return Ok(FILING_CREATE.to_string());
+                    }
+                    let _ = filed_tx.send(());
+                    let _ = release_rx.recv();
+                    Ok(FILING_CREATE.to_string())
+                }),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        filed_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("second filing tick claimed a conversation");
+        let named = runner.snapshot().current_matter;
+        let _ = release_tx.send(());
+        assert_eq!(named.as_deref(), Some("Filed matter"));
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.current_matter, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1758,6 +2017,28 @@ mod tests {
         assert!(state.idle_done);
         assert_eq!(state.phase, None);
         assert_eq!(state.progress, None);
+    }
+
+    /// Additive contract: PipelineState JSON from a pre-live-facts
+    /// build (no current/facts keys) decodes with the empty defaults.
+    #[test]
+    fn old_pipeline_state_json_decodes_with_live_fact_defaults() {
+        let old = serde_json::json!({
+            "running": false,
+            "processed": 2,
+            "extracted": 2,
+            "terminal_failed": 0,
+            "retryable": 0,
+            "idle_done": true,
+            "last_error": null,
+            "phase": null,
+            "progress": null,
+        });
+        let state: PipelineState =
+            serde_json::from_str(&old.to_string()).expect("old state JSON must decode");
+        assert_eq!(state.current_email, None);
+        assert_eq!(state.current_matter, None);
+        assert!(state.facts_tail.is_empty());
     }
 
     /// Additive contract: PipelineProgress JSON from a pre-elapsed

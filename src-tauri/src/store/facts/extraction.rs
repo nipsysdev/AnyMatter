@@ -76,6 +76,18 @@ pub(crate) enum TickOutcome {
     Idle,
 }
 
+/// What a tick hands upward about the work in flight: the claimed
+/// message at claim time (before the model call runs) and the fact
+/// rows exactly as written. Both methods are no-ops by default, so
+/// callers without a status surface pass `&mut ()`; the tick's own
+/// outcomes and telemetry stay counts-only regardless of the sink.
+pub(crate) trait TickEvents {
+    fn claimed(&mut self, _input: &ExtractionInput) {}
+    fn written(&mut self, _facts: &[Fact]) {}
+}
+
+impl TickEvents for () {}
+
 /// The injected model call: the claimed message plus layer1's fixed
 /// retry notice in, assistant content and finish-reason note out.
 pub(crate) type ExtractionLlm<'a> =
@@ -118,12 +130,13 @@ fn first_to_address(to_names: Option<&str>, recipients: Option<&str>) -> Option<
 /// plus layer1's fixed retry notice; `model_id` (the sidecar's loaded
 /// model) is stamped on the extraction bookkeeping. `Idle` covers a
 /// closed store, a drained mirror, and an empty claim after rotation.
-pub(crate) fn extraction_tick(
+pub(crate) fn extraction_tick<S: TickEvents>(
     store: &Store,
     model_id: Option<&str>,
     llm: &mut ExtractionLlm<'_>,
     telemetry: &mut ExtractionTelemetry,
     now_unix_ms: u64,
+    events: &mut S,
 ) -> Result<TickOutcome, SyncError> {
     if store.ensure_open(now_unix_ms).is_err() {
         return Ok(TickOutcome::Idle);
@@ -154,6 +167,7 @@ pub(crate) fn extraction_tick(
         body_text: claimed.body_text,
         attachment_count: 0,
     };
+    events.claimed(&input);
     match extract_with_retry(&input, &mut |retry| {
         llm(&input, retry).map(|ok| {
             telemetry.note_finish(ok.note);
@@ -196,6 +210,7 @@ pub(crate) fn extraction_tick(
                 mail_rowid,
                 now_unix_ms,
             )?;
+            events.written(&facts);
             telemetry.extracted += 1;
             match product.rung {
                 LadderRung::Strict => telemetry.parse_strict += 1,
@@ -628,6 +643,7 @@ mod tests {
     use crate::store::facts::live_facts;
     use crate::store::testutil::{crafted, llm_ok, ready_row};
     use rusqlite::params;
+    use std::sync::{Arc, Mutex};
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
@@ -711,9 +727,70 @@ mod tests {
 
     fn tick_with(store: &Store, llm: &mut ExtractionLlm<'_>) -> (TickOutcome, ExtractionTelemetry) {
         let mut telemetry = ExtractionTelemetry::default();
-        let outcome =
-            extraction_tick(store, Some("test-model"), llm, &mut telemetry, 5_000).unwrap();
+        let outcome = extraction_tick(
+            store,
+            Some("test-model"),
+            llm,
+            &mut telemetry,
+            5_000,
+            &mut (),
+        )
+        .unwrap();
         (outcome, telemetry)
+    }
+
+    /// Tick-events recorder: claimed fires with the claimed message
+    /// before the model call, written fires only after the facts land.
+    struct EventLog(Arc<Mutex<Vec<String>>>);
+
+    impl TickEvents for EventLog {
+        fn claimed(&mut self, input: &ExtractionInput) {
+            self.0.lock().unwrap().push(format!(
+                "claimed {}/{}",
+                input.sender.as_deref().unwrap_or(""),
+                input.subject.as_deref().unwrap_or("")
+            ));
+        }
+
+        fn written(&mut self, facts: &[Fact]) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("written {}", facts.len()));
+        }
+    }
+
+    #[test]
+    fn tick_events_fire_at_claim_and_after_the_write() {
+        let (store, dir) = crafted("tick-events");
+        ready_row_with_subject(&store, 1, 101, "Hello,\n\nOne.", Some("Subject A"));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut events = EventLog(log.clone());
+        let llm_log = log.clone();
+        let mut llm = |_: &ExtractionInput, _: Option<&str>| -> Result<LlmOk, LlmCallError> {
+            llm_log.lock().unwrap().push("llm".to_string());
+            Ok(llm_ok(GOOD_JSON))
+        };
+        let mut telemetry = ExtractionTelemetry::default();
+        let outcome = extraction_tick(
+            &store,
+            Some("test-model"),
+            &mut llm,
+            &mut telemetry,
+            5_000,
+            &mut events,
+        )
+        .unwrap();
+        assert_eq!(outcome, TickOutcome::Extracted);
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                "claimed someone@example.test/Subject A".to_string(),
+                "llm".to_string(),
+                "written 2".to_string(),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// state, version, fail_reason, raw_output of a message's

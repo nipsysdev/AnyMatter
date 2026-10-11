@@ -151,6 +151,14 @@ export interface CompareDoc {
   questions_moved: { qid: string; verdicts_a: string[]; verdicts_b: string[] }[];
 }
 
+// One extracted fact row of the live card's bounded facts tail.
+export interface CardFact {
+  kind: string;
+  subject: string;
+  predicate: string;
+  value: string;
+}
+
 // One live run card, exactly the backend's runcards.rs envelope plus
 // its derived `dead` verdict. The backend republishes the full list
 // on every change; a card whose run ended cleanly is deleted by the
@@ -174,6 +182,14 @@ export interface RunCard {
   elapsed_ms: number;
   /** Bounded tail of the engine's event log lines, oldest first. */
   events: string[];
+  /** The email the pipeline is currently extracting facts from. */
+  current_email: { sender: string; subject: string } | null;
+  /** The matter name currently being filed. */
+  current_matter: string | null;
+  /** Bounded tail of extracted facts, oldest first. */
+  facts_tail: CardFact[];
+  /** The question currently being answered, while one runs. */
+  ask: { qid: string; question: string } | null;
   dead: boolean;
 }
 

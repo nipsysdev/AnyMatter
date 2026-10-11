@@ -75,6 +75,10 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: 125_000,
     elapsed_ms: 900_000,
     events: [],
+    current_email: null,
+    current_matter: null,
+    facts_tail: [],
+    ask: null,
     dead: false,
     ...overrides,
   };
@@ -256,6 +260,85 @@ describe("Launch", () => {
     expect(
       screen.getByText('{"event":"run_middle","schema_version":1}'),
     ).toBeInTheDocument();
+  });
+
+  it("shows the replacing now line: reading, filing, then asking", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({ current_email: { sender: "ada@example.com", subject: "kickoff" } }),
+      ]);
+    });
+    expect(
+      await screen.findByText("Reading · ada@example.com · kickoff"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      ingestCards([
+        card({ current_email: null, current_matter: "Meridian Bank Migration" }),
+      ]);
+    });
+    expect(
+      await screen.findByText("Filing · Meridian Bank Migration"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Reading · /)).not.toBeInTheDocument();
+
+    act(() => {
+      ingestCards([
+        card({
+          current_email: { sender: "ada@example.com", subject: "kickoff" },
+          ask: { qid: "Q07", question: "who approved the transfer?" },
+        }),
+      ]);
+    });
+    expect(
+      await screen.findByText("Asking · who approved the transfer?"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Q07")).toBeInTheDocument();
+    expect(screen.queryByText(/Reading · /)).not.toBeInTheDocument();
+  });
+
+  it("renders the facts tail newest-last and drops it when empty", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          facts_tail: [
+            {
+              kind: "person",
+              subject: "Ada Lovelace",
+              predicate: "works_for",
+              value: "Meridian Bank",
+            },
+            {
+              kind: "money",
+              subject: "E045",
+              predicate: "amount",
+              value: "$12,000",
+            },
+          ],
+        }),
+      ]);
+    });
+
+    const oldest = screen.getByText(
+      "person · Ada Lovelace · works_for · Meridian Bank",
+    );
+    const newest = screen.getByText("money · E045 · amount · $12,000");
+    expect(oldest.compareDocumentPosition(newest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    act(() => {
+      ingestCards([card({ facts_tail: [] })]);
+    });
+    expect(
+      screen.queryByText("money · E045 · amount · $12,000"),
+    ).not.toBeInTheDocument();
   });
 
   it("orders the header, whole-run bar, step bar, and caption on the card", async () => {

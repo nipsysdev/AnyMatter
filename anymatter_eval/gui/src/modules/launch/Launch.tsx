@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +29,7 @@ import type {
 import { go } from "../nav/store";
 import { readRuns } from "../engine/client";
 import { $liveRun, deadCard, displayCard } from "../runs/live";
+import { nowLine } from "../runs/nowLine";
 import { OwnerPill } from "../runs/OwnerPill";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
@@ -282,11 +283,65 @@ function RunningCardView({
           </p>
         </div>
       )}
+      <NowLineView card={card} />
+      <FactsTail facts={card.facts_tail} />
       <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
         {card.events.slice(-8).map((line, index) => (
           <p key={index}>{eventLogLine(line)}</p>
         ))}
       </div>
+    </div>
+  );
+}
+
+/// The replacing "now" line under the step counters: one line naming
+/// the work item the engine holds right now — the question being
+/// answered, the email being read, or the matter being filed.
+function NowLineView({ card }: { readonly card: RunCard }) {
+  const line = nowLine(card);
+  if (line === null) return null;
+  return (
+    <p className="flex min-w-0 items-baseline gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+      {line.qid !== null && (
+        <span className="shrink-0 rounded bg-neutral-100 px-1.5 font-mono text-xs text-neutral-500 dark:bg-neutral-800">
+          {line.qid}
+        </span>
+      )}
+      <span className="truncate">{`${line.verb} · ${line.text}`}</span>
+    </p>
+  );
+}
+
+/// The bounded facts tail, oldest row first, newest pinned to the
+/// bottom. The view follows the newest row only while the reader sits
+/// at the bottom; scrolled up, rows accumulate silently.
+function FactsTail({ facts }: { readonly facts: RunCard["facts_tail"] }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const followRef = useRef(true);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box === null || !followRef.current) return;
+    box.scrollTop = box.scrollHeight;
+  }, [facts]);
+
+  if (facts.length === 0) return null;
+  return (
+    <div
+      ref={boxRef}
+      onScroll={() => {
+        const box = boxRef.current;
+        if (box === null) return;
+        followRef.current =
+          box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+      }}
+      className="max-h-60 overflow-y-auto rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900"
+    >
+      {facts.map((fact, index) => (
+        <p key={index}>
+          {`${fact.kind} · ${fact.subject} · ${fact.predicate} · ${fact.value}`}
+        </p>
+      ))}
     </div>
   );
 }

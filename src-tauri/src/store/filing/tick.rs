@@ -49,9 +49,9 @@
 //! model's single-message mentions deliberately do NOT feed the
 //! contact-name survivorship tiers.
 //!
-//! PRIVACY: outcomes, logs, and errors are fixed codes and counts
-//! only — never subjects, names, addresses, titles, or model raw
-//! output.
+//! PRIVACY: this module's outcomes, logs, and errors are fixed codes
+//! and counts only. Sender, subject, and matter names surface only in
+//! the pipeline status payload a local driver pulls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

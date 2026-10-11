@@ -125,11 +125,32 @@ pub struct PipelineProgressDoc {
     pub eta_ms: Option<u64>,
 }
 
+/// The message the pipeline drain is working on right now, mirrored
+/// live onto the run card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CurrentEmailDoc {
+    pub sender: String,
+    pub subject: String,
+}
+
+/// One row of the live fact tail: the facts the pipeline has landed,
+/// oldest to newest.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FactTailDoc {
+    pub kind: String,
+    pub subject: String,
+    pub predicate: String,
+    pub value: String,
+}
+
 /// PipelineStatusDoc arrives FLATTENED: the pipeline state machine's
 /// fields sit next to schema_version/versions. Terminal ⟺ `!running`;
 /// success ⟺ `idle_done && last_error.is_none()`. `filing`,
-/// `embeddings`, `phase`, and `progress` are additive: JSON from CLI
-/// builds before each field decodes with defaults (zeros / null).
+/// `embeddings`, `phase`, `progress`, and the live-fact mirrors are
+/// additive: JSON from CLI builds before each field decodes with
+/// defaults (zeros / null).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineStatusDoc {
@@ -148,6 +169,13 @@ pub struct PipelineStatusDoc {
     /// future CLI phase must decode, not break the client.
     pub phase: Option<String>,
     pub progress: Option<PipelineProgressDoc>,
+    /// Live-fact mirrors the runner tees onto the run card: the
+    /// message under extraction, the matter it is being filed into,
+    /// and the facts landed so far (oldest to newest). JSON from CLI
+    /// builds before each field decodes with None / an empty vec.
+    pub current_email: Option<CurrentEmailDoc>,
+    pub current_matter: Option<String>,
+    pub facts_tail: Vec<FactTailDoc>,
 }
 
 impl PipelineStatusDoc {
@@ -375,12 +403,15 @@ mod tests {
         )
         .unwrap();
         assert!(doc.succeeded());
-        // Old-shape doc (pre filing/embeddings/phase/progress): every
-        // additive field decodes with defaults.
+        // Old-shape doc (pre filing/embeddings/phase/progress/live
+        // facts): every additive field decodes with defaults.
         assert_eq!(doc.filing, PipelineFilingDoc::default());
         assert_eq!(doc.embeddings, PipelineEmbeddingsDoc::default());
         assert_eq!(doc.phase, None);
         assert_eq!(doc.progress, None);
+        assert_eq!(doc.current_email, None);
+        assert_eq!(doc.current_matter, None);
+        assert!(doc.facts_tail.is_empty());
         let failed: PipelineStatusDoc = serde_json::from_str(
             r#"{"schema_version":1,"versions":{},
                 "running":false,"processed":0,"extracted":0,"terminal_failed":0,"retryable":7,
@@ -399,7 +430,11 @@ mod tests {
                 "filing":{"filed":2,"tags_only":7,"pending":5,"failed":0},
                 "embeddings":{"embedded":700,"skipped_no_model":false,"elapsed_ms":9000},
                 "phase":"embedding",
-                "progress":{"done":700,"total":812,"rate_per_sec":28.4,"eta_ms":4000}}"#,
+                "progress":{"done":700,"total":812,"rate_per_sec":28.4,"eta_ms":4000},
+                "current_email":{"sender":"sarah@northlightstudio.example","subject":"Contract renewal"},
+                "current_matter":"Halcyon rebrand",
+                "facts_tail":[{"kind":"contact_name","subject":"sarah@northlightstudio.example","predicate":"display_name","value":"Sarah Chen"},
+                              {"kind":"deadline","subject":"sarah@northlightstudio.example","predicate":"deadline","value":"3 January 2024"}]}"#,
         )
         .unwrap();
         assert!(live.running);
@@ -416,7 +451,7 @@ mod tests {
         assert!(!live.embeddings.skipped_no_model);
         assert_eq!(live.embeddings.elapsed_ms, 9000);
         assert_eq!(live.phase.as_deref(), Some("embedding"));
-        let progress = live.progress.expect("progress decodes");
+        let progress = live.progress.as_ref().expect("progress decodes");
         assert_eq!((progress.done, progress.total), (700, 812));
         assert_eq!(progress.eta_ms, Some(4000));
         assert_eq!(progress.rate_per_sec, 28.4);
@@ -424,6 +459,21 @@ mod tests {
             progress.elapsed_ms, 0,
             "pre-elapsed progress JSON decodes with zero elapsed"
         );
+        assert_eq!(
+            live.current_email,
+            Some(CurrentEmailDoc {
+                sender: "sarah@northlightstudio.example".to_string(),
+                subject: "Contract renewal".to_string(),
+            })
+        );
+        assert_eq!(live.current_matter.as_deref(), Some("Halcyon rebrand"));
+        assert_eq!(live.facts_tail.len(), 2);
+        assert_eq!(live.facts_tail[0].kind, "contact_name");
+        assert_eq!(live.facts_tail[0].value, "Sarah Chen");
+        assert_eq!(live.facts_tail[1].value, "3 January 2024");
+        let round_trip: PipelineStatusDoc =
+            serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
+        assert_eq!(round_trip, live, "the new shape round-trips");
         let elapsed: PipelineProgressDoc = serde_json::from_str(
             r#"{"done":61,"total":149,"rate_per_sec":0.25,"elapsed_ms":12000,"eta_ms":240000}"#,
         )

@@ -15,12 +15,15 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::client::docs::{CurrentEmailDoc, FactTailDoc};
 use crate::client::session::POLL_INTERVAL;
 
 pub const RUN_CARD_SCHEMA: &str = "anymatter.eval.runcard";
 pub const RUN_CARD_VERSION: u32 = 1;
 /// The event-log tail the card keeps for a log-tail view.
 pub const EVENT_TAIL_LEN: usize = 8;
+/// The live fact tail the card mirrors from the pipeline poll.
+pub const FACT_TAIL_LEN: usize = 30;
 /// Reader-side staleness contract: a card whose alive_at is older
 /// than this belongs to a dead run.
 pub const ALIVE_STALE_AFTER_MS: u64 = 30_000;
@@ -72,6 +75,14 @@ impl CardOwner {
     }
 }
 
+/// The ask phase's in-flight question: set when a question starts,
+/// cleared when the phase ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunCardAsk {
+    pub qid: String,
+    pub question: String,
+}
+
 /// The card document. Field order in the JSON follows declaration
 /// order; the envelope leads so a reader can identify the file before
 /// reading further.
@@ -97,6 +108,18 @@ pub struct RunCardDoc {
     pub elapsed_ms: u64,
     /// The last [`EVENT_TAIL_LEN`] raw --json-events output lines.
     pub events: Vec<String>,
+    /// Live-fact mirrors from the latest pipeline_status poll.
+    #[serde(default)]
+    pub current_email: Option<CurrentEmailDoc>,
+    #[serde(default)]
+    pub current_matter: Option<String>,
+    /// The last [`FACT_TAIL_LEN`] facts the pipeline landed, oldest
+    /// to newest; the writer enforces the cap.
+    #[serde(default)]
+    pub facts_tail: Vec<FactTailDoc>,
+    /// The ask phase's in-flight question, or None outside the phase.
+    #[serde(default)]
+    pub ask: Option<RunCardAsk>,
 }
 
 /// The fields that change while the run lives; shared between the run
@@ -110,6 +133,10 @@ struct Live {
     total: u64,
     rate_per_sec: f64,
     eta_ms: Option<u64>,
+    current_email: Option<CurrentEmailDoc>,
+    current_matter: Option<String>,
+    facts_tail: Vec<FactTailDoc>,
+    ask: Option<RunCardAsk>,
     events: VecDeque<String>,
 }
 
@@ -135,6 +162,10 @@ impl Live {
             // elapsed, which would freeze the card at 0 for minutes.
             elapsed_ms: now_ms.saturating_sub(identity.started_at_unix_ms),
             events: self.events.iter().cloned().collect(),
+            current_email: self.current_email.clone(),
+            current_matter: self.current_matter.clone(),
+            facts_tail: self.facts_tail.clone(),
+            ask: self.ask.clone(),
         }
     }
 }
@@ -187,6 +218,38 @@ impl RunCardHandle {
             live.events.pop_front();
         }
         live.events.push_back(line.to_string());
+    }
+
+    /// One live-facts sample, verbatim from a pipeline_status poll.
+    /// The fact tail keeps at most the last [`FACT_TAIL_LEN`] rows,
+    /// oldest to newest.
+    pub fn set_pipeline_facts(
+        &self,
+        current_email: Option<CurrentEmailDoc>,
+        current_matter: Option<String>,
+        facts_tail: Vec<FactTailDoc>,
+    ) {
+        let mut live = self.locked();
+        live.current_email = current_email;
+        live.current_matter = current_matter;
+        let mut facts_tail = facts_tail;
+        if facts_tail.len() > FACT_TAIL_LEN {
+            facts_tail.drain(..facts_tail.len() - FACT_TAIL_LEN);
+        }
+        live.facts_tail = facts_tail;
+    }
+
+    /// Mark the ask phase's in-flight question.
+    pub fn set_ask(&self, qid: &str, question: &str) {
+        self.locked().ask = Some(RunCardAsk {
+            qid: qid.to_string(),
+            question: question.to_string(),
+        });
+    }
+
+    /// Clear the ask marker at the end of the ask phase.
+    pub fn clear_ask(&self) {
+        self.locked().ask = None;
     }
 
     fn locked(&self) -> std::sync::MutexGuard<'_, Live> {
@@ -458,6 +521,21 @@ mod tests {
             eta_ms: Some(90_000),
             elapsed_ms: 12_000,
             events: vec![r#"{"event":"run_start"}"#.to_string()],
+            current_email: Some(CurrentEmailDoc {
+                sender: "sarah@northlightstudio.example".to_string(),
+                subject: "Contract renewal".to_string(),
+            }),
+            current_matter: Some("Halcyon rebrand".to_string()),
+            facts_tail: vec![FactTailDoc {
+                kind: "contact_name".to_string(),
+                subject: "sarah@northlightstudio.example".to_string(),
+                predicate: "display_name".to_string(),
+                value: "Sarah Chen".to_string(),
+            }],
+            ask: Some(RunCardAsk {
+                qid: "Q05".to_string(),
+                question: "When is the Halcyon deadline?".to_string(),
+            }),
         }
     }
 
@@ -475,7 +553,11 @@ mod tests {
               \"alive_at_unix_ms\":1760000000500,\"repeats\":3,\"repeat\":2,\
               \"phase\":\"extracting\",\"done\":34,\"total\":149,\
               \"rate_per_sec\":2.1,\"eta_ms\":90000,\"elapsed_ms\":12000,\
-              \"events\":[\"{\\\"event\\\":\\\"run_start\\\"}\"]}"
+              \"events\":[\"{\\\"event\\\":\\\"run_start\\\"}\"],\
+              \"current_email\":{\"sender\":\"sarah@northlightstudio.example\",\"subject\":\"Contract renewal\"},\
+              \"current_matter\":\"Halcyon rebrand\",\
+              \"facts_tail\":[{\"kind\":\"contact_name\",\"subject\":\"sarah@northlightstudio.example\",\"predicate\":\"display_name\",\"value\":\"Sarah Chen\"}],\
+              \"ask\":{\"qid\":\"Q05\",\"question\":\"When is the Halcyon deadline?\"}}"
         );
     }
 
@@ -695,6 +777,108 @@ mod tests {
         let stored = read_card(&card_path(&runs, "run-5")).unwrap();
         let expected: Vec<String> = (2..10).map(|index| format!("line-{index}")).collect();
         assert_eq!(stored.events, expected);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Cards written before the live-fact fields existed decode with
+    /// the additive defaults, so a reader watching an older card
+    /// never breaks.
+    #[test]
+    fn old_shape_card_decodes_with_default_live_facts() {
+        let old: RunCardDoc = serde_json::from_str(
+            r#"{"schema":"anymatter.eval.runcard","v":1,"run_id":"run-1",
+                "scenario":"s","owner":"gui","started_at_unix_ms":1,
+                "alive_at_unix_ms":2,"repeats":1,"repeat":1,
+                "phase":"extracting","done":0,"total":0,"rate_per_sec":0.0,
+                "eta_ms":null,"elapsed_ms":0,"events":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.current_email, None);
+        assert_eq!(old.current_matter, None);
+        assert!(old.facts_tail.is_empty());
+        assert_eq!(old.ask, None);
+    }
+
+    /// The writer caps the fact tail at the last thirty rows, oldest
+    /// to newest — the same keep-last rule as the event tail.
+    #[tokio::test]
+    async fn fact_tail_caps_at_the_last_thirty_rows() {
+        let dir = fresh_dir("fact-tail");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-11", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-11");
+        let fact = |kind: String| FactTailDoc {
+            kind,
+            subject: "sarah@northlightstudio.example".to_string(),
+            predicate: "display_name".to_string(),
+            value: "Sarah Chen".to_string(),
+        };
+        card.handle().set_pipeline_facts(
+            None,
+            None,
+            (0..35).map(|index| fact(format!("k{index}"))).collect(),
+        );
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.facts_tail.len(), FACT_TAIL_LEN);
+        assert_eq!(
+            stored.facts_tail[0].kind, "k5",
+            "the oldest kept row survives the cap"
+        );
+        assert_eq!(stored.facts_tail[29].kind, "k34", "the newest row");
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The poll mirror and the ask marker ride the card through the
+    /// heartbeat: a sample lands verbatim, and clearing the ask at
+    /// the end of the phase leaves the facts mirrored.
+    #[tokio::test]
+    async fn live_facts_and_the_ask_marker_flow_through_the_card() {
+        let dir = fresh_dir("live-facts");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-12", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-12");
+        let email = CurrentEmailDoc {
+            sender: "sarah@northlightstudio.example".to_string(),
+            subject: "Contract renewal".to_string(),
+        };
+        let tail = vec![FactTailDoc {
+            kind: "contact_name".to_string(),
+            subject: "sarah@northlightstudio.example".to_string(),
+            predicate: "display_name".to_string(),
+            value: "Sarah Chen".to_string(),
+        }];
+        card.handle().set_pipeline_facts(
+            Some(email.clone()),
+            Some("Halcyon rebrand".to_string()),
+            tail,
+        );
+        card.handle()
+            .set_ask("Q05", "When is the Halcyon deadline?");
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.current_email, Some(email));
+        assert_eq!(stored.current_matter.as_deref(), Some("Halcyon rebrand"));
+        assert_eq!(stored.facts_tail.len(), 1);
+        assert_eq!(
+            stored.ask,
+            Some(RunCardAsk {
+                qid: "Q05".to_string(),
+                question: "When is the Halcyon deadline?".to_string(),
+            })
+        );
+
+        card.handle().clear_ask();
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.ask, None, "the ask marker clears");
+        assert_eq!(
+            stored.current_matter.as_deref(),
+            Some("Halcyon rebrand"),
+            "the mirrored facts survive the ask clear"
+        );
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }

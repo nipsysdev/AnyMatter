@@ -318,6 +318,101 @@ fn a_heartbeat_far_in_the_future_reads_as_dead() {
     );
 }
 
+#[test]
+fn a_card_with_current_work_and_facts_decodes_them() {
+    let dir = TempDir::new("live-facts");
+    let now = runcards::now_ms();
+    let card = json!({
+        "schema": CARD_SCHEMA,
+        "v": 1,
+        "run_id": "live",
+        "alive_at_unix_ms": now,
+        "current_email": { "sender": "ada@example.com", "subject": "kickoff" },
+        "current_matter": "Meridian Bank Migration",
+        "ask": { "qid": "Q07", "question": "who approved the transfer?" },
+        "facts_tail": [
+            {
+                "kind": "person",
+                "subject": "Ada Lovelace",
+                "predicate": "works_for",
+                "value": "Meridian Bank",
+            },
+            {
+                "kind": "money",
+                "subject": "E045",
+                "predicate": "amount",
+                "value": "$12,000",
+            },
+        ],
+    });
+    std::fs::write(dir.path.join("live.json"), card.to_string()).expect("card written");
+
+    let cards = read_cards(&dir.path, now);
+    let parsed: &RunCard = cards.first().expect("live-facts card parsed");
+    let email = parsed.current_email.as_ref().expect("current email");
+    assert_eq!(email.sender, "ada@example.com");
+    assert_eq!(email.subject, "kickoff");
+    assert_eq!(
+        parsed.current_matter.as_deref(),
+        Some("Meridian Bank Migration")
+    );
+    let ask = parsed.ask.as_ref().expect("ask");
+    assert_eq!(ask.qid, "Q07");
+    assert_eq!(ask.question, "who approved the transfer?");
+    assert_eq!(parsed.facts_tail.len(), 2);
+    assert_eq!(parsed.facts_tail[0].kind, "person");
+    assert_eq!(parsed.facts_tail[0].subject, "Ada Lovelace");
+    assert_eq!(parsed.facts_tail[0].predicate, "works_for");
+    assert_eq!(parsed.facts_tail[0].value, "Meridian Bank");
+    assert_eq!(parsed.facts_tail[1].value, "$12,000");
+}
+
+/// Whatever slipped under the size gate is bounded: the facts tail
+/// keeps only its newest rows and every string in the new fields is
+/// capped like the rest of the card.
+#[test]
+fn a_long_facts_tail_and_oversized_strings_are_bounded() {
+    let dir = TempDir::new("facts-tail");
+    let now = runcards::now_ms();
+    let mut facts: Vec<serde_json::Value> = (0..40)
+        .map(|index| {
+            json!({
+                "kind": "person",
+                "subject": format!("fact {index}"),
+                "predicate": "works_for",
+                "value": "Meridian Bank",
+            })
+        })
+        .collect();
+    facts[20]["value"] = json!("v".repeat(2 * 4096));
+    let card = json!({
+        "schema": CARD_SCHEMA,
+        "v": 1,
+        "run_id": "chatty",
+        "alive_at_unix_ms": now,
+        "current_matter": "m".repeat(2 * 4096),
+        "facts_tail": facts,
+    });
+    std::fs::write(dir.path.join("chatty.json"), card.to_string()).expect("card written");
+
+    let cards = read_cards(&dir.path, now);
+    let parsed: &RunCard = cards.first().expect("chatty card parsed");
+    assert_eq!(parsed.facts_tail.len(), 30);
+    assert_eq!(
+        parsed.facts_tail[0].subject, "fact 10",
+        "the newest rows survive"
+    );
+    assert_eq!(parsed.facts_tail[29].subject, "fact 39");
+    let bounded = parsed
+        .facts_tail
+        .iter()
+        .find(|fact| fact.subject == "fact 20")
+        .expect("kept fact row");
+    assert_eq!(bounded.value.len(), 4096);
+    let matter = parsed.current_matter.as_deref().expect("matter");
+    assert_eq!(matter.len(), 4096);
+}
+
 fn set_modified(path: &Path, time: SystemTime) {
     let file = std::fs::File::options()
         .write(true)

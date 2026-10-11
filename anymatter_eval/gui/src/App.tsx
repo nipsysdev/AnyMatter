@@ -45,6 +45,7 @@ import {
   $liveRun,
   type LiveRunState,
 } from "./modules/runs/live";
+import { nowLine } from "./modules/runs/nowLine";
 import { $refreshing, refreshAllData } from "./modules/data/refresh";
 
 const NAV: { label: string; icon: typeof LayoutDashboard; page: Page }[] = [
@@ -277,6 +278,7 @@ function RunControl({
   const shown = displayCard(live);
   if (shown !== null) {
     const { kind, card } = shown;
+    const line = nowLine(card);
     return (
       <div className="flex items-center gap-3 text-xs text-neutral-500">
         <span className="max-w-52 truncate font-medium text-neutral-700 dark:text-neutral-300">
@@ -288,6 +290,11 @@ function RunControl({
           {card.phase}
           {card.total > 0 && ` · ${String(card.done)}/${String(card.total)}`}
         </span>
+        {line !== null && (
+          <span className="max-w-56 truncate">
+            {`${line.verb} · ${line.text}`}
+          </span>
+        )}
         <OwnerPill card={card} />
         {kind === "owned" && (
           <Button size="sm" variant="destructive" onClick={onStop}>

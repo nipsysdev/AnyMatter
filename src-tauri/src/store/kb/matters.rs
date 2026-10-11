@@ -274,6 +274,17 @@ pub(crate) fn rename_matter(
     tx.commit()
 }
 
+/// A matter's display name by entity id — the status payload's
+/// current-matter lookup. Absent for an unknown id.
+pub(crate) fn matter_name(conn: &Connection, matter_id: i64) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT name FROM matters WHERE entity_id = ?1",
+        params![matter_id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
 /// Set the current status: a `matter_update` event for the ledger plus
 /// an authored `matter_status_events` row — the status column is the
 /// derived view of that log, so rebuilds reproduce the same value.
