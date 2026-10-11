@@ -258,14 +258,21 @@ describe("Launch", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a whole-run step bar across repeats alongside the phase bar", async () => {
+  it("orders the header, whole-run bar, step bar, and caption on the card", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
 
     act(() => {
       ingestCards([
-        card({ repeats: 3, repeat: 2, phase: "ask", done: 2, total: 10 }),
+        card({
+          repeats: 3,
+          repeat: 2,
+          phase: "ask",
+          done: 2,
+          total: 10,
+          eta_ms: 4_500_000,
+        }),
       ]);
     });
 
@@ -276,14 +283,22 @@ describe("Launch", () => {
     });
     expect(whole).toHaveAttribute("aria-valuenow", "60");
     expect(
-      screen.getByText(/whole run — step 4 of 4 · ask · 60%/),
-    ).toBeInTheDocument();
-    expect(
       screen.getByRole("progressbar", { name: "ask phase" }),
+    ).toBeInTheDocument();
+    // The header carries position and elapsed time; nothing names the
+    // whole-run bar.
+    expect(
+      screen.getByText("repeat 2 of 3 · step 4 of 4 · running for 15min"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/whole run/)).not.toBeInTheDocument();
+    // The caption reads the step bar's own percent, with the rate and
+    // an hour-scale ETA.
+    expect(
+      screen.getByText("ask · 20% · 5/s · ETA 1:15:00"),
     ).toBeInTheDocument();
   });
 
-  it("renders the whole-run step bar for a single-repeat run mid-pipeline", async () => {
+  it("renders the header and caption for a single-repeat run mid-pipeline", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -295,16 +310,19 @@ describe("Launch", () => {
     });
 
     // Filing is step 2 of 4, 1/5 through: (1 + 0.2) / 4 = 30% of a
-    // single-repeat run.
+    // single-repeat run, so no repeat prefix on the header.
     const whole = await screen.findByRole("progressbar", {
       name: "whole run",
     });
     expect(whole).toHaveAttribute("aria-valuenow", "30");
     expect(
-      screen.getByText(/whole run — step 2 of 4 · filing · 30%/),
+      screen.getByText("step 2 of 4 · running for 15min"),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("progressbar", { name: "filing phase" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("filing · 20% · 5/s · ETA 2:05"),
     ).toBeInTheDocument();
   });
 
@@ -315,19 +333,31 @@ describe("Launch", () => {
 
     act(() => {
       ingestCards([
-        card({ repeats: 3, repeat: 2, phase: "starting", done: 50, total: 100 }),
+        card({
+          repeats: 3,
+          repeat: 2,
+          phase: "starting",
+          done: 50,
+          total: 100,
+          elapsed_ms: 3_900_000,
+        }),
       ]);
     });
 
     // The card's pre-tick token claims no step position: the old
-    // repeat-based fraction (1 + 0.5) / 3 = 50% stands in, unlabeled
-    // as a step.
+    // repeat-based fraction (1 + 0.5) / 3 = 50% stands in, the header
+    // drops the step part, and an hour of running reads in hours.
     const whole = await screen.findByRole("progressbar", {
       name: "whole run",
     });
     expect(whole).toHaveAttribute("aria-valuenow", "50");
-    expect(screen.getByText(/whole run · 50%/)).toBeInTheDocument();
+    expect(
+      screen.getByText("repeat 2 of 3 · running for 1h 05min"),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/step \d of \d/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("starting · 50% · 5/s · ETA 2:05"),
+    ).toBeInTheDocument();
   });
 
   it("recovers the live run from the card list on mount", async () => {
@@ -338,7 +368,9 @@ describe("Launch", () => {
     });
 
     expect(await screen.findByText(/running for/)).toBeInTheDocument();
-    expect(screen.getByText(/repeat 1\/3 · extracting/)).toBeInTheDocument();
+    expect(
+      screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(engine.started).toEqual([]);
@@ -390,10 +422,12 @@ describe("Launch", () => {
       ingestCards([card({ events: tail(10) })]);
     });
 
-    expect(screen.getByText(/repeat 1\/3 · extracting/)).toBeInTheDocument();
-    expect(screen.getByText("5/s")).toBeInTheDocument();
-    expect(screen.getByText(/running for 15 min/)).toBeInTheDocument();
-    expect(screen.getByText(/extracting · 40\/151 · ETA 2:05/)).toBeInTheDocument();
+    expect(
+      screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("extracting · 26% · 5/s · ETA 2:05"),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText("generate 100/151"),
     ).not.toBeInTheDocument();
@@ -416,7 +450,9 @@ describe("Launch", () => {
     });
 
     expect(screen.getByText(/started from terminal/)).toBeInTheDocument();
-    expect(screen.getByText(/repeat 1\/3 · extracting/)).toBeInTheDocument();
+    expect(
+      screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
+    ).toBeInTheDocument();
     expect(screen.getByText("generate 102/151")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(
@@ -493,7 +529,7 @@ describe("Launch", () => {
     });
 
     expect(await screen.findByText(/running for/)).toBeInTheDocument();
-    expect(screen.queryByText(/repeat \d\/\d/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/repeat \d of \d/)).not.toBeInTheDocument();
   });
 
   it("reports each owned end: finished, stopped, and failed", async () => {

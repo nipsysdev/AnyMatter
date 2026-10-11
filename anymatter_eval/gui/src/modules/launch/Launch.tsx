@@ -265,15 +265,7 @@ function RunningCardView({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{card.scenario}</span>
-        <span className="text-neutral-500">
-          {card.repeats > 1 &&
-            `repeat ${String(card.repeat)}/${String(card.repeats)} · `}
-          {card.phase}
-        </span>
-        {rate && <span className="text-neutral-500">{rate}</span>}
-        <span className="text-neutral-500">
-          running for {elapsedLabel(card.elapsed_ms)}
-        </span>
+        <span className="text-neutral-500">{headerLine(card)}</span>
       </div>
       {failedRepeats.length > 0 && (
         <p className="text-sm text-red-600">
@@ -287,21 +279,15 @@ function RunningCardView({
           started from {card.owner} — watch only
         </p>
       )}
+      <Progress value={whole} aria-label="whole run" />
       {pct !== null && (
         <div className="flex flex-col gap-1">
           <Progress value={pct} aria-label={`${card.phase} phase`} />
           <p className="text-xs text-neutral-500">
-            {card.phase} · {String(card.done)}/{String(card.total)}
-            {eta !== null && ` · ETA ${formatEta(eta)}`}
+            {stepCaption(card.phase, pct, rate, eta)}
           </p>
         </div>
       )}
-      <div className="flex flex-col gap-1">
-        <Progress value={whole.percent} aria-label="whole run" />
-        <p className="text-xs text-neutral-500">
-          {wholeRunLabel(whole.step, card.phase, whole.percent)}
-        </p>
-      </div>
       <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
         {card.events.slice(-8).map((line, index) => (
           <p key={index}>{eventLogLine(line)}</p>
@@ -692,7 +678,7 @@ const RUN_STEPS: readonly string[] = [
 /// A phase outside [`RUN_STEPS`] (the card's pre-tick "starting", a
 /// future token) falls back to the repeat-based fraction so the bar
 /// neither lies nor vanishes. Card repeats are 1-based.
-function wholeRunProgress(card: RunCard): { step: number | null; percent: number } {
+function wholeRunProgress(card: RunCard): number {
   const stepFraction = card.total > 0 ? card.done / card.total : 0;
   const stepIndex = RUN_STEPS.indexOf(card.phase);
   const withinRun =
@@ -700,36 +686,61 @@ function wholeRunProgress(card: RunCard): { step: number | null; percent: number
       ? (stepIndex + stepFraction) / RUN_STEPS.length
       : stepFraction;
   const overall = (card.repeat - 1 + withinRun) / card.repeats;
-  return {
-    step: stepIndex >= 0 ? stepIndex : null,
-    percent: Math.min(1, Math.max(0, overall)) * 100,
-  };
+  return Math.min(1, Math.max(0, overall)) * 100;
 }
 
-/// The bar's caption: a known step names its position and phase, an
-/// unknown one stays at the plain whole-run line.
-function wholeRunLabel(
-  step: number | null,
+/// The header line beside the scenario id: the run's step position
+/// and live elapsed time, with the repeat position when the run has
+/// more than one repeat. A phase outside [`RUN_STEPS`] claims no
+/// step, leaving just the elapsed time.
+function headerLine(card: RunCard): string {
+  const parts: string[] = [];
+  if (card.repeats > 1) {
+    parts.push(`repeat ${String(card.repeat)} of ${String(card.repeats)}`);
+  }
+  const stepIndex = RUN_STEPS.indexOf(card.phase);
+  if (stepIndex >= 0) {
+    parts.push(
+      `step ${String(stepIndex + 1)} of ${String(RUN_STEPS.length)}`,
+    );
+  }
+  parts.push(`running for ${elapsedLabel(card.elapsed_ms)}`);
+  return parts.join(" · ");
+}
+
+/// The caption under the step bar: phase, the step bar's own
+/// percent, then the live rate and ETA when the card carries them.
+function stepCaption(
   phase: string,
-  percent: number,
+  stepPercent: number,
+  rate: string | null,
+  etaMs: number | null,
 ): string {
-  const pct = `${String(Math.round(percent))}%`;
-  if (step === null) return `whole run · ${pct}`;
-  return `whole run — step ${String(step + 1)} of ${String(RUN_STEPS.length)} · ${phase} · ${pct}`;
+  const parts = [`${phase} · ${String(Math.round(stepPercent))}%`];
+  if (rate !== null) parts.push(rate);
+  if (etaMs !== null) parts.push(`ETA ${formatEta(etaMs)}`);
+  return parts.join(" · ");
 }
 
+/// ETA reads as m:ss below an hour and h:mm:ss from an hour up, so
+/// the hour form keeps its seconds.
 function formatEta(etaMs: number): string {
   const totalSeconds = Math.round(etaMs / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   return hours > 0
-    ? `${String(hours)}:${String(minutes).padStart(2, "0")}`
+    ? `${String(hours)}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
     : `${String(minutes)}:${String(seconds).padStart(2, "0")}`;
 }
 
+/// Elapsed time reads compactly: `25min` below an hour, `1h 05min`
+/// from an hour up.
 function elapsedLabel(elapsedMs: number): string {
-  return `${String(Math.max(1, Math.round(elapsedMs / 60000)))} min`;
+  const minutes = Math.max(1, Math.round(elapsedMs / 60000));
+  if (minutes < 60) return `${String(minutes)}min`;
+  const hours = Math.floor(minutes / 60);
+  return `${String(hours)}h ${String(minutes % 60).padStart(2, "0")}min`;
 }
 
 function formatClock(unixMs: number): string {
