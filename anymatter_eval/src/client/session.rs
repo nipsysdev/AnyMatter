@@ -67,6 +67,12 @@ pub struct StderrTail {
 }
 
 impl StderrTail {
+    /// The last `n` whole lines, oldest first.
+    pub fn recent(&self, n: usize) -> Vec<&str> {
+        let skip = self.lines.len().saturating_sub(n);
+        self.lines.iter().skip(skip).map(String::as_str).collect()
+    }
+
     fn push(&mut self, line: String) {
         self.bytes += line.len() + 1;
         self.lines.push_back(line);

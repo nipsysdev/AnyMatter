@@ -368,6 +368,18 @@ fn tables_carry_the_world() {
         vec!["0=date=2025-03-20", "1=date=2025-03-27"]
     );
 
+    // One fact_gold row per (email, value_ref): the fixture's only
+    // value_ref is E002's T001/deadline@1, resolved to the value
+    // table's exact-position entry.
+    assert_eq!(
+        col(
+            &conn,
+            "SELECT email_id || '/' || thread_id || '/' || position || '/' || key
+                 || '/' || kind || '/' || value FROM fact_gold ORDER BY rowid"
+        ),
+        vec!["E002/T001/1/deadline/date/2025-03-27"]
+    );
+
     let (rule, tie): (String, Option<String>) = conn
         .query_row(
             "SELECT lookup_rule, tie_break FROM queries WHERE id = 'Q01'",
@@ -393,7 +405,7 @@ fn tables_carry_the_world() {
 
     for (key, want) in [
         ("scenario_id", "minimal-fixture"),
-        ("schema_version", "4"),
+        ("schema_version", "5"),
         ("generator", "anymatter_eval render"),
         ("realifier_severity", "nominal"),
         ("bodies_vintage", "2"),
@@ -405,7 +417,7 @@ fn tables_carry_the_world() {
     assert_eq!(hash.len(), 16, "world_hash is 16 hex digits: {hash}");
     assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
 
-    assert_eq!(scalar(&conn, "PRAGMA user_version"), 4);
+    assert_eq!(scalar(&conn, "PRAGMA user_version"), 5);
 
     assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
     assert!(!PathBuf::from(format!("{}-shm", db.display())).exists());
@@ -1139,6 +1151,7 @@ fn rewriting_the_same_world_is_deterministic() {
         "traps",
         "email_mentions",
         "value_tables",
+        "fact_gold",
         "queries",
         "answers",
         "meta",

@@ -12,6 +12,9 @@ pub struct Versions {
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
     pub mirror_derivation_version: u64,
+    /// Stamp of the typed-facts sweep; payloads from CLI builds
+    /// before the field decode with 0.
+    pub typed_facts: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +205,11 @@ pub struct FactLabel {
     pub message_id: Option<i64>,
     pub evidence: Option<serde_json::Value>,
     pub created_at_unix_ms: i64,
+    /// Additive typed payloads (deadline → ISO date, amount →
+    /// canonical decimal text); payloads from CLI builds before the
+    /// fields decode with None.
+    pub value_date: Option<String>,
+    pub value_number: Option<String>,
 }
 
 /// One KB person-book entry, mirrored for evidence preservation (the
@@ -561,6 +569,66 @@ mod tests {
             old.messages[0].gesture, None,
             "pre-gesture payloads decode with gesture None"
         );
+    }
+
+    /// Typed facts decode additively: value_date/value_number ride
+    /// through for fact grading, and payloads predating the fields
+    /// decode with None.
+    #[test]
+    fn labels_doc_decodes_typed_facts_additively() {
+        let doc: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "versions":{"extraction_version":3,"layer0_version":1,
+                            "bodies_derivation_version":4,"mirror_derivation_version":1,
+                            "typed_facts":1},
+                "messages":[],
+                "conversations":[],
+                "facts":[{ "kind":"deadline","subject":"a@b.example","predicate":"deadline",
+                           "value":"3 January 2024","status":"auto_accepted","source":"model",
+                           "model_id":"m","extraction_version":3,"message_id":-1,
+                           "evidence":[{"message_id":-1,"span":"by 3 January 2024"}],
+                           "created_at_unix_ms":9,
+                           "value_date":"2024-01-03"},
+                          { "kind":"amount","subject":"a@b.example","predicate":"balance",
+                            "value":"490","status":"candidate","source":"model",
+                            "model_id":"m","extraction_version":3,"message_id":-2,
+                            "evidence":null,"created_at_unix_ms":9,
+                            "value_number":"490"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(doc.versions.typed_facts, 1);
+        assert_eq!(
+            doc.facts[0].value_date.as_deref(),
+            Some("2024-01-03"),
+            "the ISO payload rides through"
+        );
+        assert_eq!(doc.facts[0].value_number, None);
+        assert_eq!(
+            doc.facts[1].value_number.as_deref(),
+            Some("490"),
+            "the canonical decimal rides through"
+        );
+        assert_eq!(doc.facts[1].value_date, None);
+
+        let old: LabelsDoc = serde_json::from_str(
+            r#"{"schema_version":1,
+                "versions":{"extraction_version":3},
+                "messages":[],"conversations":[],
+                "facts":[{ "kind":"deadline","subject":"a@b.example","predicate":"deadline",
+                           "value":"3 January 2024","status":"candidate","source":"model",
+                           "model_id":"m","extraction_version":3,"message_id":-1,
+                           "evidence":null,"created_at_unix_ms":9}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old.versions.typed_facts, 0,
+            "pre-stamp payloads decode with 0"
+        );
+        assert_eq!(
+            old.facts[0].value_date, None,
+            "pre-typed payloads decode with None"
+        );
+        assert_eq!(old.facts[0].value_number, None);
     }
 
     #[test]

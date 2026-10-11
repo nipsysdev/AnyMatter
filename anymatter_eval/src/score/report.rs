@@ -5,8 +5,8 @@
 //! no I/O.
 
 use crate::score::dims::{
-    AskLine, Card, ClassificationLine, ExtractionLine, MattersLine, ResolutionLine, ThreadingLine,
-    TrustLine,
+    AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine, ResolutionLine,
+    ThreadingLine, TrustLine,
 };
 
 const EM_DASH: &str = "—";
@@ -196,6 +196,12 @@ fn dimension_rows(cards: &[Card]) -> String {
     for ((spec, body), suffix) in dims.iter().zip(bodies).zip(suffixes) {
         push_row(&mut out, &format!("{}:", spec.label), &body, &suffix);
     }
+    push_row(
+        &mut out,
+        "Typed facts:",
+        &facts_body(&card.facts),
+        &repeat_suffix(cards, None),
+    );
     push_row(
         &mut out,
         "Capability coverage:",
@@ -401,6 +407,53 @@ fn display_cap(names: &[String]) -> String {
     }
 }
 
+/// The typed-fact agreement row: aggregate recall/exact/evidence over
+/// every graded gold row, the extraneous diagnostic count, and one
+/// continuation line per kind with its failure buckets. Dashed when
+/// the manifest carries no fact gold.
+fn facts_body(line: &FactsLine) -> String {
+    if line.dash {
+        return format!("{EM_DASH} (manifest carries no fact gold)");
+    }
+    let mut out = String::new();
+    if let Some(error) = &line.grading_error {
+        out.push_str(&format!("GRADING ERROR — {error}\n"));
+    }
+    let kinds = [
+        ("deadline", &line.deadline),
+        ("amount", &line.amount),
+        ("promise", &line.promise),
+        ("status", &line.status),
+    ];
+    let gold: usize = kinds.iter().map(|(_, kind)| kind.gold).sum();
+    let recall: usize = kinds.iter().map(|(_, kind)| kind.recall_hits).sum();
+    let exact: usize = kinds.iter().map(|(_, kind)| kind.exact_value).sum();
+    let evidence: usize = kinds.iter().map(|(_, kind)| kind.evidence_ok).sum();
+    out.push_str(&format!(
+        "recall {recall}/{gold} · exact {exact}/{gold} · evidence {evidence}/{gold} · \
+         extraneous {} (diagnostic)",
+        line.extraneous
+    ));
+    for (name, kind) in kinds {
+        out.push_str(&format!(
+            "\n{:width$}{name}: recall {}/{} · exact {}/{} · evidence {}/{} · \
+             structure {} · value {} · evidence-miss {}",
+            "",
+            kind.recall_hits,
+            kind.gold,
+            kind.exact_value,
+            kind.gold,
+            kind.evidence_ok,
+            kind.gold,
+            kind.structure,
+            kind.value_miss,
+            kind.evidence_miss,
+            width = LABEL_WIDTH
+        ));
+    }
+    out
+}
+
 fn trust_body(line: &TrustLine) -> String {
     let total = line.trap_inventions + line.missed_refusals + line.false_merges;
     format!(
@@ -461,7 +514,9 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::score::dims::{ListDiagnostic, RecordedAsk, SurfaceRecall, ValueDiagnostic};
+    use crate::score::dims::{
+        facts_perfect, FactKindLine, ListDiagnostic, RecordedAsk, SurfaceRecall, ValueDiagnostic,
+    };
 
     fn row_str(label: &str, rest: &str) -> String {
         format!("{label:<width$}{rest}", width = LABEL_WIDTH)
@@ -558,6 +613,37 @@ mod tests {
                 missed_refusals: 0,
                 false_merges: 0,
             },
+            facts: FactsLine {
+                deadline: FactKindLine {
+                    gold: 2,
+                    recall_hits: 2,
+                    exact_value: 2,
+                    evidence_ok: 2,
+                    ..FactKindLine::default()
+                },
+                amount: FactKindLine {
+                    gold: 1,
+                    recall_hits: 1,
+                    exact_value: 1,
+                    evidence_ok: 1,
+                    ..FactKindLine::default()
+                },
+                promise: FactKindLine {
+                    gold: 1,
+                    recall_hits: 1,
+                    exact_value: 1,
+                    evidence_ok: 1,
+                    ..FactKindLine::default()
+                },
+                status: FactKindLine {
+                    gold: 1,
+                    recall_hits: 1,
+                    exact_value: 1,
+                    evidence_ok: 1,
+                    ..FactKindLine::default()
+                },
+                ..FactsLine::default()
+            },
         }
     }
 
@@ -619,6 +705,40 @@ mod tests {
                 missed_refusals: 1,
                 false_merges: 1,
             },
+            facts: FactsLine {
+                deadline: FactKindLine {
+                    gold: 2,
+                    recall_hits: 1,
+                    exact_value: 0,
+                    structure: 1,
+                    value_miss: 0,
+                    evidence_miss: 0,
+                    evidence_ok: 0,
+                    recall_miss: 1,
+                },
+                amount: FactKindLine {
+                    gold: 1,
+                    recall_hits: 1,
+                    exact_value: 0,
+                    value_miss: 1,
+                    ..FactKindLine::default()
+                },
+                promise: FactKindLine {
+                    gold: 1,
+                    recall_hits: 1,
+                    exact_value: 1,
+                    evidence_ok: 0,
+                    evidence_miss: 1,
+                    ..FactKindLine::default()
+                },
+                status: FactKindLine {
+                    gold: 1,
+                    recall_miss: 1,
+                    ..FactKindLine::default()
+                },
+                extraneous: 3,
+                ..FactsLine::default()
+            },
         }
     }
 
@@ -679,6 +799,83 @@ mod tests {
                  · false merges 0 [confidentiality incidents]"
             )
         )));
+    }
+
+    /// The typed-facts card row: aggregate headline plus one
+    /// continuation line per kind, printed before Capability coverage.
+    #[test]
+    fn typed_facts_row_prints_headline_and_per_kind_lines() {
+        let out = render(&input(vec![perfect_card()]));
+        assert!(out.contains(&row_str(
+            "Typed facts:",
+            "recall 5/5 · exact 5/5 · evidence 5/5 · extraneous 0 (diagnostic)"
+        )));
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}deadline: recall 2/2 · exact 2/2 · evidence 2/2 · \
+             structure 0 · value 0 · evidence-miss 0"
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}amount: recall 1/1 · exact 1/1 · evidence 1/1 · \
+             structure 0 · value 0 · evidence-miss 0"
+        )));
+        assert!(
+            out.find("Typed facts:").unwrap() < out.find("Capability coverage:").unwrap(),
+            "the facts row precedes Capability coverage"
+        );
+    }
+
+    /// A manifest without fact gold dashes the row — old manifests
+    /// keep scoring unchanged.
+    #[test]
+    fn typed_facts_row_dashes_without_gold() {
+        let mut card = perfect_card();
+        card.facts = FactsLine {
+            dash: true,
+            ..FactsLine::default()
+        };
+        let out = render(&input(vec![card]));
+        assert!(out.contains(&row_str(
+            "Typed facts:",
+            &format!("{EM_DASH} (manifest carries no fact gold)")
+        )));
+    }
+
+    /// The failure buckets surface per kind: structure/value/
+    /// evidence-miss/absent counts beside the headline ratios.
+    #[test]
+    fn typed_facts_row_shows_failure_buckets() {
+        let out = render(&input(vec![degraded_card()]));
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&row_str(
+            "Typed facts:",
+            "recall 3/5 · exact 1/5 · evidence 0/5 · extraneous 3 (diagnostic)"
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}deadline: recall 1/2 · exact 0/2 · evidence 0/2 · \
+             structure 1 · value 0 · evidence-miss 0"
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}promise: recall 1/1 · exact 1/1 · evidence 0/1 · \
+             structure 0 · value 0 · evidence-miss 1"
+        )));
+    }
+
+    /// A set grading error blocks facts_perfect even on an otherwise
+    /// perfect line and renders as its own GRADING ERROR line: a
+    /// card that could not grade as specified can never look healthy.
+    #[test]
+    fn grading_error_blocks_perfect_and_renders_the_error_line() {
+        let mut card = perfect_card();
+        card.facts.grading_error = Some(
+            "gold row e1/deadline/1 has no corpus body — the evidence audit cannot run".to_string(),
+        );
+        assert!(!facts_perfect(&card.facts));
+        let out = render(&input(vec![card]));
+        assert!(out.contains(
+            "GRADING ERROR — gold row e1/deadline/1 has no corpus body — the evidence audit \
+             cannot run"
+        ));
     }
 
     #[test]

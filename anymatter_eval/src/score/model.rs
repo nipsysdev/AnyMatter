@@ -2,7 +2,7 @@
 //! is true, normalized so every dimension scorer is a pure function over
 //! these types. Adapters produce them; nothing here touches I/O.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// The three yes/no flags graded alongside email classification. They are
 /// trust-signal decisions, not peer classes.
@@ -96,6 +96,22 @@ pub struct PredictedAsk {
     pub form: Option<AskForm>,
 }
 
+/// One typed fact the pipeline stored, mirrored off a FactLabel of the
+/// four graded kinds. Every supersession status counts as stored
+/// (history rows are real stored facts; latest-wins is app-side read
+/// logic, not graded here) — the adapter keeps them all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PredictedFact {
+    /// The bare RFC Message-ID of the message the fact is bound to.
+    pub message: String,
+    pub kind: String,
+    pub value: String,
+    pub value_date: Option<String>,
+    pub value_number: Option<String>,
+    /// The verbatim spans the fact claims as evidence.
+    pub evidence: Vec<String>,
+}
+
 /// Predicted matter membership once the pipeline emits matters; None until
 /// then, which is the card's dash.
 #[derive(Debug, Clone)]
@@ -120,6 +136,7 @@ pub struct Predictions {
     pub matters: Option<Vec<PredictedMatter>>,
     pub resolutions: Option<Vec<PredictedResolution>>,
     pub asks: Vec<PredictedAsk>,
+    pub facts: Vec<PredictedFact>,
 }
 
 /// One ground-truth email.
@@ -326,6 +343,34 @@ pub struct Truth {
     pub matters: Vec<TruthMatter>,
     pub entities: Vec<TruthEntity>,
     pub queries: Vec<TruthQuery>,
+    pub fact_gold: FactGold,
+}
+
+/// Gold typed facts from the manifest's `fact_gold` table plus the
+/// corpus bodies the evidence audit reads. Empty rows = no fact gold
+/// (a manifest predating the table, or a world with none) — the facts
+/// card dashes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FactGold {
+    pub rows: Vec<TruthFactGold>,
+    /// Email id → composed body text, joined from corpus.mbox and
+    /// sent.mbox beside the manifest. Emails absent from both mboxes
+    /// carry no entry; the evidence audit passes vacuously there.
+    pub bodies: BTreeMap<String, String>,
+}
+
+/// One gold fact row: the value-table statement an email's value_ref
+/// pins, keyed to the corpus email. `kind` is the mapped app kind; None
+/// for gold keys with no app-kind mapping (e.g. account) — rendered
+/// into the manifest, skipped at grading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TruthFactGold {
+    pub email_id: String,
+    pub thread_id: String,
+    pub position: usize,
+    pub key: String,
+    pub kind: Option<String>,
+    pub gold: TypedGold,
 }
 
 /// Name normalization shared by both sides of mention matching: trim,

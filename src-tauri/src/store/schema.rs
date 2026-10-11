@@ -826,6 +826,17 @@ CREATE TABLE occasion_pair_suppressions (
 );
 "#,
     ),
+    M::up(
+        r#"
+-- Typed facts: value_date carries the ISO date a deadline/promise
+-- resolves to, value_number the canonical decimal text of an amount;
+-- both NULL for text-only facts. typed_facts_version stamps the
+-- per-message typed-facts sweep (same shape as body_version).
+ALTER TABLE facts ADD COLUMN value_date TEXT;
+ALTER TABLE facts ADD COLUMN value_number TEXT;
+ALTER TABLE messages ADD COLUMN typed_facts_version INTEGER;
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -1149,7 +1160,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 26);
+        assert_eq!(user_version(&conn), 27);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2614,7 +2625,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 26);
+        assert_eq!(user_version(&reopened), 27);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
@@ -3021,6 +3032,79 @@ mod tests {
                 [],
             )
             .is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v27 adds the typed-fact columns: facts gains value_date and
+    /// value_number (NULL on pre-existing rows), messages gains
+    /// typed_facts_version, and both pre-upgrade rows survive the
+    /// ALTERs untouched.
+    #[test]
+    fn v27_upgrade_adds_typed_fact_columns() {
+        let dir = scratch("v27-upgrade-typed-facts");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 26).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+              VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender)
+              VALUES (10, 1, 1001, 'typed facts row', 'a@example.test')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, created_at_unix_ms)
+              VALUES ('role', 'alice@example.test', 'project_role', 'lead',
+                      'auto_accepted', 'model', 0, 1)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 27).unwrap();
+        assert_eq!(user_version(&conn), 27);
+
+        let facts_columns = columns_of(&conn, "facts");
+        let trailing: Vec<String> = facts_columns[facts_columns.len() - 2..].to_vec();
+        assert_eq!(trailing, vec!["value_date", "value_number"]);
+        assert_eq!(
+            columns_of(&conn, "messages").last(),
+            Some(&"typed_facts_version".to_string())
+        );
+
+        let (value_date, value_number): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT value_date, value_number FROM facts WHERE kind = 'role'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(value_date, None);
+        assert_eq!(value_number, None);
+        let typed_facts_version: Option<i64> = conn
+            .query_row(
+                "SELECT typed_facts_version FROM messages WHERE mail_rowid = 10",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(typed_facts_version, None);
+
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, created_at_unix_ms,
+                                value_date, value_number)
+              VALUES ('deadline', 'alice@example.test', 'report_delivery', '8 May 2026',
+                      'auto_accepted', 'model', 0, 2, '2026-05-08', '1840.00')",
+            [],
+        )
+        .unwrap();
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

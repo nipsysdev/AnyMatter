@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 
+use super::dims::ws_normalize;
 use super::model;
+use crate::generate::{bare_month_day_forms, prose_dates};
 
 /// Perfect predictions derived from the truth itself — the scorer's
 /// self-test input: every card line must score perfect against it.
@@ -127,13 +129,215 @@ pub fn truth_as_predictions(truth: &model::Truth) -> model::Predictions {
         })
         .collect();
 
+    let mut facts = Vec::new();
+    for row in &truth.fact_gold.rows {
+        let Some(kind) = &row.kind else {
+            continue;
+        };
+        let message = match rfc_of.get(row.email_id.as_str()) {
+            Some(rfc) => (*rfc).to_string(),
+            None => continue,
+        };
+        let evidence = match truth.fact_gold.bodies.get(row.email_id.as_str()) {
+            Some(body) => match evidence_window(body, &row.gold) {
+                Some((window, "token")) => {
+                    eprintln!(
+                        "anymatter_eval: oracle: gold row {}/{}/{}: anchored only through the \
+                         token fallback — the evidence pins a word, not the value",
+                        row.email_id, row.key, row.position
+                    );
+                    vec![window]
+                }
+                Some((window, _)) => vec![window],
+                None => {
+                    eprintln!(
+                        "anymatter_eval: oracle: gold row {}/{}/{}: no anchor for the value in \
+                         its corpus body — minting no evidence, the oracle cannot assume it",
+                        row.email_id, row.key, row.position
+                    );
+                    Vec::new()
+                }
+            },
+            None => vec![gold_surface_form(&row.gold)],
+        };
+        let (value, value_date, value_number) = match &row.gold {
+            model::TypedGold::Date(day) => (day.clone(), Some(day.clone()), None),
+            model::TypedGold::Number(number) => (
+                canonical_number(*number),
+                None,
+                Some(canonical_number(*number)),
+            ),
+            model::TypedGold::Text(text) => (text.clone(), None, None),
+        };
+        facts.push(model::PredictedFact {
+            message,
+            kind: kind.clone(),
+            value,
+            value_date,
+            value_number,
+            evidence,
+        });
+    }
+
     model::Predictions {
         messages,
         mentions,
         matters,
         resolutions: Some(resolutions),
         asks,
+        facts,
     }
+}
+
+/// The typed value's canonical text: integral numbers without a
+/// trailing `.0`, dates ISO, text verbatim.
+fn canonical_number(number: f64) -> String {
+    if number.is_finite() && number.fract() == 0.0 && number.abs() < 1e15 {
+        format!("{}", number as i64)
+    } else {
+        format!("{number}")
+    }
+}
+
+/// The surface forms the corpus bodies render a gold value with:
+/// prose/bare/ISO date forms, the canonical number, the verbatim text.
+fn gold_surface_candidates(gold: &model::TypedGold) -> Vec<String> {
+    match gold {
+        model::TypedGold::Date(day) => {
+            let mut forms = Vec::new();
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+                forms.extend(prose_dates(date));
+                forms.extend(bare_month_day_forms(date));
+            }
+            forms.push(day.clone());
+            forms
+        }
+        model::TypedGold::Number(number) => vec![canonical_number(*number)],
+        model::TypedGold::Text(text) => vec![text.clone()],
+    }
+}
+
+fn gold_surface_form(gold: &model::TypedGold) -> String {
+    gold_surface_candidates(gold)
+        .first()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// A verbatim substring window of `body` anchored on the value's
+/// surface form, plus which anchor produced it: `"value"` when the
+/// full value anchored (verbatim, then whitespace-normalized — the
+/// same match the evidence audit runs) or `"token"` when only the
+/// word-walk fallback hit. No anchor at all returns None: the oracle
+/// mints no evidence rather than a window the value cannot be proven
+/// against.
+fn evidence_window(body: &str, gold: &model::TypedGold) -> Option<(String, &'static str)> {
+    if let Some(window) = value_anchor(body, gold) {
+        return Some((window, "value"));
+    }
+    token_anchor(body, gold).map(|window| (window, "token"))
+}
+
+/// The full value anchored in `body` — verbatim first, then
+/// whitespace-normalized. This is the grounding bar the contract test
+/// holds the frozen corpus to; the token fallback is not part of it.
+fn value_anchor(body: &str, gold: &model::TypedGold) -> Option<String> {
+    let candidates = gold_surface_candidates(gold);
+    for needle in &candidates {
+        if needle.is_empty() {
+            continue;
+        }
+        if let Some(start) = body.find(needle.as_str()) {
+            return Some(window_around(body, start, needle.len()));
+        }
+    }
+    for needle in &candidates {
+        if let Some((start, len)) = normalized_find(body, needle) {
+            return Some(window_around(body, start, len));
+        }
+    }
+    None
+}
+
+/// Last-resort anchor: the value's words, longest-first. A window
+/// minted here pins one word, never the value — the gold-grounding
+/// contract test treats a value that only token-anchors as unanchored.
+fn token_anchor(body: &str, gold: &model::TypedGold) -> Option<String> {
+    let surface = gold_surface_form(gold);
+    let mut tokens: Vec<&str> = surface.split_whitespace().collect();
+    tokens.sort_unstable_by_key(|token| std::cmp::Reverse(token.chars().count()));
+    for token in tokens {
+        if token.chars().count() < 3 {
+            continue;
+        }
+        if let Some(start) = body.find(token) {
+            return Some(window_around(body, start, token.len()));
+        }
+    }
+    None
+}
+
+/// The first whitespace-normalized occurrence of `needle` in `body`,
+/// as an original-body (byte offset, byte length) pair. The match is
+/// exactly the evidence audit's: runs of whitespace collapse to one
+/// space on both sides.
+fn normalized_find(body: &str, needle: &str) -> Option<(usize, usize)> {
+    let target = ws_normalize(needle);
+    if target.is_empty() {
+        return None;
+    }
+    let (normalized, map) = normalized_with_map(body);
+    let start = normalized.find(&target)?;
+    let end = start + target.len();
+    let origin = map[start];
+    Some((origin, map[end - 1] + 1 - origin))
+}
+
+/// The whitespace-normalized body, plus one original byte offset per
+/// normalized byte (a multi-byte char fills its own bytes; a folded
+/// whitespace run maps to the run's first byte).
+fn normalized_with_map(body: &str) -> (String, Vec<usize>) {
+    let mut out = String::new();
+    let mut map: Vec<usize> = Vec::new();
+    let mut pending_space = false;
+    let mut pending_at = 0;
+    for (index, ch) in body.char_indices() {
+        if ch.is_whitespace() {
+            if !pending_space {
+                pending_space = true;
+                pending_at = index;
+            }
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            map.push(pending_at);
+            pending_space = false;
+        }
+        out.push(ch);
+        for offset in 0..ch.len_utf8() {
+            map.push(index + offset);
+        }
+    }
+    (out, map)
+}
+
+fn window_around(body: &str, start: usize, needle_len: usize) -> String {
+    let begin = start.saturating_sub(40);
+    let begin = body
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= begin)
+        .last()
+        .unwrap_or(0);
+    let end = (start + needle_len + 40).min(body.len());
+    let end = body
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= end)
+        .last()
+        .unwrap_or(body.len());
+    body[begin..end].to_string()
 }
 
 fn refusal_answer(
@@ -284,7 +488,7 @@ mod tests {
     use super::*;
     use crate::score::dims;
     use crate::score::metrics::{adjusted_mutual_information, adjusted_rand_index};
-    use std::collections::HashSet;
+    use std::collections::{BTreeMap, HashSet};
 
     const DOMAIN: &str = "oracle.test";
 
@@ -419,6 +623,7 @@ mod tests {
                 },
                 model::TruthQuery::from_answer("q-prose".to_string(), false, None),
             ],
+            fact_gold: model::FactGold::default(),
         }
     }
 
@@ -705,6 +910,218 @@ mod tests {
         assert_eq!(detail.expected, 10);
         assert_eq!(detail.missed, [model::normalize_name(&gold[9])]);
         assert_eq!(detail.invented, ["stranger person"]);
+    }
+
+    /// Fact gold mints a perfect fact set: typed values equal to gold,
+    /// evidence windows that are real body substrings, one fact per
+    /// graded gold row — the facts card must hit perfect on it.
+    #[test]
+    fn fact_gold_oracle_is_perfect() {
+        let mut truth = fixture();
+        truth.fact_gold = model::FactGold {
+            rows: vec![
+                model::TruthFactGold {
+                    email_id: "e1".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 2,
+                    key: "deadline".to_string(),
+                    kind: Some("deadline".to_string()),
+                    gold: model::TypedGold::Date("2026-02-03".to_string()),
+                },
+                model::TruthFactGold {
+                    email_id: "e1".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 1,
+                    key: "balance".to_string(),
+                    kind: Some("amount".to_string()),
+                    gold: model::TypedGold::Number(490.0),
+                },
+                model::TruthFactGold {
+                    email_id: "e2".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 1,
+                    key: "promise".to_string(),
+                    kind: Some("promise".to_string()),
+                    gold: model::TypedGold::Text(
+                        "the launch will move to Friday".to_string(),
+                    ),
+                },
+                model::TruthFactGold {
+                    email_id: "e2".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 2,
+                    key: "status".to_string(),
+                    kind: Some("status".to_string()),
+                    gold: model::TypedGold::Text("design approved".to_string()),
+                },
+                model::TruthFactGold {
+                    email_id: "e1".to_string(),
+                    thread_id: "t1".to_string(),
+                    position: 0,
+                    key: "account".to_string(),
+                    kind: None,
+                    gold: model::TypedGold::Text("NL-04412".to_string()),
+                },
+            ],
+            bodies: BTreeMap::from([
+                (
+                    "e1".to_string(),
+                    "Hi,\n\nThe balance on your account is 490 and the first draft is due 3 February 2026.\n\nBye".to_string(),
+                ),
+                (
+                    "e2".to_string(),
+                    "Hello,\n\nThe launch will move to Friday once design approved lands.\n\nBye".to_string(),
+                ),
+            ]),
+        };
+
+        let predictions = truth_as_predictions(&truth);
+        assert_eq!(
+            predictions.facts.len(),
+            4,
+            "the unmapped account row mints nothing"
+        );
+        let deadline = &predictions.facts[0];
+        assert_eq!(deadline.kind, "deadline");
+        assert_eq!(deadline.value_date.as_deref(), Some("2026-02-03"));
+        assert!(
+            truth.fact_gold.bodies["e1"].contains(deadline.evidence[0].as_str()),
+            "the evidence window is a verbatim body substring"
+        );
+        assert!(deadline.evidence[0].contains("3 February 2026"));
+
+        let card = dims::score(&predictions, &truth);
+        let facts = &card.facts;
+        assert!(!facts.dash);
+        for (name, line) in [
+            ("deadline", &facts.deadline),
+            ("amount", &facts.amount),
+            ("promise", &facts.promise),
+            ("status", &facts.status),
+        ] {
+            assert_eq!(line.gold, 1, "{name}");
+            assert_eq!(line.recall_hits, 1, "{name}");
+            assert_eq!(line.exact_value, 1, "{name}");
+            assert_eq!(line.evidence_ok, 1, "{name}");
+            assert_eq!(
+                line.recall_miss + line.structure + line.value_miss + line.evidence_miss,
+                0,
+                "{name}"
+            );
+        }
+        assert_eq!(facts.extraneous, 0);
+    }
+
+    /// The whitespace-normalized anchor maps back to exact original
+    /// body windows: a needle straddling a hard \n wrap rejoins, byte
+    /// offsets stay true next to multi-byte chars, and matches anchor
+    /// at both edges of the body.
+    #[test]
+    fn normalized_find_maps_back_to_exact_original_windows() {
+        let body = "due by 8 May\n2026 at noon";
+        let (start, len) = normalized_find(body, "8 May 2026").expect("wrapped match");
+        assert_eq!(&body[start..start + len], "8 May\n2026");
+
+        let body = "coût €980€ net";
+        let (start, len) = normalized_find(body, "980").expect("multi-byte neighbors");
+        assert_eq!(&body[start..start + len], "980");
+
+        let body = "980 due now";
+        let (start, len) = normalized_find(body, "980").unwrap();
+        assert_eq!((start, len), (0, 3));
+
+        let body = "balance is 980";
+        let (start, len) = normalized_find(body, "980").unwrap();
+        assert_eq!(start + len, body.len());
+        assert_eq!(&body[start..start + len], "980");
+
+        let (normalized, map) = normalized_with_map("a  b\n\tc");
+        assert_eq!(normalized, "a b c");
+        assert_eq!(map.len(), normalized.len());
+    }
+
+    /// A gold row whose body carries no candidate form mints the fact
+    /// with no evidence at all: the oracle never fabricates a window
+    /// the value cannot be proven against.
+    #[test]
+    fn unanchorable_gold_mints_empty_evidence() {
+        let mut truth = fixture();
+        truth.fact_gold = model::FactGold {
+            rows: vec![model::TruthFactGold {
+                email_id: "e1".to_string(),
+                thread_id: "t1".to_string(),
+                position: 1,
+                key: "status".to_string(),
+                kind: Some("status".to_string()),
+                gold: model::TypedGold::Text("quantum ledger settled".to_string()),
+            }],
+            bodies: BTreeMap::from([(
+                "e1".to_string(),
+                "Hi,\n\nNothing about this here.\n\nBye".to_string(),
+            )]),
+        };
+        let predictions = truth_as_predictions(&truth);
+        assert_eq!(predictions.facts.len(), 1);
+        assert!(predictions.facts[0].evidence.is_empty());
+    }
+
+    /// The frozen corpus's gold-grounding contract: every mapped
+    /// fact_gold row's value must anchor in its own email's body
+    /// through the value chain the oracle uses (prose date forms, bare
+    /// month-day, ISO, canonical number, verbatim text — verbatim
+    /// first, then whitespace-normalized, matching the evidence
+    /// audit's semantics on RFC 5322 hard-wrapped bodies). The token
+    /// and window fallbacks are forbidden here: a row that cannot
+    /// anchor its value means the corpus gold does not prove itself,
+    /// and the failure is reported, never papered over.
+    #[test]
+    fn frozen_corpus_fact_gold_anchors_through_the_oracle_chain() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("scenarios/northlight-machine/manifest_eval.db");
+        let truth = crate::score::truth::load_truth(&manifest).unwrap();
+        let mapped: Vec<_> = truth
+            .fact_gold
+            .rows
+            .iter()
+            .filter(|row| row.kind.is_some())
+            .collect();
+        assert_eq!(mapped.len(), 6, "the frozen corpus's mapped gold rows");
+        let mut unanchored = Vec::new();
+        for row in &mapped {
+            let body = truth
+                .fact_gold
+                .bodies
+                .get(row.email_id.as_str())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "gold row {}/{}/{} has no corpus body",
+                        row.email_id, row.key, row.position
+                    )
+                });
+            let display = match &row.gold {
+                model::TypedGold::Date(day) => day.clone(),
+                model::TypedGold::Number(number) => canonical_number(*number),
+                model::TypedGold::Text(text) => text.clone(),
+            };
+            let anchored = value_anchor(body, &row.gold);
+            match anchored {
+                Some(window) => assert!(
+                    body.contains(window.as_str()),
+                    "{}/{}/{}: the minted anchor is not a verbatim body substring",
+                    row.email_id,
+                    row.key,
+                    row.position
+                ),
+                None => unanchored.push(format!(
+                    "{}/{}/{} ({display})",
+                    row.email_id, row.key, row.position
+                )),
+            }
+        }
+        assert!(
+            unanchored.is_empty(),
+            "gold rows with no anchor in their body: {unanchored:#?}"
+        );
     }
 
     #[test]

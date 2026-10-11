@@ -155,6 +155,13 @@ fn resample_predictions(
         matters: source.matters.clone(),
         resolutions: source.resolutions.clone(),
         asks: source.asks.clone(),
+        // Message-bound facts follow their email's multiplicity like
+        // mentions do.
+        facts: source
+            .facts
+            .iter()
+            .flat_map(|f| std::iter::repeat_n(f.clone(), multiplicity(&f.message)))
+            .collect(),
     }
 }
 
@@ -263,6 +270,7 @@ mod tests {
                 false,
                 Some(serde_json::json!({ "count": 2 })),
             )],
+            fact_gold: model::FactGold::default(),
         }
     }
 
@@ -299,6 +307,7 @@ mod tests {
                 answered: true,
                 form: None,
             }],
+            facts: Vec::new(),
         }
     }
 
