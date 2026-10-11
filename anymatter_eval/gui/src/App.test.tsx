@@ -58,7 +58,10 @@ describe("RunControl strip", () => {
     mockCommands((cmd) => {
       if (cmd === "live_run_cards") {
         return [
-          card({ current_email: { sender: "ada@example.com", subject: "kickoff" } }),
+          card({
+            phase: "extracting",
+            current_email: { sender: "ada@example.com", subject: "kickoff" },
+          }),
         ];
       }
       return null;
@@ -70,6 +73,33 @@ describe("RunControl strip", () => {
     expect(
       screen.getByText("Reading · ada@example.com · kickoff"),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the previous phase's email out of the now line once filing runs", async () => {
+    mockCommands((cmd) => {
+      if (cmd === "live_run_cards") {
+        return [
+          card({
+            phase: "filing",
+            done: 1,
+            total: 5,
+            current_email: { sender: "ada@example.com", subject: "kickoff" },
+            current_matter: "Meridian Bank Migration",
+          }),
+        ];
+      }
+      return null;
+    });
+
+    render(<App />);
+
+    expect(await screen.findByText("north")).toBeInTheDocument();
+    expect(
+      screen.getByText("Filing · Meridian Bank Migration"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Reading · /),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the owned run over a foreign one", async () => {

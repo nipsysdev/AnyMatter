@@ -1532,6 +1532,52 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The state is clean at the extraction→filing boundary: the
+    /// first filing tick can only claim a conversation after the
+    /// extraction email was cleared, so a snapshot mid-filing names
+    /// no email — a watcher reading the filing phase never sees the
+    /// last extraction message.
+    #[test]
+    fn no_email_lingers_in_state_once_filing_begins() {
+        use std::sync::mpsc;
+        let (store, dir) = crafted_arc("pipeline-email-clear-before-filing");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        let (filing_tx, filing_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
+                Box::new(move |_| -> Result<String, LlmCallError> {
+                    let _ = filing_tx.send(());
+                    let _ = release_rx.recv();
+                    Ok(FILING_CREATE.to_string())
+                }),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        filing_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the filing phase claimed its first conversation");
+        let state = runner.snapshot();
+        assert_eq!(
+            state.phase,
+            Some(PipelinePhase::Filing),
+            "the filing phase is the active one"
+        );
+        assert_eq!(
+            state.current_email, None,
+            "no extraction email may linger into filing"
+        );
+        let _ = release_tx.send(());
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Every written fact joins the tail in write order: the plain
     /// extraction output mints the two message_meta rows per message,
     /// keyed on the message id. Which message claims first is the

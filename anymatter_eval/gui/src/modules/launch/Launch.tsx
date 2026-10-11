@@ -29,7 +29,7 @@ import type {
 import { go } from "../nav/store";
 import { readRuns } from "../engine/client";
 import { $liveRun, deadCard, displayCard } from "../runs/live";
-import { nowLine } from "../runs/nowLine";
+import { stepLine } from "../runs/nowLine";
 import { OwnerPill } from "../runs/OwnerPill";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
@@ -255,10 +255,8 @@ function RunningCardView({
 }: {
   readonly card: RunCard;
 }) {
-  const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
   const whole = wholeRunProgress(card);
-  const rate = friendlyRate(card.rate_per_sec);
-  const eta = card.eta_ms !== null && card.eta_ms > 0 ? card.eta_ms : null;
+  const step = stepLine(card);
   const failedRepeats = failedRepeatIndices(card.events);
   return (
     <div className="flex flex-col gap-2">
@@ -275,41 +273,54 @@ function RunningCardView({
         </p>
       )}
       <Progress value={whole} aria-label="whole run" />
-      {pct !== null && (
+      {step !== null && (
         <div className="flex flex-col gap-1">
-          <Progress value={pct} aria-label={`${card.phase} phase`} />
-          <p className="text-xs text-neutral-500">
-            {stepCaption(card.phase, pct, rate, eta)}
-          </p>
+          <Progress
+            value={(card.done / card.total) * 100}
+            aria-label={`${card.phase} phase`}
+          />
+          <p className="text-xs text-neutral-500">{step}</p>
         </div>
       )}
-      <NowLineView card={card} />
-      <FactsTail facts={card.facts_tail} />
-      <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
-        {card.events.slice(-8).map((line, index) => (
-          <p key={index}>{eventLogLine(line)}</p>
-        ))}
-      </div>
+      <PhaseDetail card={card} />
     </div>
   );
 }
 
-/// The replacing "now" line under the step counters: one line naming
-/// the work item the engine holds right now — the question being
-/// answered, the email being read, or the matter being filed.
-function NowLineView({ card }: { readonly card: RunCard }) {
-  const line = nowLine(card);
-  if (line === null) return null;
-  return (
-    <p className="flex min-w-0 items-baseline gap-2 text-sm text-neutral-700 dark:text-neutral-300">
-      {line.qid !== null && (
-        <span className="shrink-0 rounded bg-neutral-100 px-1.5 font-mono text-xs text-neutral-500 dark:bg-neutral-800">
-          {line.qid}
-        </span>
-      )}
-      <span className="truncate">{`${line.verb} · ${line.text}`}</span>
-    </p>
-  );
+/// The active phase's own detail, wiped clean on every phase change:
+/// each phase renders only its fields, so a mirror still carrying the
+/// previous phase's email or facts can never linger into the next.
+function PhaseDetail({ card }: { readonly card: RunCard }) {
+  if (card.ask !== null) {
+    return (
+      <p className="text-sm text-neutral-700 dark:text-neutral-300">
+        {card.ask.question}
+      </p>
+    );
+  }
+  if (card.phase === "extracting") {
+    return (
+      <div className="flex flex-col gap-2">
+        {card.current_email !== null && (
+          <div className="flex flex-col text-sm text-neutral-700 dark:text-neutral-300">
+            <span className="truncate">{`From: ${card.current_email.sender}`}</span>
+            <span className="truncate text-neutral-500 dark:text-neutral-400">
+              {card.current_email.subject}
+            </span>
+          </div>
+        )}
+        <FactsTail facts={card.facts_tail} />
+      </div>
+    );
+  }
+  if (card.phase === "filing" && card.current_matter) {
+    return (
+      <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+        {card.current_matter}
+      </p>
+    );
+  }
+  return null;
 }
 
 /// The bounded facts tail, oldest row first, newest pinned to the
@@ -462,9 +473,8 @@ function DeadCardEnd({ card }: { readonly card: RunCard }) {
 
 type RunOutcome = "ok" | "skipped" | "failed";
 
-/// One decoded engine `--json-events` line, the shared shape behind
-/// both readers of the card's event tail — the failed-repeat verdict
-/// and the log box's display text. Field sets mirror
+/// One decoded engine `--json-events` line, the shape behind the
+/// card's failed-repeat verdict. Field sets mirror
 /// anymatter_eval/src/run_events.rs; additive fields are ignored and
 /// absent ones decode to safe defaults.
 type RunEventLine =
@@ -533,34 +543,6 @@ function parseRunEvent(line: string): RunEventLine | null {
     }
     default:
       return null;
-  }
-}
-
-/// The log box's display text for one event line: known events read
-/// as short human sentences, anything unparseable or foreign stays
-/// the raw line.
-function eventLogLine(line: string): string {
-  const parsed = parseRunEvent(line);
-  if (parsed === null) return line;
-  switch (parsed.kind) {
-    case "run_start":
-      return parsed.scenario === null
-        ? "run started"
-        : `run started — ${parsed.scenario}`;
-    case "progress": {
-      const rate = friendlyRate(parsed.ratePerSec);
-      return `${parsed.phase} ${String(parsed.done)}/${String(parsed.total)}${
-        rate === null ? "" : ` · ${rate}`
-      }`;
-    }
-    case "repeat_done":
-      // Event repeats are zero-based; the display counts from one.
-      return `repeat ${String(parsed.repeat + 1)} ${parsed.status}`;
-    case "run_end": {
-      if (parsed.score !== "") return `run ended — ${parsed.score}`;
-      if (parsed.exit !== null) return `run ended — exit ${String(parsed.exit)}`;
-      return "run ended";
-    }
   }
 }
 
@@ -701,15 +683,6 @@ function selectionLabel(
   return `${String(selected.length)} ${unit} · ${cost}${note}`;
 }
 
-/// Speeds read as whole numbers with the unit carrying the scale:
-/// below one per second, the per-minute form holds the signal. A
-/// zero rate (the ask phase reports none) renders nothing.
-function friendlyRate(perSec: number): string | null {
-  if (perSec <= 0) return null;
-  if (perSec >= 1) return `${String(Math.round(perSec))}/s`;
-  return `${String(Math.max(1, Math.round(perSec * 60)))}/min`;
-}
-
 /// The run's progress-emitting steps in engine emission order: the
 /// pipeline drain's extracting → filing → embedding, then the ask
 /// loop's counter. This is the card's real phase vocabulary — the
@@ -755,32 +728,6 @@ function headerLine(card: RunCard): string {
   }
   parts.push(`running for ${elapsedLabel(card.elapsed_ms)}`);
   return parts.join(" · ");
-}
-
-/// The caption under the step bar: phase, the step bar's own
-/// percent, then the live rate and ETA when the card carries them.
-function stepCaption(
-  phase: string,
-  stepPercent: number,
-  rate: string | null,
-  etaMs: number | null,
-): string {
-  const parts = [`${phase} · ${String(Math.round(stepPercent))}%`];
-  if (rate !== null) parts.push(rate);
-  if (etaMs !== null) parts.push(`ETA ${formatEta(etaMs)}`);
-  return parts.join(" · ");
-}
-
-/// ETA reads as m:ss below an hour and h:mm:ss from an hour up, so
-/// the hour form keeps its seconds.
-function formatEta(etaMs: number): string {
-  const totalSeconds = Math.round(etaMs / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  return hours > 0
-    ? `${String(hours)}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
-    : `${String(minutes)}:${String(seconds).padStart(2, "0")}`;
 }
 
 /// Elapsed time reads compactly: `25min` below an hour, `1h 05min`

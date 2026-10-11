@@ -386,6 +386,16 @@ async fn phases<W: Write>(
         let ask_started = tokio::time::Instant::now();
         if let Some(card) = &spec.card {
             card.set_ask(&query.id, &query.question);
+            // Counts land before the question runs, so the card's ask
+            // phase starts ask-scoped instead of keeping the pipeline
+            // phase's last sample while the first answer is in flight.
+            card.set_progress(
+                "ask",
+                record.asks.len() as u64,
+                spec.queries.len() as u64,
+                0.0,
+                None,
+            );
         }
         let envelope = session
             .ask(&query.question, spec.timeouts.ask)
