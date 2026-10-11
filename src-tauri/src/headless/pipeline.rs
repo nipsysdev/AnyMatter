@@ -756,24 +756,22 @@ fn drain(
         // not report a stale extracting phase while running stays
         // true.
         report.end();
-        if !stop.load(Ordering::Acquire) {
-            drain_filing(
-                &store,
-                &state,
-                &stop,
-                model_id.as_deref(),
-                &mut filing_llm,
-                embedder,
-                ask_door.as_ref(),
-                &mut report,
-            );
-        }
-        if !stop.load(Ordering::Acquire) {
+        let filing_ok = drain_filing(
+            &store,
+            &state,
+            &stop,
+            model_id.as_deref(),
+            &mut filing_llm,
+            embedder,
+            ask_door.as_ref(),
+            &mut report,
+        );
+        if filing_ok && !stop.load(Ordering::Acquire) {
             // The typed-facts sweep runs after filing so the entity
             // book already resolves senders: the claim predicate
-            // requires a booked sender, and this drain is one-shot to
-            // idle — a sweep before filing would see an empty book,
-            // idle instantly, and never revisit.
+            // requires a booked sender. It must also complete before
+            // idle_done — that flip is what tells polling clients
+            // the store is settled.
             if !drain_typed_facts(
                 &store,
                 &state,
@@ -784,6 +782,9 @@ fn drain(
             ) {
                 break 'drain;
             }
+            let mut g = state.lock().unwrap();
+            g.idle_done = true;
+            drop(g);
         }
         finish(&state, None);
     }
@@ -931,7 +932,7 @@ fn drain_filing(
     embedder: EmbedderPlan,
     ask_door: Option<&FrontDoor>,
     report: &mut PhaseReporter,
-) {
+) -> bool {
     refresh_filing_counts(store, state);
     let baseline_decided = {
         let g = state.lock().unwrap();
@@ -980,11 +981,11 @@ fn drain_filing(
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => {
                 finish(state, Some("pipeline store error"));
-                return;
+                return false;
             }
             Err(_) => {
                 finish(state, Some("pipeline panic"));
-                return;
+                return false;
             }
         };
         match outcome {
@@ -1016,18 +1017,15 @@ fn drain_filing(
                 report.end();
                 let embeddings_ok = drain_embeddings(store, state, stop, embedder, report);
                 if !embeddings_ok {
-                    return;
+                    return false;
                 }
                 run_layer0_at_drain_end(store);
-                if stop.load(Ordering::Acquire) {
-                    return;
-                }
-                let mut g = state.lock().unwrap();
-                g.idle_done = true;
-                g.running = false;
-                drop(g);
+                // The typed sweep in the caller runs before the
+                // pipeline may report idle: a client that polls
+                // running=false here would snapshot labels and tear
+                // down while the sweep is still storing facts.
                 refresh_filing_counts(store, state);
-                return;
+                return true;
             }
         }
         refresh_filing_counts(store, state);
@@ -1035,10 +1033,11 @@ fn drain_filing(
             let mut g = state.lock().unwrap();
             g.last_error = Some("pipeline endpoint unavailable".to_string());
             g.running = false;
-            return;
+            return false;
         }
         report.ticked(store);
     }
+    false
 }
 
 fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
@@ -1338,6 +1337,54 @@ mod tests {
             vec![("deadline".to_string(), Some("2026-05-08".to_string()))],
             "the deadline candidate must land with its typed ISO date"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The pipeline may not report idle (running=false) while the
+    /// typed sweep is still working: a polling client snapshots
+    /// labels and tears down at that flip, so the sweep's facts would
+    /// never be visible to it.
+    #[test]
+    fn pipeline_stays_running_through_the_typed_sweep() {
+        use std::sync::mpsc;
+        let (store, dir) = crafted_arc("pipeline-typed-running");
+        ready_row(&store, 1, 101, "Hello,\n\nNothing factual here.\n\nBye");
+        let (sweep_seen_tx, sweep_seen_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(false));
+        let seen_in_fake = seen.clone();
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                Box::new(move |_, _: Option<&str>| -> Result<LlmOk, LlmCallError> {
+                    if !*seen_in_fake.lock().unwrap() {
+                        *seen_in_fake.lock().unwrap() = true;
+                        let _ = sweep_seen_tx.send(());
+                        // Hold the sweep open until the main thread has
+                        // asserted on the status.
+                        let _ = release_rx.recv();
+                    }
+                    Ok(llm_ok("[]"))
+                }),
+                filing_fake(),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        sweep_seen_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the typed sweep must claim the message");
+        let state = runner.snapshot();
+        assert!(
+            state.running,
+            "running must stay true while the typed sweep holds the message"
+        );
+        assert!(!state.idle_done);
+        let _ = release_tx.send(());
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
