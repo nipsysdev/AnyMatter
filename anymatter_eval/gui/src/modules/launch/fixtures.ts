@@ -1,4 +1,25 @@
-import type { RunsDoc, ScenariosDoc } from "../engine/types";
+import type { RunCard, RunsDoc, ScenariosDoc } from "../engine/types";
+
+// Shape-true live card of a single-repeat run: the UI must show no
+// repeat-position language for it.
+export const singleRepeatCardFixture: RunCard = {
+  schema: "anymatter.eval.runcard",
+  run_id: "single-1",
+  scenario: "northlight-machine",
+  owner: "gui",
+  started_at_unix_ms: 1_000,
+  alive_at_unix_ms: 900_000,
+  repeats: 1,
+  repeat: 1,
+  phase: "generate",
+  done: 40,
+  total: 151,
+  rate_per_sec: 4.5,
+  eta_ms: 125_000,
+  elapsed_ms: 900_000,
+  events: [],
+  dead: false,
+};
 
 // Shape-true engine docs for RTL tests: two scenarios, four runs
 // across them, so per-scenario time costs and the selection total

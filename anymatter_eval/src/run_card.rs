@@ -110,7 +110,6 @@ struct Live {
     total: u64,
     rate_per_sec: f64,
     eta_ms: Option<u64>,
-    elapsed_ms: u64,
     events: VecDeque<String>,
 }
 
@@ -131,7 +130,10 @@ impl Live {
             total: self.total,
             rate_per_sec: self.rate_per_sec,
             eta_ms: self.eta_ms,
-            elapsed_ms: self.elapsed_ms,
+            // Whole-run wall clock, derived centrally: the run path
+            // feeds phase-scoped progress whose ask shape reports zero
+            // elapsed, which would freeze the card at 0 for minutes.
+            elapsed_ms: now_ms.saturating_sub(identity.started_at_unix_ms),
             events: self.events.iter().cloned().collect(),
         }
     }
@@ -159,8 +161,9 @@ impl RunCardHandle {
     }
 
     /// One progress sample, verbatim from the pipeline poll tick or
-    /// the ask loop ("ask" carries zero rate, no eta, zero elapsed —
-    /// the ask Progress-event shape).
+    /// the ask loop ("ask" carries zero rate and no eta — the ask
+    /// Progress-event shape). Elapsed is not fed: the snapshot derives
+    /// it from started_at so it always covers the whole run.
     pub fn set_progress(
         &self,
         phase: &str,
@@ -168,7 +171,6 @@ impl RunCardHandle {
         total: u64,
         rate_per_sec: f64,
         eta_ms: Option<u64>,
-        elapsed_ms: u64,
     ) {
         let mut live = self.locked();
         live.phase = phase.to_string();
@@ -176,7 +178,6 @@ impl RunCardHandle {
         live.total = total;
         live.rate_per_sec = rate_per_sec;
         live.eta_ms = eta_ms;
-        live.elapsed_ms = elapsed_ms;
     }
 
     /// Feed one raw --json-events output line into the tail.
@@ -291,8 +292,10 @@ fn heartbeat_step(path: &Path, live: &Mutex<Live>, identity: &Identity) {
     let _ = write_card(path, &card);
 }
 
-/// Cards whose alive_at is older than [`SWEEP_AFTER_MS`] are
-/// leftovers of dead runs. Unparsable files are left alone.
+/// Leftovers of dead runs: cards whose alive_at is older than
+/// [`SWEEP_AFTER_MS`], and `*.tmp-<pid>` temp files a killed writer
+/// left mid-rename, judged by modified time alone. Unparsable card
+/// files are left alone.
 pub fn sweep_stale(runs_dir: &Path, now_ms: u64) -> usize {
     let Ok(entries) = std::fs::read_dir(runs_dir) else {
         return 0;
@@ -301,17 +304,29 @@ pub fn sweep_stale(runs_dir: &Path, now_ms: u64) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "json") {
-            continue;
-        }
-        let stale = read_card(&path)
-            .map(|card| card.alive_at_unix_ms < cutoff)
-            .unwrap_or(false);
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let stale = if name.contains(".tmp-") {
+            modified_ms(&path).is_some_and(|modified| modified < cutoff)
+        } else if path.extension().is_none_or(|ext| ext != "json") {
+            false
+        } else {
+            read_card(&path)
+                .map(|card| card.alive_at_unix_ms < cutoff)
+                .unwrap_or(false)
+        };
         if stale && std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }
     removed
+}
+
+fn modified_ms(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis() as u64)
 }
 
 pub fn read_card(path: &Path) -> std::io::Result<RunCardDoc> {
@@ -338,6 +353,10 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     ));
     std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path))
 }
+
+/// A real event line is never this long; a writer that never sends a
+/// newline must not grow `pending` without bound.
+const MAX_PENDING_BYTES: usize = 64 * 1024;
 
 /// Forwards every byte to an inner writer and feeds complete lines to
 /// the card's event tail — the sink --json-events runs use so the
@@ -366,6 +385,9 @@ impl<W: Write> Write for EventLineTee<W> {
             let line: Vec<u8> = self.pending.drain(..=pos).collect();
             self.card
                 .push_event_line(&String::from_utf8_lossy(&line[..line.len() - 1]));
+        }
+        if self.pending.len() > MAX_PENDING_BYTES {
+            self.pending.clear();
         }
         Ok(written)
     }
@@ -409,6 +431,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn backdate_mtime(path: &Path, at_unix_ms: u64) {
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at_unix_ms);
+        let file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
     }
 
     fn sample_card() -> RunCardDoc {
@@ -499,8 +528,7 @@ mod tests {
         assert_eq!(initial.phase, "starting");
         assert!(initial.events.is_empty());
 
-        card.handle()
-            .set_progress("filing", 7, 42, 0.5, None, 3_000);
+        card.handle().set_progress("filing", 7, 42, 0.5, None);
         card.handle().push_event_line(r#"{"event":"progress"}"#);
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let refreshed = read_card(&path).unwrap();
@@ -512,6 +540,11 @@ mod tests {
         assert!(
             refreshed.alive_at_unix_ms >= refreshed.started_at_unix_ms,
             "alive_at advances"
+        );
+        assert_eq!(
+            refreshed.elapsed_ms,
+            refreshed.alive_at_unix_ms - refreshed.started_at_unix_ms,
+            "elapsed is the whole-run wall clock derived in the snapshot"
         );
 
         card.finish();
@@ -562,7 +595,7 @@ mod tests {
         };
         for done in 0..300 {
             card.handle()
-                .set_progress("extracting", done, 300, 1.0, None, done);
+                .set_progress("extracting", done, 300, 1.0, None);
             heartbeat_step(&path, &card.live, &stored_identity(&path));
         }
         reader.join().unwrap();
@@ -601,6 +634,27 @@ mod tests {
         assert!(!card_path(&runs, "stale").exists());
         assert!(card_path(&runs, "fresh").exists());
         assert!(card_path(&runs, "just-now").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Temp files a killed writer left mid-rename (`*.tmp-<pid>`)
+    /// carry no parseable state, so the sweep judges them by modified
+    /// time: older than 24h dies, younger survives.
+    #[test]
+    fn sweep_removes_tmp_leftovers_older_than_24h_by_mtime() {
+        let dir = fresh_dir("sweep-tmp");
+        let runs = runs_dir(&dir);
+        std::fs::create_dir_all(&runs).unwrap();
+        let now = 1_760_000_000_000u64;
+        let stale_tmp = runs.join("run-9.json.tmp-4242");
+        std::fs::write(&stale_tmp, b"partial card js").unwrap();
+        backdate_mtime(&stale_tmp, now - 25 * 60 * 60 * 1000);
+        let fresh_tmp = runs.join("run-8.json.tmp-4242");
+        std::fs::write(&fresh_tmp, b"partial card js").unwrap();
+        backdate_mtime(&fresh_tmp, now - 60 * 1000);
+        assert_eq!(sweep_stale(&runs, now), 1);
+        assert!(!stale_tmp.exists());
+        assert!(fresh_tmp.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -669,6 +723,56 @@ mod tests {
                 "{\"event\":\"progress\"}".to_string(),
                 "{\"event\":\"run_end\"}".to_string(),
             ]
+        );
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A writer that never sends a newline cannot grow `pending`
+    /// without bound: past 64 KiB the buffer is cleared, and the next
+    /// complete line still lands in the tail without the dropped
+    /// partial garbage.
+    #[tokio::test]
+    async fn event_tee_caps_an_unterminated_line() {
+        let dir = fresh_dir("tee-cap");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-7", "s", CardOwner::Terminal, 1).unwrap();
+        let mut tee = EventLineTee::new(Vec::new(), card.handle());
+        tee.write_all(&vec![b'x'; 80 * 1024]).unwrap();
+        tee.write_all(b"{\"event\":\"late\"}\n").unwrap();
+        heartbeat_step(
+            &card_path(&runs, "run-7"),
+            &card.live,
+            &stored_identity(&card_path(&runs, "run-7")),
+        );
+        let stored = read_card(&card_path(&runs, "run-7")).unwrap();
+        assert_eq!(stored.events, vec!["{\"event\":\"late\"}".to_string()]);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The card's elapsed covers the whole run, derived from
+    /// started_at in the snapshot: the ask phase feeds zero-scoped
+    /// progress and the card must still show the run's age, never a
+    /// phase-scoped 0.
+    #[tokio::test]
+    async fn elapsed_ms_is_derived_not_fed() {
+        let dir = fresh_dir("elapsed");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-8", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-8");
+        card.handle().set_progress("ask", 1, 2, 0.0, None);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.phase, "ask");
+        assert!(
+            stored.elapsed_ms > 0,
+            "elapsed derives from started_at, not the fed ask shape"
+        );
+        assert_eq!(
+            stored.elapsed_ms,
+            stored.alive_at_unix_ms - stored.started_at_unix_ms
         );
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();

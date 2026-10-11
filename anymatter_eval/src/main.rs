@@ -547,35 +547,26 @@ async fn run_command(args: &[String]) -> ExitCode {
     };
     let cli_built = anymatter_eval::setup_cli::built_label(&cli_abs);
     eprintln!("inbox: {inbox_id} · app binary: {cli_channel}, built {cli_built}");
-    let mut model_session = if plan.is_door() {
-        eprintln!("model: starting (a cold first boot can take a few minutes)…");
-        match anymatter_eval::model_door::acquire(plan) {
-            Ok(session) => {
-                eprintln!("model: {}", session.describe());
-                session
-            }
-            Err(message) => {
-                eprintln!("error: {message}");
-                return ExitCode::from(1);
-            }
-        }
-    } else {
-        eprintln!("model: external endpoint");
-        anymatter_eval::model_door::acquire(plan)
-            .expect("the external route makes no door calls and cannot fail")
-    };
     let git = anymatter_eval::record::GitInfo::discover(None);
     let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
     // The record path is minted at run start so the run card's run_id
     // (its file stem) is known from the first heartbeat; the record
-    // itself is written to this exact path at the end.
-    let record_path = anymatter_eval::record::mint_record_path(
+    // itself is written to this exact path at the end. Minting sits
+    // before model acquisition so a terminal run cold-building the
+    // model is already visible to the GUI's second-start gate.
+    let record_path = match anymatter_eval::record::mint_record_path(
         &runs_dir,
         &expected.scenario_id,
         &anymatter_eval::record::utc_stamp(chrono::Utc::now()),
         &git.short_hash,
         git.dirty,
-    );
+    ) {
+        Ok(path) => path,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(1);
+        }
+    };
     let run_id = record_path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -606,6 +597,28 @@ async fn run_command(args: &[String]) -> ExitCode {
         }
     };
     let card_handle = card.as_ref().map(|card| card.handle());
+    // From the card's existence on, every early exit below must
+    // finish the card exactly once.
+    let mut model_session = if plan.is_door() {
+        eprintln!("model: starting (a cold first boot can take a few minutes)…");
+        match anymatter_eval::model_door::acquire(plan) {
+            Ok(session) => {
+                eprintln!("model: {}", session.describe());
+                session
+            }
+            Err(message) => {
+                if let Some(card) = card.take() {
+                    card.finish();
+                }
+                eprintln!("error: {message}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        eprintln!("model: external endpoint");
+        anymatter_eval::model_door::acquire(plan)
+            .expect("the external route makes no door calls and cannot fail")
+    };
     // Under --json-events stdout belongs to the event stream: every
     // human line (progress, audit, card) moves to stderr and prints
     // plain — no in-place rewrites in a captured pipe.

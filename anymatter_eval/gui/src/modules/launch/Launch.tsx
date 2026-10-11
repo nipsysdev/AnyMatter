@@ -204,11 +204,7 @@ export default function Launch() {
                 )}
               </div>
             )}
-            {dead && (
-              <p className="text-sm text-red-600">
-                {dead.scenario} — ended abruptly at {formatClock(dead.alive_at_unix_ms)}
-              </p>
-            )}
+            {dead && <DeadCardEnd card={dead} />}
             {!shown && live.pendingStart === null && !live.ownedEnded && !dead && queue.remaining.length === 0 && (
               <p className="text-sm text-neutral-500">
                 Pick scenarios and press Start; they run one after another.
@@ -270,7 +266,7 @@ function RunningCardView({
         <span className="font-medium">{card.scenario}</span>
         <span className="text-neutral-500">
           {card.repeats > 1 &&
-            `repeat ${String(card.repeat + 1)}/${String(card.repeats)} · `}
+            `repeat ${String(card.repeat)}/${String(card.repeats)} · `}
           {card.phase}
         </span>
         {rate && <span className="text-neutral-500">{rate}</span>}
@@ -376,6 +372,50 @@ function RecordOutcome({ runId }: { readonly runId: string | null }) {
 function recordOutcome(run: RunSummaryDoc): RunOutcome {
   if (run.repeats_failed > 0) return "failed";
   return run.graded ? "ok" : "skipped";
+}
+
+/// A dead card is a heartbeat loss, not proof of how the run ended:
+/// the record may already be written (the run died after recording
+/// but before its card was deleted). The record's own verdict wins;
+/// the abrupt line only stands when no record is found.
+function DeadCardEnd({ card }: { readonly card: RunCard }) {
+  const [verdict, setVerdict] = useState<"abrupt" | RunOutcome | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    readRuns()
+      .then((doc) => {
+        if (cancelled) return;
+        const run = doc.runs.find((entry) => entry.id === card.run_id);
+        setVerdict(run === undefined ? "abrupt" : recordOutcome(run));
+      })
+      .catch(() => {
+        if (!cancelled) setVerdict("abrupt");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [card.run_id]);
+
+  if (verdict === null) return null;
+  if (verdict === "abrupt") {
+    return (
+      <p className="text-sm text-red-600">
+        {card.scenario} — ended abruptly at {formatClock(card.alive_at_unix_ms)}
+      </p>
+    );
+  }
+  return (
+    <p
+      className={
+        verdict === "failed"
+          ? "text-sm text-red-600"
+          : "text-sm text-neutral-600 dark:text-neutral-400"
+      }
+    >
+      {`${card.scenario} — heartbeats lost — finished ${verdict}.`}
+    </p>
+  );
 }
 
 type RunOutcome = "ok" | "skipped" | "failed";

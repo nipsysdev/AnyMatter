@@ -2,7 +2,7 @@
 //! change detection, driven against a temp runs dir — no Tauri app,
 //! no engine, no real state dir.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
@@ -201,6 +201,7 @@ fn cards_missing_optional_fields_still_parse() {
         dir.path.join("sparse.json"),
         json!({
             "schema": CARD_SCHEMA,
+            "v": 1,
             "run_id": "sparse",
             "alive_at_unix_ms": now,
         })
@@ -213,6 +214,143 @@ fn cards_missing_optional_fields_still_parse() {
     assert_eq!(card.run_id, "sparse");
     assert!(!card.dead);
     assert_eq!(card.phase, "");
+}
+
+/// A future version may rename fields; reading it would silently
+/// degrade to defaults (alive_at 0 = dead), so it is refused outright.
+#[test]
+fn a_future_card_version_is_rejected() {
+    let dir = TempDir::new("version");
+    let now = runcards::now_ms();
+    std::fs::write(
+        dir.path.join("v2.json"),
+        json!({
+            "schema": CARD_SCHEMA,
+            "v": 2,
+            "run_id": "v2",
+            "alive_at_unix_ms": now,
+        })
+        .to_string(),
+    )
+    .expect("v2 card written");
+
+    assert!(
+        read_cards(&dir.path, now).is_empty(),
+        "a v:2 card is a foreign format, not a degraded read"
+    );
+}
+
+/// Cards are tiny heartbeats; a bloated file in the shared dir must
+/// never reach the 500ms poll.
+#[test]
+fn an_oversized_card_file_is_skipped_unread() {
+    let dir = TempDir::new("oversize");
+    let now = runcards::now_ms();
+    let card = json!({
+        "schema": CARD_SCHEMA,
+        "v": 1,
+        "run_id": "bloated",
+        "alive_at_unix_ms": now,
+        "phase": "x".repeat(2 * 1024 * 1024),
+    });
+    std::fs::write(dir.path.join("bloated.json"), card.to_string())
+        .expect("oversized card written");
+
+    assert!(
+        read_cards(&dir.path, now).is_empty(),
+        "a file over the size bound is skipped even when it parses"
+    );
+}
+
+/// Whatever slipped under the size gate is bounded before it reaches
+/// the poller or the webview: only the newest event entries, short.
+#[test]
+fn a_long_event_tail_is_cut_to_its_last_entries() {
+    let dir = TempDir::new("event-tail");
+    let now = runcards::now_ms();
+    let events: Vec<String> = (0..12).map(|index| format!("event {index}")).collect();
+    let card = json!({
+        "schema": CARD_SCHEMA,
+        "v": 1,
+        "run_id": "chatty",
+        "alive_at_unix_ms": now,
+        "events": events,
+    });
+    std::fs::write(dir.path.join("chatty.json"), card.to_string()).expect("card written");
+
+    let cards = read_cards(&dir.path, now);
+    let card: &RunCard = cards.first().expect("chatty card parsed");
+    assert_eq!(card.events.len(), 8);
+    assert_eq!(card.events[0], "event 4", "the newest entries survive");
+    assert_eq!(card.events[7], "event 11");
+}
+
+/// A heartbeat far ahead of our clock is a clock step or a corrupt
+/// card; reading it as alive would block starts forever.
+#[test]
+fn a_heartbeat_far_in_the_future_reads_as_dead() {
+    let dir = TempDir::new("future");
+    let now = runcards::now_ms();
+    dir.write_card("slightly-ahead.json", now + 30_000);
+    dir.write_card("time-traveler.json", now + 61_000);
+
+    let cards = read_cards(&dir.path, now);
+    let slightly = cards
+        .iter()
+        .find(|card| card.run_id == "slightly-ahead")
+        .expect("slightly-ahead card parsed");
+    assert!(!slightly.dead, "a small clock skew still reads alive");
+    let traveler = cards
+        .iter()
+        .find(|card| card.run_id == "time-traveler")
+        .expect("time-traveler card parsed");
+    assert!(traveler.dead, "a clock step must not read forever-alive");
+    let blockers: Vec<&RunCard> = cards.iter().filter(|card| !card.dead).collect();
+    assert_eq!(
+        blockers.len(),
+        1,
+        "only the small-skew card reads alive, never the far-future one"
+    );
+    std::fs::remove_file(dir.path.join("slightly-ahead.json")).expect("card removed");
+    assert!(
+        first_alive(&read_cards(&dir.path, now), now).is_none(),
+        "the far-future card never blocks a start"
+    );
+}
+
+fn set_modified(path: &Path, time: SystemTime) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("leftover opened");
+    file.set_times(std::fs::FileTimes::new().set_modified(time))
+        .expect("mtime set");
+}
+
+/// Rename-failure leftovers (`*.tmp-*`) share the runs dir; old ones
+/// are swept by mtime since they never parse as cards.
+#[test]
+fn the_sweep_also_removes_old_rename_leftovers() {
+    let dir = TempDir::new("tmp-sweep");
+    let now = runcards::now_ms();
+    let day_ago = SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+
+    let old = dir.path.join("ancient.json.tmp-4242");
+    std::fs::write(&old, b"partial write").expect("old leftover written");
+    set_modified(&old, day_ago);
+
+    let fresh = dir.path.join("fresh.json.tmp-4242");
+    std::fs::write(&fresh, b"partial write").expect("fresh leftover written");
+
+    dir.write_card("recently-dead.json", now - 40_000);
+
+    assert_eq!(sweep_stale_cards(&dir.path, now), 1);
+    assert!(!old.exists(), "the old leftover is gone");
+    assert!(
+        fresh.exists(),
+        "a fresh leftover still belongs to a live writer"
+    );
+    assert!(dir.has("recently-dead.json"));
 }
 
 /// The engine serializes a missing time estimate as JSON null (ask

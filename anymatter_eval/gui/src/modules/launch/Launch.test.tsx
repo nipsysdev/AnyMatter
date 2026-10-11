@@ -13,6 +13,7 @@ import {
 import {
   launchRunsFixture,
   launchScenariosFixture,
+  singleRepeatCardFixture,
 } from "./fixtures";
 import { $launchQueue } from "./queue";
 import { $launchData } from "./store";
@@ -199,7 +200,7 @@ describe("Launch", () => {
     });
 
     expect(await screen.findByText(/running for/)).toBeInTheDocument();
-    expect(screen.getByText(/repeat 2\/3 · generate/)).toBeInTheDocument();
+    expect(screen.getByText(/repeat 1\/3 · generate/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(engine.started).toEqual([]);
@@ -251,7 +252,7 @@ describe("Launch", () => {
       ingestCards([card({ events: tail(10) })]);
     });
 
-    expect(screen.getByText(/repeat 2\/3 · generate/)).toBeInTheDocument();
+    expect(screen.getByText(/repeat 1\/3 · generate/)).toBeInTheDocument();
     expect(screen.getByText("5/s")).toBeInTheDocument();
     expect(screen.getByText(/running for 15 min/)).toBeInTheDocument();
     expect(screen.getByText(/generate · 40\/151 · ETA 2:05/)).toBeInTheDocument();
@@ -277,7 +278,7 @@ describe("Launch", () => {
     });
 
     expect(screen.getByText(/started from terminal/)).toBeInTheDocument();
-    expect(screen.getByText(/repeat 2\/3 · generate/)).toBeInTheDocument();
+    expect(screen.getByText(/repeat 1\/3 · generate/)).toBeInTheDocument();
     expect(screen.getByText("generate 102/151")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(
@@ -296,12 +297,65 @@ describe("Launch", () => {
       ingestCards([foreignCard({ dead: true, alive_at_unix_ms: at.getTime() })]);
     });
 
+    // No record carries the foreign card's run id, so the abrupt
+    // line is all that is known.
     expect(
-      screen.getByText(`northlight-machine — ended abruptly at ${clock}`),
+      await screen.findByText(`northlight-machine — ended abruptly at ${clock}`),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Stop" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("reads a dead card's run record as the real outcome", async () => {
+    mockEngine(
+      [],
+      runsWith({ repeats_ok: 2, repeats_failed: 1, graded: true }),
+    );
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([card({ dead: true })]);
+    });
+
+    expect(
+      await screen.findByText(
+        "northlight-machine — heartbeats lost — finished failed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/ended abruptly/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads a dead card's clean record as finished ok", async () => {
+    mockEngine([], runsWith({ repeats_ok: 3, repeats_failed: 0, graded: true }));
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([card({ dead: true })]);
+    });
+
+    expect(
+      await screen.findByText(
+        "northlight-machine — heartbeats lost — finished ok.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no repeat-position language for a single-repeat run", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([singleRepeatCardFixture]);
+    });
+
+    expect(await screen.findByText(/running for/)).toBeInTheDocument();
+    expect(screen.queryByText(/repeat \d\/\d/)).not.toBeInTheDocument();
   });
 
   it("reports each owned end: finished, stopped, and failed", async () => {

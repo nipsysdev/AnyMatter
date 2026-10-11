@@ -16,8 +16,8 @@ export interface LiveRunState {
   /// How this app's last spawned run ended, straight from the
   /// backend's process plumbing. Survives until the next start.
   ownedEnded: OwnedEndedOutcome | null;
-  /// The run id of the last owned card seen on the whiteboard — the
-  /// run record's file stem. The engine deletes the card on a clean
+  /// The run id of the last alive owned card seen on the whiteboard —
+  /// the run record's file stem. The engine deletes the card on a clean
   /// finish before the end event lands, so the id is remembered here
   /// to let the ended summary fetch the run's record.
   ownedRunId: string | null;
@@ -54,14 +54,20 @@ export function deadCard(state: LiveRunState): RunCard | null {
 
 export function ingestCards(cards: RunCard[]) {
   const prev = $liveRun.get();
+  // A DEAD card must not count as the spawn's arrival: a leftover of a
+  // crashed run is swept only after a day, and clearing on it would
+  // kill the starting state of a genuinely new run.
   const pendingStart =
     prev.pendingStart !== null &&
-    cards.some((card) => card.scenario === prev.pendingStart)
+    cards.some((card) => card.scenario === prev.pendingStart && !card.dead)
       ? null
       : prev.pendingStart;
   // Only an owned card names the record this app's run will write; a
-  // foreign one never overwrites the memory.
-  const ownedRunId = cards.find(isOwnedCard)?.run_id ?? prev.ownedRunId;
+  // foreign one never overwrites the memory, and a dead one is a
+  // stale leftover that must never be adopted after a start reset.
+  const ownedRunId =
+    cards.find((card) => isOwnedCard(card) && !card.dead)?.run_id ??
+    prev.ownedRunId;
   $liveRun.set({ ...prev, cards, pendingStart, ownedRunId });
   // A foreign card that was alive and vanished finished cleanly: the
   // engine deletes its card and records the outcome itself, so the

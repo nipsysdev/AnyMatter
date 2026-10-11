@@ -84,6 +84,23 @@ describe("refreshLiveCards", () => {
     expect(state.pendingStart).toBeNull();
   });
 
+  it("keeps the pending start when only a dead card matches", () => {
+    $liveRun.set({
+      cards: [],
+      pendingStart: "north",
+      ownedEnded: null,
+      ownedRunId: null,
+    });
+
+    // A dead leftover of an old crashed run must not read as the new
+    // spawn's arrival.
+    ingestCards([card({ dead: true })]);
+    expect($liveRun.get().pendingStart).toBe("north");
+
+    ingestCards([card()]);
+    expect($liveRun.get().pendingStart).toBeNull();
+  });
+
   it("remembers the owned card's run id for the ended summary", async () => {
     mockIPC((cmd): unknown => {
       if (cmd === "live_run_cards") return [card()];
@@ -211,6 +228,21 @@ describe("startRun", () => {
     expect(await startRun("north")).toBe(true);
     // The next card belongs to the new run; the old id must never
     // pose as its record.
+    expect($liveRun.get().ownedRunId).toBeNull();
+  });
+
+  it("never adopts a dead owned card's run id after a start reset", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "run_start") return null;
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    ingestCards([card({ dead: true, run_id: "old-1" })]);
+    expect(await startRun("north")).toBe(true);
+    // The whiteboard keeps republishing the leftover dead card, and
+    // the new run's card is never seen: the old run's id must stay
+    // forgotten.
+    ingestCards([card({ dead: true, run_id: "old-1" })]);
     expect($liveRun.get().ownedRunId).toBeNull();
   });
 });

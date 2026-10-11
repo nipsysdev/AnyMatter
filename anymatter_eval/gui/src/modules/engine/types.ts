@@ -170,7 +170,7 @@ export interface RunCard {
   done: number;
   total: number;
   rate_per_sec: number;
-    eta_ms: number | null;
+  eta_ms: number | null;
   elapsed_ms: number;
   /** Bounded tail of the engine's event log lines, oldest first. */
   events: string[];

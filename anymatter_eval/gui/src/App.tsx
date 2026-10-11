@@ -284,7 +284,7 @@ function RunControl({
         <span>
           {kind === "foreign" && `started from ${card.owner} · `}
           {card.repeats > 1 &&
-            `repeat ${String(card.repeat + 1)}/${String(card.repeats)} · `}
+            `repeat ${String(card.repeat)}/${String(card.repeats)} · `}
           {card.phase}
           {card.total > 0 && ` · ${String(card.done)}/${String(card.total)}`}
         </span>

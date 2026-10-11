@@ -404,7 +404,6 @@ async fn phases<W: Write>(
                 spec.queries.len() as u64,
                 0.0,
                 None,
-                0,
             );
         }
     }
@@ -480,7 +479,6 @@ async fn pipeline_phase<W: Write>(
                     pipeline_progress.total,
                     pipeline_progress.rate_per_sec,
                     pipeline_progress.eta_ms,
-                    pipeline_progress.elapsed_ms,
                 );
             }
         }

@@ -74,7 +74,7 @@ describe("RunControl strip", () => {
 
     expect(await screen.findByText("quiet-desk")).toBeInTheDocument();
     expect(
-      screen.getByText(/started from terminal · repeat 2\/3 · ask · 1\/10/),
+      screen.getByText(/started from terminal · repeat 1\/3 · ask · 1\/10/),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Stop run" }),
