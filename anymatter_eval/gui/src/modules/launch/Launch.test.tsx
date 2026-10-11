@@ -75,10 +75,12 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: 125_000,
     elapsed_ms: 900_000,
     events: [],
-    current_email: null,
-    current_matter: null,
-    facts_tail: [],
-    matters_tail: [],
+    last_email: null,
+    email_facts: [],
+    facts_total: 0,
+    filings_total: 0,
+    last_matter: null,
+    matter_emails: [],
     ask: null,
     dead: false,
     ...overrides,
@@ -231,7 +233,7 @@ describe("Launch", () => {
     expect(screen.queryByText("not json at all")).not.toBeInTheDocument();
   });
 
-  it("shows the extraction detail: mail-header block, fact rows, step measures", async () => {
+  it("shows the extraction detail: last-email header, its facts, the run total, step measures", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -239,11 +241,11 @@ describe("Launch", () => {
     act(() => {
       ingestCards([
         card({
-          current_email: {
+          last_email: {
             sender: "ada@example.com",
             subject: "Re: kitchen timeline",
           },
-          facts_tail: [
+          email_facts: [
             {
               kind: "person",
               subject: "Ada Lovelace",
@@ -251,6 +253,7 @@ describe("Launch", () => {
               value: "Meridian Bank",
             },
           ],
+          facts_total: 238,
         }),
       ]);
     });
@@ -259,7 +262,7 @@ describe("Launch", () => {
     expect(screen.getByText("Re: kitchen timeline")).toBeInTheDocument();
     expect(screen.getByText("A")).toBeInTheDocument();
     expect(screen.getByText("Facts")).toBeInTheDocument();
-    expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText("238 extracted")).toBeInTheDocument();
     expect(screen.getByText("person")).toBeInTheDocument();
     expect(screen.getByText("Ada Lovelace")).toHaveClass("font-medium");
     expect(screen.getByText("works_for")).toBeInTheDocument();
@@ -274,7 +277,59 @@ describe("Launch", () => {
     expect(screen.getByText("left")).toBeInTheDocument();
   });
 
-  it("shows the matters tail with the newest row as the current one", async () => {
+  it("swaps the extraction header and facts wholesale when the next email completes", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          last_email: {
+            sender: "ada@example.com",
+            subject: "Re: kitchen timeline",
+          },
+          email_facts: [
+            {
+              kind: "person",
+              subject: "Ada Lovelace",
+              predicate: "works_for",
+              value: "Meridian Bank",
+            },
+          ],
+        }),
+      ]);
+    });
+    expect(await screen.findByText("ada@example.com")).toBeInTheDocument();
+
+    act(() => {
+      ingestCards([
+        card({
+          last_email: {
+            sender: "bob@example.com",
+            subject: "Budget sign-off",
+          },
+          email_facts: [
+            {
+              kind: "money",
+              subject: "Budget 2026",
+              predicate: "amount",
+              value: "$12,000",
+            },
+          ],
+          facts_total: 3,
+        }),
+      ]);
+    });
+
+    expect(await screen.findByText("bob@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("ada@example.com")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
+    expect(screen.getByText("$12,000")).toBeInTheDocument();
+    expect(screen.getByText("3 extracted")).toBeInTheDocument();
+  });
+
+  it("shows the filing detail: the last matter's header, its emails, the run total", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -285,21 +340,21 @@ describe("Launch", () => {
           phase: "filing",
           done: 1,
           total: 5,
-          current_matter: "Halcyon rebrand",
-          matters_tail: ["Northlight kickoff", "Meridian Bank Migration"],
+          last_matter: "Meridian Bank Migration",
+          matter_emails: ["Northlight kickoff", "Contract renewal"],
+          filings_total: 7,
         }),
       ]);
     });
 
-    expect(screen.getByText("Matters")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
-    // The in-flight matter is the tail's newest row — never a second
-    // line above the tail repeating it.
-    expect(screen.queryByText("Halcyon rebrand")).not.toBeInTheDocument();
+    expect(await screen.findByText("Meridian Bank Migration")).toBeInTheDocument();
+    expect(screen.getByText("Filed here")).toBeInTheDocument();
+    expect(screen.getByText("7 filed")).toBeInTheDocument();
+    // Newest at the bottom, in filing order.
     const rows = screen.getAllByRole("listitem");
     const oldest = rows.find((row) => within(row).queryByText("Northlight kickoff"));
     const newest = rows.find((row) =>
-      within(row).queryByText("Meridian Bank Migration"),
+      within(row).queryByText("Contract renewal"),
     );
     expect(oldest).not.toBeNull();
     expect(newest).not.toBeNull();
@@ -307,20 +362,48 @@ describe("Launch", () => {
       (oldest as Element).compareDocumentPosition(newest as Element) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getAllByText("current")).toHaveLength(1);
-    expect(screen.getByText("Meridian Bank Migration")).toHaveClass("font-medium");
-    expect(screen.getByText("Northlight kickoff")).not.toHaveClass("font-medium");
-
-    act(() => {
-      ingestCards([card({ phase: "filing", done: 2, total: 5, matters_tail: [] })]);
-    });
-    expect(
-      screen.queryByText("Meridian Bank Migration"),
-    ).not.toBeInTheDocument();
-    expect(await screen.findByText(/No matters yet/)).toBeInTheDocument();
   });
 
-  it("stands the in-flight matter in as the current row before the tail lands", async () => {
+  it("replaces the filing lens when the pipeline files into a different matter", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "filing",
+          done: 1,
+          total: 5,
+          last_matter: "Meridian Bank Migration",
+          matter_emails: ["Northlight kickoff"],
+        }),
+      ]);
+    });
+    expect(
+      await screen.findByText("Meridian Bank Migration"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "filing",
+          done: 2,
+          total: 5,
+          last_matter: "Halcyon rebrand",
+          matter_emails: ["Contract renewal"],
+          filings_total: 4,
+        }),
+      ]);
+    });
+
+    expect(await screen.findByText("Halcyon rebrand")).toBeInTheDocument();
+    expect(screen.queryByText("Northlight kickoff")).not.toBeInTheDocument();
+    expect(screen.getByText("Contract renewal")).toBeInTheDocument();
+    expect(screen.getByText("4 filed")).toBeInTheDocument();
+  });
+
+  it("stands the filing lens in as an empty state before the first filing lands", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -331,14 +414,14 @@ describe("Launch", () => {
           phase: "filing",
           done: 0,
           total: 5,
-          current_matter: "Halcyon rebrand",
-          matters_tail: [],
+          last_matter: null,
+          matter_emails: [],
         }),
       ]);
     });
 
-    expect(screen.getByText("Halcyon rebrand")).toBeInTheDocument();
-    expect(screen.getAllByText("current")).toHaveLength(1);
+    expect(await screen.findByText(/No emails filed yet/)).toBeInTheDocument();
+    expect(screen.getByText("0 filed")).toBeInTheDocument();
   });
 
   it("wipes the detail area when the phase changes", async () => {
@@ -349,13 +432,8 @@ describe("Launch", () => {
     act(() => {
       ingestCards([
         card({
-          phase: "filing",
-          done: 1,
-          total: 5,
-          current_matter: "Meridian Bank Migration",
-          current_email: { sender: "ada@example.com", subject: "kickoff" },
-          matters_tail: ["Northlight kickoff"],
-          facts_tail: [
+          last_email: { sender: "ada@example.com", subject: "kickoff" },
+          email_facts: [
             {
               kind: "person",
               subject: "Ada Lovelace",
@@ -363,18 +441,40 @@ describe("Launch", () => {
               value: "Meridian Bank",
             },
           ],
+          facts_total: 5,
         }),
       ]);
     });
 
-    // The in-flight matter never renders beside the tail that owns it.
-    expect(await screen.findByText("Matters")).toBeInTheDocument();
+    expect(await screen.findByText("ada@example.com")).toBeInTheDocument();
+    expect(screen.queryByText("Meridian Bank Migration")).not.toBeInTheDocument();
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "filing",
+          done: 1,
+          total: 5,
+          last_email: { sender: "ada@example.com", subject: "kickoff" },
+          email_facts: [
+            {
+              kind: "person",
+              subject: "Ada Lovelace",
+              predicate: "works_for",
+              value: "Meridian Bank",
+            },
+          ],
+          last_matter: "Meridian Bank Migration",
+          matter_emails: ["Northlight kickoff"],
+          filings_total: 2,
+        }),
+      ]);
+    });
+
+    // Both lenses ride the card; the phase decides which one shows.
+    expect(await screen.findByText("Meridian Bank Migration")).toBeInTheDocument();
     expect(screen.getByText("Northlight kickoff")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Meridian Bank Migration"),
-    ).not.toBeInTheDocument();
     expect(screen.queryByText("ada@example.com")).not.toBeInTheDocument();
-    expect(screen.queryByText("kickoff")).not.toBeInTheDocument();
     expect(screen.queryByText("Facts")).not.toBeInTheDocument();
 
     act(() => {
@@ -384,16 +484,8 @@ describe("Launch", () => {
           done: 2,
           total: 10,
           ask: { qid: "Q07", question: "who approved the transfer?" },
-          current_matter: "Meridian Bank Migration",
-          matters_tail: ["Northlight kickoff"],
-          facts_tail: [
-            {
-              kind: "person",
-              subject: "Ada Lovelace",
-              predicate: "works_for",
-              value: "Meridian Bank",
-            },
-          ],
+          last_matter: "Meridian Bank Migration",
+          matter_emails: ["Northlight kickoff"],
         }),
       ]);
     });
@@ -402,13 +494,13 @@ describe("Launch", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("asking")).toBeInTheDocument();
     expect(screen.getByText("3 of 10")).toBeInTheDocument();
-    expect(screen.queryByText("Matters")).not.toBeInTheDocument();
+    expect(screen.queryByText("Filed here")).not.toBeInTheDocument();
     expect(screen.queryByText("Northlight kickoff")).not.toBeInTheDocument();
     expect(screen.queryByText("Facts")).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
   });
 
-  it("renders the facts tail newest-last and swaps in an empty state when drained", async () => {
+  it("renders the email's facts newest-last and swaps in an empty state when the lens empties", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -416,7 +508,7 @@ describe("Launch", () => {
     act(() => {
       ingestCards([
         card({
-          facts_tail: [
+          email_facts: [
             {
               kind: "person",
               subject: "Ada Lovelace",
@@ -445,7 +537,7 @@ describe("Launch", () => {
     ).toBeTruthy();
 
     act(() => {
-      ingestCards([card({ facts_tail: [] })]);
+      ingestCards([card({ email_facts: [] })]);
     });
     expect(
       await screen.findByText(/No facts yet/),
@@ -461,7 +553,7 @@ describe("Launch", () => {
     act(() => {
       ingestCards([
         card({
-          facts_tail: [
+          email_facts: [
             {
               kind: "message_meta",
               subject: "-92",
@@ -611,7 +703,7 @@ describe("Launch", () => {
     expect(
       screen.getByText("repeat 1 of 3 · running for 15min"),
     ).toBeInTheDocument();
-    expect(screen.getByText("owned")).toBeInTheDocument();
+    expect(screen.getByText("Owned")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
@@ -693,7 +785,8 @@ describe("Launch", () => {
     expect(
       screen.getByText("repeat 1 of 3 · running for 15min"),
     ).toBeInTheDocument();
-    expect(screen.getByText("watched")).toBeInTheDocument();
+    expect(screen.getByText("Watched")).toBeInTheDocument();
+    expect(screen.getByText("terminal")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(
       screen.queryByText("generate 102/151"),

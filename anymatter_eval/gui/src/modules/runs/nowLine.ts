@@ -26,22 +26,23 @@ function stepPhase(card: RunCard): string {
   return card.ask !== null ? "ask" : card.phase;
 }
 
-/// The current work item, phase-scoped: only the active phase's own
-/// field renders, so a mirror still carrying the previous phase's
-/// email or matter can never pose as the current work.
+/// The last completed unit, phase-scoped: the extraction lens during
+/// extraction, the matter lens during filing — only the active
+/// phase's own field renders, so the other lens can never pose as
+/// current work.
 export function nowLine(card: RunCard): NowLine | null {
   if (card.ask !== null) {
     return { verb: "Asking", text: card.ask.question };
   }
-  if (card.phase === "extracting" && card.current_email !== null) {
-    const text = [card.current_email.sender, card.current_email.subject]
+  if (card.phase === "extracting" && card.last_email !== null) {
+    const text = [card.last_email.sender, card.last_email.subject]
       .filter((part) => part !== "")
       .join(" · ");
     if (text === "") return null;
     return { verb: "Reading", text };
   }
-  if (card.phase === "filing" && card.current_matter) {
-    return { verb: "Filing", text: card.current_matter };
+  if (card.phase === "filing" && card.last_matter) {
+    return { verb: "Filing", text: card.last_matter };
   }
   return null;
 }

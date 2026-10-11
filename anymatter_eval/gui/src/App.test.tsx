@@ -25,10 +25,12 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: 5_000,
     elapsed_ms: 60_000,
     events: [],
-    current_email: null,
-    current_matter: null,
-    facts_tail: [],
-    matters_tail: [],
+    last_email: null,
+    email_facts: [],
+    facts_total: 0,
+    filings_total: 0,
+    last_matter: null,
+    matter_emails: [],
     ask: null,
     dead: false,
     ...overrides,
@@ -64,7 +66,7 @@ describe("RunControl strip", () => {
         return [
           card({
             phase: "extracting",
-            current_email: { sender: "ada@example.com", subject: "kickoff" },
+            last_email: { sender: "ada@example.com", subject: "kickoff" },
           }),
         ];
       }
@@ -79,7 +81,7 @@ describe("RunControl strip", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the previous phase's email out of the now line once filing runs", async () => {
+  it("keeps the extraction lens out of the now line once filing runs", async () => {
     mockCommands((cmd) => {
       if (cmd === "live_run_cards") {
         return [
@@ -87,8 +89,8 @@ describe("RunControl strip", () => {
             phase: "filing",
             done: 1,
             total: 5,
-            current_email: { sender: "ada@example.com", subject: "kickoff" },
-            current_matter: "Meridian Bank Migration",
+            last_email: { sender: "ada@example.com", subject: "kickoff" },
+            last_matter: "Meridian Bank Migration",
           }),
         ];
       }
@@ -116,12 +118,12 @@ describe("RunControl strip", () => {
 
     expect(await screen.findByText("north")).toBeInTheDocument();
     expect(screen.queryByText("quiet-desk")).not.toBeInTheDocument();
-    expect(screen.getByText("owned")).toBeInTheDocument();
+    expect(screen.getByText("Owned")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop run" })).toBeInTheDocument();
   });
 
-  it("shows a foreign run labeled as watched, without a stop", async () => {
+  it("shows a foreign run labeled as watched with its owner, without a stop", async () => {
     mockCommands((cmd) => {
       if (cmd === "live_run_cards") return [foreignCard()];
       return null;
@@ -131,7 +133,8 @@ describe("RunControl strip", () => {
 
     expect(await screen.findByText("quiet-desk")).toBeInTheDocument();
     expect(screen.getByText("repeat 1/3 · ask · 1/10")).toBeInTheDocument();
-    expect(screen.getByText("watched")).toBeInTheDocument();
+    expect(screen.getByText("Watched")).toBeInTheDocument();
+    expect(screen.getByText("terminal")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Stop run" }),

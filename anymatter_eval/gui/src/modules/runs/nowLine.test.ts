@@ -19,10 +19,12 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: null,
     elapsed_ms: 60_000,
     events: [],
-    current_email: null,
-    current_matter: null,
-    facts_tail: [],
-    matters_tail: [],
+    last_email: null,
+    email_facts: [],
+    facts_total: 0,
+    filings_total: 0,
+    last_matter: null,
+    matter_emails: [],
     ask: null,
     dead: false,
     ...overrides,
@@ -169,12 +171,12 @@ describe("nowLine", () => {
     expect(
       nowLine(
         card({
-          current_email: { sender: "ada@example.com", subject: "kickoff" },
+          last_email: { sender: "ada@example.com", subject: "kickoff" },
         }),
       ),
     ).toEqual({ verb: "Reading", text: "ada@example.com · kickoff" });
     expect(
-      nowLine(card({ phase: "filing", current_matter: "Meridian Bank" })),
+      nowLine(card({ phase: "filing", last_matter: "Meridian Bank" })),
     ).toEqual({ verb: "Filing", text: "Meridian Bank" });
     expect(
       nowLine(
@@ -186,15 +188,15 @@ describe("nowLine", () => {
     ).toEqual({ verb: "Asking", text: "who approved the transfer?" });
   });
 
-  it("never lets a previous phase's email or matter pose as current work", () => {
+  it("never lets the other lens pose as current work", () => {
     expect(
       nowLine(
-        card({ phase: "filing", current_matter: null, current_email: { sender: "a@b.c", subject: "old" } }),
+        card({ phase: "filing", last_matter: null, last_email: { sender: "a@b.c", subject: "old" } }),
       ),
     ).toBeNull();
     expect(
       nowLine(
-        card({ phase: "extracting", current_email: null, current_matter: "Meridian Bank" }),
+        card({ phase: "extracting", last_email: null, last_matter: "Meridian Bank" }),
       ),
     ).toBeNull();
   });
@@ -203,8 +205,8 @@ describe("nowLine", () => {
     expect(
       nowLine(
         card({
-          current_email: { sender: "ada@example.com", subject: "kickoff" },
-          current_matter: "Meridian Bank",
+          last_email: { sender: "ada@example.com", subject: "kickoff" },
+          last_matter: "Meridian Bank",
           ask: { qid: "Q01", question: "who approved?" },
         }),
       ),

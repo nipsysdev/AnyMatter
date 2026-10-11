@@ -15,17 +15,18 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::client::docs::{CurrentEmailDoc, FactTailDoc};
+use crate::client::docs::{FactTailDoc, LastEmailDoc};
 use crate::client::session::POLL_INTERVAL;
 
 pub const RUN_CARD_SCHEMA: &str = "anymatter.eval.runcard";
 pub const RUN_CARD_VERSION: u32 = 1;
 /// The event-log tail the card keeps for a log-tail view.
 pub const EVENT_TAIL_LEN: usize = 8;
-/// The live fact tail the card mirrors from the pipeline poll.
-pub const FACT_TAIL_LEN: usize = 30;
-/// The live matter tail the card mirrors from the pipeline poll.
-pub const MATTERS_TAIL_LEN: usize = 30;
+/// The live fact tail the card mirrors from the pipeline poll: the
+/// last completed email's rows.
+pub const EMAIL_FACTS_CAP: usize = 16;
+/// The subjects kept for the matter last filed into.
+pub const MATTER_EMAILS_CAP: usize = 30;
 /// Reader-side staleness contract: a card whose alive_at is older
 /// than this belongs to a dead run.
 pub const ALIVE_STALE_AFTER_MS: u64 = 30_000;
@@ -116,19 +117,27 @@ pub struct RunCardDoc {
     pub elapsed_ms: u64,
     /// The last [`EVENT_TAIL_LEN`] raw --json-events output lines.
     pub events: Vec<String>,
-    /// Live-fact mirrors from the latest pipeline_status poll.
+    /// Live-fact mirrors from the latest pipeline_status poll: the
+    /// lens on the last completed unit plus the run-long counters the
+    /// GUI renders as its count badges.
     #[serde(default)]
-    pub current_email: Option<CurrentEmailDoc>,
+    pub last_email: Option<LastEmailDoc>,
+    /// The last completed email's facts, oldest to newest; the writer
+    /// enforces the cap.
     #[serde(default)]
-    pub current_matter: Option<String>,
-    /// The last [`FACT_TAIL_LEN`] facts the pipeline landed, oldest
-    /// to newest; the writer enforces the cap.
+    pub email_facts: Vec<FactTailDoc>,
+    /// Total facts the pipeline wrote so far this run.
     #[serde(default)]
-    pub facts_tail: Vec<FactTailDoc>,
-    /// The matter names the pipeline filed into, in filing order,
-    /// capped at [`MATTERS_TAIL_LEN`]; the writer enforces the cap.
+    pub facts_total: u64,
+    /// Total messages filed so far this run.
     #[serde(default)]
-    pub matters_tail: Vec<String>,
+    pub filings_total: u64,
+    #[serde(default)]
+    pub last_matter: Option<String>,
+    /// The subjects filed into the last matter, in filing order,
+    /// capped at [`MATTER_EMAILS_CAP`]; the writer enforces the cap.
+    #[serde(default)]
+    pub matter_emails: Vec<String>,
     /// The ask phase's in-flight question, or None outside the phase.
     #[serde(default)]
     pub ask: Option<RunCardAsk>,
@@ -145,10 +154,12 @@ struct Live {
     total: u64,
     rate_per_sec: f64,
     eta_ms: Option<u64>,
-    current_email: Option<CurrentEmailDoc>,
-    current_matter: Option<String>,
-    facts_tail: Vec<FactTailDoc>,
-    matters_tail: Vec<String>,
+    last_email: Option<LastEmailDoc>,
+    email_facts: Vec<FactTailDoc>,
+    facts_total: u64,
+    filings_total: u64,
+    last_matter: Option<String>,
+    matter_emails: Vec<String>,
     ask: Option<RunCardAsk>,
     events: VecDeque<String>,
 }
@@ -176,10 +187,12 @@ impl Live {
             // elapsed, which would freeze the card at 0 for minutes.
             elapsed_ms: now_ms.saturating_sub(identity.started_at_unix_ms),
             events: self.events.iter().cloned().collect(),
-            current_email: self.current_email.clone(),
-            current_matter: self.current_matter.clone(),
-            facts_tail: self.facts_tail.clone(),
-            matters_tail: self.matters_tail.clone(),
+            last_email: self.last_email.clone(),
+            email_facts: self.email_facts.clone(),
+            facts_total: self.facts_total,
+            filings_total: self.filings_total,
+            last_matter: self.last_matter.clone(),
+            matter_emails: self.matter_emails.clone(),
             ask: self.ask.clone(),
         }
     }
@@ -237,29 +250,33 @@ impl RunCardHandle {
     }
 
     /// One live-facts sample, verbatim from a pipeline_status poll.
-    /// The fact tail keeps at most the last [`FACT_TAIL_LEN`] rows and
-    /// the matter tail at most the last [`MATTERS_TAIL_LEN`] names,
-    /// each oldest to newest.
+    /// The lens replaces wholesale: the last completed email's facts
+    /// keep at most [`EMAIL_FACTS_CAP`] rows and the last matter's
+    /// subjects at most [`MATTER_EMAILS_CAP`], each oldest to newest.
     pub fn set_pipeline_facts(
         &self,
-        current_email: Option<CurrentEmailDoc>,
-        current_matter: Option<String>,
-        facts_tail: Vec<FactTailDoc>,
-        matters_tail: Vec<String>,
+        last_email: Option<LastEmailDoc>,
+        email_facts: Vec<FactTailDoc>,
+        facts_total: u64,
+        last_matter: Option<String>,
+        matter_emails: Vec<String>,
+        filings_total: u64,
     ) {
         let mut live = self.locked();
-        live.current_email = current_email;
-        live.current_matter = current_matter;
-        let mut facts_tail = facts_tail;
-        if facts_tail.len() > FACT_TAIL_LEN {
-            facts_tail.drain(..facts_tail.len() - FACT_TAIL_LEN);
+        live.last_email = last_email;
+        let mut email_facts = email_facts;
+        if email_facts.len() > EMAIL_FACTS_CAP {
+            email_facts.drain(..email_facts.len() - EMAIL_FACTS_CAP);
         }
-        live.facts_tail = facts_tail;
-        let mut matters_tail = matters_tail;
-        if matters_tail.len() > MATTERS_TAIL_LEN {
-            matters_tail.drain(..matters_tail.len() - MATTERS_TAIL_LEN);
+        live.email_facts = email_facts;
+        live.facts_total = facts_total;
+        live.last_matter = last_matter;
+        let mut matter_emails = matter_emails;
+        if matter_emails.len() > MATTER_EMAILS_CAP {
+            matter_emails.drain(..matter_emails.len() - MATTER_EMAILS_CAP);
         }
-        live.matters_tail = matters_tail;
+        live.matter_emails = matter_emails;
+        live.filings_total = filings_total;
     }
 
     /// Mark the ask phase's in-flight question.
@@ -547,18 +564,20 @@ mod tests {
             eta_ms: Some(90_000),
             elapsed_ms: 12_000,
             events: vec![r#"{"event":"run_start"}"#.to_string()],
-            current_email: Some(CurrentEmailDoc {
+            last_email: Some(LastEmailDoc {
                 sender: "sarah@northlightstudio.example".to_string(),
                 subject: "Contract renewal".to_string(),
             }),
-            current_matter: Some("Halcyon rebrand".to_string()),
-            facts_tail: vec![FactTailDoc {
+            email_facts: vec![FactTailDoc {
                 kind: "contact_name".to_string(),
                 subject: "sarah@northlightstudio.example".to_string(),
                 predicate: "display_name".to_string(),
                 value: "Sarah Chen".to_string(),
             }],
-            matters_tail: vec!["Halcyon rebrand".to_string()],
+            facts_total: 218,
+            filings_total: 41,
+            last_matter: Some("Halcyon rebrand".to_string()),
+            matter_emails: vec!["Contract renewal".to_string()],
             ask: Some(RunCardAsk {
                 qid: "Q05".to_string(),
                 question: "When is the Halcyon deadline?".to_string(),
@@ -581,10 +600,11 @@ mod tests {
               \"phase\":\"extracting\",\"done\":34,\"total\":149,\
               \"rate_per_sec\":2.1,\"eta_ms\":90000,\"elapsed_ms\":12000,\
               \"events\":[\"{\\\"event\\\":\\\"run_start\\\"}\"],\
-              \"current_email\":{\"sender\":\"sarah@northlightstudio.example\",\"subject\":\"Contract renewal\"},\
-              \"current_matter\":\"Halcyon rebrand\",\
-              \"facts_tail\":[{\"kind\":\"contact_name\",\"subject\":\"sarah@northlightstudio.example\",\"predicate\":\"display_name\",\"value\":\"Sarah Chen\"}],\
-              \"matters_tail\":[\"Halcyon rebrand\"],\
+              \"last_email\":{\"sender\":\"sarah@northlightstudio.example\",\"subject\":\"Contract renewal\"},\
+              \"email_facts\":[{\"kind\":\"contact_name\",\"subject\":\"sarah@northlightstudio.example\",\"predicate\":\"display_name\",\"value\":\"Sarah Chen\"}],\
+              \"facts_total\":218,\"filings_total\":41,\
+              \"last_matter\":\"Halcyon rebrand\",\
+              \"matter_emails\":[\"Contract renewal\"],\
               \"ask\":{\"qid\":\"Q05\",\"question\":\"When is the Halcyon deadline?\"}}"
         );
     }
@@ -812,7 +832,7 @@ mod tests {
 
     /// Cards written before the live-fact fields existed decode with
     /// the additive defaults, so a reader watching an older card
-    /// never breaks.
+    /// never breaks. The pre-lens dual-tail keys drop silently.
     #[test]
     fn old_shape_card_decodes_with_default_live_facts() {
         let old: RunCardDoc = serde_json::from_str(
@@ -823,18 +843,37 @@ mod tests {
                 "eta_ms":null,"elapsed_ms":0,"events":[]}"#,
         )
         .unwrap();
-        assert_eq!(old.current_email, None);
-        assert_eq!(old.current_matter, None);
-        assert!(old.facts_tail.is_empty());
-        assert!(old.matters_tail.is_empty());
+        assert_eq!(old.last_email, None);
+        assert_eq!(old.last_matter, None);
+        assert!(old.email_facts.is_empty());
+        assert!(old.matter_emails.is_empty());
+        assert_eq!(old.facts_total, 0);
+        assert_eq!(old.filings_total, 0);
         assert_eq!(old.ask, None);
+
+        let dual_tail: RunCardDoc = serde_json::from_str(
+            r#"{"schema":"anymatter.eval.runcard","v":1,"run_id":"run-1",
+                "scenario":"s","owner":"gui","started_at_unix_ms":1,
+                "alive_at_unix_ms":2,"repeats":1,"repeat":1,
+                "phase":"extracting","done":0,"total":0,"rate_per_sec":0.0,
+                "eta_ms":null,"elapsed_ms":0,"events":[],
+                "current_email":{"sender":"a@b.example","subject":"old"},
+                "current_matter":"Old matter",
+                "facts_tail":[{"kind":"k","subject":"s","predicate":"p","value":"v"}],
+                "matters_tail":["Old matter"]}"#,
+        )
+        .unwrap();
+        assert_eq!(dual_tail.last_email, None);
+        assert_eq!(dual_tail.last_matter, None);
+        assert!(dual_tail.email_facts.is_empty());
+        assert!(dual_tail.matter_emails.is_empty());
     }
 
-    /// The writer caps the fact tail at the last thirty rows, oldest
-    /// to newest — the same keep-last rule as the event tail.
+    /// The writer caps the last email's facts at the newest sixteen
+    /// rows, oldest to newest.
     #[tokio::test]
-    async fn fact_tail_caps_at_the_last_thirty_rows() {
-        let dir = fresh_dir("fact-tail");
+    async fn email_facts_cap_at_the_newest_sixteen_rows() {
+        let dir = fresh_dir("email-facts");
         let runs = runs_dir(&dir);
         let card = RunCard::start(&runs, "run-11", "s", CardOwner::Terminal, 1).unwrap();
         let path = card_path(&runs, "run-11");
@@ -846,41 +885,45 @@ mod tests {
         };
         card.handle().set_pipeline_facts(
             None,
-            None,
             (0..35).map(|index| fact(format!("k{index}"))).collect(),
+            35,
+            None,
             vec![],
+            0,
         );
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let stored = read_card(&path).unwrap();
-        assert_eq!(stored.facts_tail.len(), FACT_TAIL_LEN);
+        assert_eq!(stored.email_facts.len(), EMAIL_FACTS_CAP);
         assert_eq!(
-            stored.facts_tail[0].kind, "k5",
+            stored.email_facts[0].kind, "k19",
             "the oldest kept row survives the cap"
         );
-        assert_eq!(stored.facts_tail[29].kind, "k34", "the newest row");
+        assert_eq!(stored.email_facts[15].kind, "k34", "the newest row");
+        assert_eq!(stored.facts_total, 35);
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The writer caps the matter tail at the last thirty names, in
-    /// filing order — the same keep-last rule as the fact tail.
+    /// The writer caps the last matter's subjects at the newest
+    /// thirty, in filing order.
     #[tokio::test]
-    async fn matters_tail_caps_at_the_last_thirty_rows() {
-        let dir = fresh_dir("matter-tail");
+    async fn matter_emails_cap_at_the_newest_thirty() {
+        let dir = fresh_dir("matter-emails");
         let runs = runs_dir(&dir);
         let card = RunCard::start(&runs, "run-13", "s", CardOwner::Terminal, 1).unwrap();
         let path = card_path(&runs, "run-13");
-        let matters: Vec<String> = (0..35).map(|index| format!("m{index}")).collect();
+        let subjects: Vec<String> = (0..35).map(|index| format!("m{index}")).collect();
         card.handle()
-            .set_pipeline_facts(None, None, vec![], matters);
+            .set_pipeline_facts(None, vec![], 0, None, subjects, 35);
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let stored = read_card(&path).unwrap();
-        assert_eq!(stored.matters_tail.len(), MATTERS_TAIL_LEN);
+        assert_eq!(stored.matter_emails.len(), MATTER_EMAILS_CAP);
         assert_eq!(
-            stored.matters_tail[0], "m5",
-            "the oldest kept name survives the cap"
+            stored.matter_emails[0], "m5",
+            "the oldest kept subject survives the cap"
         );
-        assert_eq!(stored.matters_tail[29], "m34", "the newest name");
+        assert_eq!(stored.matter_emails[29], "m34", "the newest subject");
+        assert_eq!(stored.filings_total, 35);
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -894,11 +937,11 @@ mod tests {
         let runs = runs_dir(&dir);
         let card = RunCard::start(&runs, "run-12", "s", CardOwner::Terminal, 1).unwrap();
         let path = card_path(&runs, "run-12");
-        let email = CurrentEmailDoc {
+        let email = LastEmailDoc {
             sender: "sarah@northlightstudio.example".to_string(),
             subject: "Contract renewal".to_string(),
         };
-        let tail = vec![FactTailDoc {
+        let facts = vec![FactTailDoc {
             kind: "contact_name".to_string(),
             subject: "sarah@northlightstudio.example".to_string(),
             predicate: "display_name".to_string(),
@@ -906,18 +949,22 @@ mod tests {
         }];
         card.handle().set_pipeline_facts(
             Some(email.clone()),
+            facts,
+            12,
             Some("Halcyon rebrand".to_string()),
-            tail,
-            vec!["Halcyon rebrand".to_string()],
+            vec!["Contract renewal".to_string()],
+            3,
         );
         card.handle()
             .set_ask("Q05", "When is the Halcyon deadline?");
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let stored = read_card(&path).unwrap();
-        assert_eq!(stored.current_email, Some(email));
-        assert_eq!(stored.current_matter.as_deref(), Some("Halcyon rebrand"));
-        assert_eq!(stored.facts_tail.len(), 1);
-        assert_eq!(stored.matters_tail, vec!["Halcyon rebrand"]);
+        assert_eq!(stored.last_email, Some(email));
+        assert_eq!(stored.last_matter.as_deref(), Some("Halcyon rebrand"));
+        assert_eq!(stored.facts_total, 12);
+        assert_eq!(stored.filings_total, 3);
+        assert_eq!(stored.email_facts.len(), 1);
+        assert_eq!(stored.matter_emails, vec!["Contract renewal"]);
         assert_eq!(
             stored.ask,
             Some(RunCardAsk {
@@ -931,7 +978,7 @@ mod tests {
         let stored = read_card(&path).unwrap();
         assert_eq!(stored.ask, None, "the ask marker clears");
         assert_eq!(
-            stored.current_matter.as_deref(),
+            stored.last_matter.as_deref(),
             Some("Halcyon rebrand"),
             "the mirrored facts survive the ask clear"
         );

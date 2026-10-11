@@ -488,10 +488,12 @@ async fn pipeline_phase<W: Write>(
         }
         if let Some(card) = card {
             card.set_pipeline_facts(
-                status.current_email.clone(),
-                status.current_matter.clone(),
-                status.facts_tail.clone(),
-                status.matters_tail.clone(),
+                status.last_email.clone(),
+                status.email_facts.clone(),
+                status.facts_total,
+                status.last_matter.clone(),
+                status.matter_emails.clone(),
+                status.filings_total,
             );
         }
         if let (Some(phase), Some(pipeline_progress)) = (&status.phase, &status.progress) {

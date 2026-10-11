@@ -329,9 +329,11 @@ function Measure({ measure }: { readonly measure: StepMeasure }) {
 }
 
 /// The active phase's own detail, wiped clean on every phase change:
-/// each phase renders only its fields, so a mirror still carrying the
-/// previous phase's email, facts, or matters can never linger into
-/// the next.
+/// each phase renders only its fields, so a lens still carrying the
+/// previous phase's email or matter can never linger into the next.
+/// Both phases read like a lens on the last completed unit: the
+/// header names it, the rows under it belong to it, and the count
+/// badge is the run-long total.
 function PhaseDetail({ card }: { readonly card: RunCard }) {
   if (card.ask !== null) {
     return (
@@ -343,16 +345,15 @@ function PhaseDetail({ card }: { readonly card: RunCard }) {
   if (card.phase === "extracting") {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2">
-        {card.current_email !== null && (
-          <CurrentEmailHeader email={card.current_email} />
-        )}
+        {card.last_email !== null && <LastEmailHeader email={card.last_email} />}
         <TailSection
           label="Facts"
-          count={card.facts_tail.length}
+          badge={`${String(card.facts_total)} extracted`}
+          hasRows={card.email_facts.length > 0}
           empty="No facts yet — they appear as emails are read."
         >
           <ul className="divide-y divide-border">
-            {card.facts_tail.map((fact, index) => (
+            {card.email_facts.map((fact, index) => (
               <FactRow key={index} fact={fact} />
             ))}
           </ul>
@@ -361,48 +362,38 @@ function PhaseDetail({ card }: { readonly card: RunCard }) {
     );
   }
   if (card.phase === "filing") {
-    // The matter in flight is the tail's newest row the moment it is
-    // filed; before that first landing it stands alone as the row.
-    const inFlight = card.current_matter !== null ? [card.current_matter] : [];
-    const matters = card.matters_tail.length > 0 ? card.matters_tail : inFlight;
     return (
-      <TailSection
-        label="Matters"
-        count={matters.length}
-        empty="No matters yet — they appear as mail is filed."
-      >
-        <ul className="divide-y divide-border">
-          {matters.map((name, index) => (
-            <li
-              key={`${name}-${String(index)}`}
-              className={`flex items-center gap-2 py-2 text-sm first:pt-0 last:pb-0 ${
-                index === matters.length - 1 ? "" : "text-muted-foreground"
-              }`}
-            >
-              <span
-                className={`min-w-0 truncate ${
-                  index === matters.length - 1 ? "font-medium" : ""
-                }`}
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {card.last_matter !== null && <MatterHeader matter={card.last_matter} />}
+        <TailSection
+          label="Filed here"
+          badge={`${String(card.filings_total)} filed`}
+          hasRows={card.matter_emails.length > 0}
+          empty="No emails filed yet — they appear as mail is filed."
+        >
+          <ul className="divide-y divide-border">
+            {card.matter_emails.map((subject, index) => (
+              <li
+                key={`${subject}-${String(index)}`}
+                className="truncate py-2 text-sm first:pt-0 last:pb-0"
               >
-                {name}
-              </span>
-              {index === matters.length - 1 && (
-                <Badge variant="secondary">current</Badge>
-              )}
-            </li>
-          ))}
-        </ul>
-      </TailSection>
+                {subject}
+              </li>
+            ))}
+          </ul>
+        </TailSection>
+      </div>
     );
   }
   return null;
 }
 
-/// The message being extracted, presented like one entry in a mail
+/// The last completed email, presented like one entry in a mail
 /// client: an avatar circle with the sender's initial, the sender in
 /// bold beside it, the subject below — a distinct block, not text
-/// lines blending into the facts list.
-function CurrentEmailHeader({
+/// lines blending into the facts list. Replaced when the next email
+/// completes.
+function LastEmailHeader({
   email,
 }: {
   readonly email: { sender: string; subject: string };
@@ -413,7 +404,7 @@ function CurrentEmailHeader({
         aria-hidden
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-sm font-semibold text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200"
       >
-        {senderInitial(email.sender)}
+        {leadingInitial(email.sender)}
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
@@ -427,8 +418,27 @@ function CurrentEmailHeader({
   );
 }
 
-function senderInitial(sender: string): string {
-  return sender.trim().charAt(0).toUpperCase();
+/// The matter of the last filing, in the same header-block shape.
+function MatterHeader({ matter }: { readonly matter: string }) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+      <span
+        aria-hidden
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-sm font-semibold text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200"
+      >
+        {leadingInitial(matter)}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          {matter}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function leadingInitial(text: string): string {
+  return text.trim().charAt(0).toUpperCase();
 }
 
 /// A tail area that describes itself: a small muted caption with a
@@ -436,12 +446,14 @@ function senderInitial(sender: string): string {
 /// one-line empty state so the area never sits blank.
 function TailSection({
   label,
-  count,
+  badge,
+  hasRows,
   empty,
   children,
 }: {
   readonly label: string;
-  readonly count: number;
+  readonly badge: string;
+  readonly hasRows: boolean;
   readonly empty: string;
   readonly children: ReactNode;
 }) {
@@ -451,16 +463,16 @@ function TailSection({
         <span className="text-xs font-medium text-muted-foreground">
           {label}
         </span>
-        <Badge variant="secondary">{String(count)}</Badge>
+        <Badge variant="secondary">{badge}</Badge>
       </div>
-      {count === 0 ? (
+      {hasRows ? (
+        <FollowTail>{children}</FollowTail>
+      ) : (
         <Empty className="flex-1 justify-center rounded-lg py-6">
           <EmptyHeader>
             <EmptyDescription>{empty}</EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : (
-        <FollowTail>{children}</FollowTail>
       )}
     </div>
   );
