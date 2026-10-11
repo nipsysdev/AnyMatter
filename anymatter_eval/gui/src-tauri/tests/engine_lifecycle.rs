@@ -4,13 +4,17 @@
 //! integration targets, which is why these live here and not in the
 //! unit modules.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use anymatter_eval_gui_lib::engine;
+use anymatter_eval_gui_lib::runcards;
 use anymatter_eval_gui_lib::runner::{self, RunHandle, RunOutcome};
+use anymatter_eval_gui_lib::sweep_orphaned_gui_runs;
 
 const GRACE: Duration = Duration::from_millis(300);
 const SETTLE: Duration = Duration::from_millis(300);
@@ -144,4 +148,208 @@ fn one_shot_commands_capture_stdout_stderr_and_exit() {
     assert_eq!(failed.exit, Some(1));
     assert!(failed.stdout.is_empty());
     assert!(failed.stderr.contains("boom"));
+}
+
+fn unique_temp(tag: &str, ext: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "anymatter-eval-gui-detached-{tag}-{}-{nanos}.{ext}",
+        std::process::id()
+    ))
+}
+
+/// Spawn the fake engine leading its own process group (the shape a
+/// GUI spawn has) and return (pid, reaper thread).
+fn spawn_detached_fake(args: &[&str]) -> (i32, thread::JoinHandle<()>) {
+    let mut fake = Command::new(fake_engine_bin())
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("fake engine spawns");
+    let pid = fake.id() as i32;
+    let reaper = thread::spawn(move || {
+        let _ = fake.wait();
+    });
+    (pid, reaper)
+}
+
+/// Spawn the fake engine in THIS process's group — the shape of a
+/// terminal start, where the engine shares the terminal's group.
+fn spawn_adopted_fake(args: &[&str]) -> (i32, thread::JoinHandle<()>) {
+    let mut fake = Command::new(fake_engine_bin())
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("fake engine spawns");
+    let pid = fake.id() as i32;
+    let reaper = thread::spawn(move || {
+        let _ = fake.wait();
+    });
+    (pid, reaper)
+}
+
+/// A process id that is already dead and reaped.
+fn spawn_dead_fake() -> i32 {
+    let mut fake = Command::new(fake_engine_bin())
+        .args(["emit", "0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("fake engine spawns");
+    let pid = fake.id() as i32;
+    let _ = fake.wait();
+    assert!(!proc_alive(pid), "the fake was reaped");
+    pid
+}
+
+fn wait_card_gone(dir: &Path, run_id: &str) {
+    let card = runcards::card_path(dir, run_id);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while card.exists() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!card.exists(), "the swept run's card is cleared");
+}
+
+fn read_child_pid(pid_file: &Path) -> i32 {
+    let mut child_pid = None;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while child_pid.is_none() && std::time::Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(pid_file) {
+            child_pid = text.trim().parse::<i32>().ok();
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    child_pid.expect("fake child pid file written")
+}
+
+fn write_owned_card(dir: &Path, run_id: &str, owner: &str, pid: i32) {
+    let now = runcards::now_ms();
+    let card = serde_json::json!({
+        "schema": runcards::CARD_SCHEMA,
+        "v": runcards::CARD_VERSION,
+        "run_id": run_id,
+        "scenario": "northlight-machine",
+        "owner": owner,
+        "pid": pid,
+        "started_at_unix_ms": now - 60_000,
+        "alive_at_unix_ms": now - 500,
+        "repeats": 1,
+        "repeat": 1,
+        "phase": "extracting",
+        "done": 0,
+        "total": 149,
+        "rate_per_sec": 0.0,
+        "eta_ms": null,
+        "elapsed_ms": 0,
+        "events": [],
+    });
+    std::fs::create_dir_all(dir).expect("runs dir");
+    std::fs::write(runcards::card_path(dir, run_id), card.to_string()).expect("card written");
+}
+
+#[test]
+fn a_startup_sweep_kills_an_orphaned_gui_run_group() {
+    let runs_dir = unique_temp("sweep-kills", "dir");
+    let child_pid_file = unique_temp("child-pid", "txt");
+    let (fake_pid, reaper) =
+        spawn_detached_fake(&["tree", child_pid_file.to_str().expect("utf8 pid path")]);
+    let child_pid = read_child_pid(&child_pid_file);
+    assert!(proc_alive(fake_pid), "fake engine is running");
+    assert!(proc_alive(child_pid), "fake child is running");
+
+    write_owned_card(&runs_dir, "orphan-run", "gui", fake_pid);
+
+    sweep_orphaned_gui_runs(&runs_dir, runcards::now_ms());
+
+    wait_until_gone(&[fake_pid, child_pid]);
+    assert!(!proc_alive(fake_pid), "the orphaned engine is gone");
+    assert!(
+        !proc_alive(child_pid),
+        "the group kill reached the engine's own child"
+    );
+    wait_card_gone(&runs_dir, "orphan-run");
+
+    reaper.join().expect("reaper");
+    let _ = std::fs::remove_file(&child_pid_file);
+    let _ = std::fs::remove_dir_all(&runs_dir);
+}
+
+#[test]
+fn a_startup_sweep_never_touches_terminal_or_foreign_groups() {
+    let runs_dir = unique_temp("sweep-spare", "dir");
+
+    // A terminal-owned card whose engine leads its own group: the
+    // owner gate alone must spare it.
+    let terminal_pid_file = unique_temp("terminal-child-pid", "txt");
+    let (terminal_pid, terminal_reaper) =
+        spawn_detached_fake(&["tree", terminal_pid_file.to_str().expect("utf8 pid path")]);
+    let terminal_child = read_child_pid(&terminal_pid_file);
+    write_owned_card(&runs_dir, "terminal-run", "terminal", terminal_pid);
+
+    // A gui-owned card whose pid shares this process's group instead
+    // of leading its own: the group-leader gate must spare it, and a
+    // group kill here would take down the test runner itself.
+    let adopted_pid_file = unique_temp("adopted-child-pid", "txt");
+    let (adopted_pid, adopted_reaper) =
+        spawn_adopted_fake(&["tree", adopted_pid_file.to_str().expect("utf8 pid path")]);
+    let adopted_child = read_child_pid(&adopted_pid_file);
+    assert_ne!(
+        unsafe { libc::getpgid(adopted_pid) },
+        adopted_pid,
+        "the adopted fake shares a foreign group"
+    );
+    write_owned_card(&runs_dir, "shared-group-run", "gui", adopted_pid);
+
+    sweep_orphaned_gui_runs(&runs_dir, runcards::now_ms());
+
+    thread::sleep(Duration::from_millis(500));
+    assert!(proc_alive(terminal_pid), "the terminal run is untouched");
+    assert!(proc_alive(terminal_child), "its child is untouched");
+    assert!(proc_alive(adopted_pid), "the shared-group run is untouched");
+    assert!(proc_alive(adopted_child), "its child is untouched");
+    assert!(
+        runcards::card_path(&runs_dir, "terminal-run").exists(),
+        "the terminal-owned card is left to the staleness rules"
+    );
+    assert!(
+        runcards::card_path(&runs_dir, "shared-group-run").exists(),
+        "the shared-group card is left to the staleness rules"
+    );
+
+    // Cleanup: tear down the untouched trees ourselves.
+    unsafe {
+        libc::kill(-terminal_pid, libc::SIGKILL);
+    }
+    unsafe {
+        libc::kill(adopted_pid, libc::SIGKILL);
+        libc::kill(adopted_child, libc::SIGKILL);
+    }
+    wait_until_gone(&[terminal_pid, terminal_child, adopted_pid, adopted_child]);
+    terminal_reaper.join().expect("terminal reaper");
+    adopted_reaper.join().expect("adopted reaper");
+    let _ = std::fs::remove_file(&terminal_pid_file);
+    let _ = std::fs::remove_file(&adopted_pid_file);
+    let _ = std::fs::remove_dir_all(&runs_dir);
+}
+
+#[test]
+fn a_startup_sweep_leaves_a_card_whose_process_group_is_gone() {
+    let runs_dir = unique_temp("sweep-dead", "dir");
+    let dead_pid = spawn_dead_fake();
+    write_owned_card(&runs_dir, "dead-run", "gui", dead_pid);
+
+    sweep_orphaned_gui_runs(&runs_dir, runcards::now_ms());
+
+    assert!(
+        runcards::card_path(&runs_dir, "dead-run").exists(),
+        "a dead run's card is a staleness-rule matter, not a kill"
+    );
+    let _ = std::fs::remove_dir_all(&runs_dir);
 }

@@ -10,7 +10,6 @@ export type RunsListState =
 export const $runsList = atom<RunsListState>({ status: "loading" });
 
 export async function loadRunsList() {
-  $runsList.set({ status: "loading" });
   try {
     $runsList.set({ status: "ready", runs: await readRuns() });
   } catch (error) {

@@ -95,6 +95,12 @@ pub struct RunCardDoc {
     pub run_id: String,
     pub scenario: String,
     pub owner: CardOwner,
+    /// The writer's process id. A GUI-spawned engine leads its own
+    /// process group, so this doubles as the pgid a later app
+    /// instance needs to stop an orphaned run; other starters only
+    /// ever treat it as informational.
+    #[serde(default)]
+    pub pid: Option<u32>,
     pub started_at_unix_ms: u64,
     pub alive_at_unix_ms: u64,
     pub repeats: usize,
@@ -155,6 +161,7 @@ impl Live {
             run_id: identity.run_id.clone(),
             scenario: identity.scenario.clone(),
             owner: identity.owner,
+            pid: Some(identity.pid),
             started_at_unix_ms: identity.started_at_unix_ms,
             alive_at_unix_ms: now_ms,
             repeats: identity.repeats,
@@ -183,6 +190,7 @@ struct Identity {
     run_id: String,
     scenario: String,
     owner: CardOwner,
+    pid: u32,
     repeats: usize,
     started_at_unix_ms: u64,
 }
@@ -301,6 +309,7 @@ impl RunCard {
             run_id: run_id.to_string(),
             scenario: scenario.to_string(),
             owner,
+            pid: std::process::id(),
             repeats,
             started_at_unix_ms: now_ms(),
         };
@@ -496,6 +505,7 @@ mod tests {
             run_id: doc.run_id,
             scenario: doc.scenario,
             owner: doc.owner,
+            pid: doc.pid.unwrap_or_else(std::process::id),
             repeats: doc.repeats,
             started_at_unix_ms: doc.started_at_unix_ms,
         }
@@ -525,6 +535,7 @@ mod tests {
             run_id: "northlight-machine-20261011T040000Z-abc1234".to_string(),
             scenario: "northlight-machine".to_string(),
             owner: CardOwner::Gui,
+            pid: Some(4242),
             started_at_unix_ms: 1_760_000_000_000,
             alive_at_unix_ms: 1_760_000_000_500,
             repeats: 3,
@@ -564,7 +575,7 @@ mod tests {
             json,
             "{\"schema\":\"anymatter.eval.runcard\",\"v\":1,\
               \"run_id\":\"northlight-machine-20261011T040000Z-abc1234\",\
-              \"scenario\":\"northlight-machine\",\"owner\":\"gui\",\
+               \"scenario\":\"northlight-machine\",\"owner\":\"gui\",\"pid\":4242,\
               \"started_at_unix_ms\":1760000000000,\
               \"alive_at_unix_ms\":1760000000500,\"repeats\":3,\"repeat\":2,\
               \"phase\":\"extracting\",\"done\":34,\"total\":149,\
@@ -622,6 +633,7 @@ mod tests {
         assert_eq!(initial.run_id, "run-1");
         assert_eq!(initial.scenario, "northlight-machine");
         assert_eq!(initial.owner, CardOwner::Terminal);
+        assert_eq!(initial.pid, Some(std::process::id()));
         assert_eq!(initial.repeats, 2);
         assert_eq!(initial.repeat, 1);
         assert_eq!(initial.phase, "starting");

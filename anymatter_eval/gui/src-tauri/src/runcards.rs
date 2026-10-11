@@ -91,6 +91,10 @@ pub struct RunCard {
     pub run_id: String,
     pub scenario: String,
     pub owner: String,
+    /// The engine's process id (the process-group id of a GUI-spawned
+    /// run); the only handle a later app instance has to an orphaned
+    /// run. Absent on cards written before this field existed.
+    pub pid: Option<u32>,
     pub started_at_unix_ms: u64,
     pub alive_at_unix_ms: u64,
     pub repeats: u64,
@@ -130,6 +134,12 @@ pub fn state_dir() -> PathBuf {
 
 pub fn runs_dir() -> PathBuf {
     state_dir().join("runs")
+}
+
+/// Where a run's card lives: `<runs_dir>/<run_id>.json`, matching the
+/// engine's own layout.
+pub fn card_path(dir: &Path, run_id: &str) -> PathBuf {
+    dir.join(format!("{run_id}.json"))
 }
 
 /// Milliseconds since the Unix epoch.

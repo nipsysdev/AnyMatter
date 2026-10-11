@@ -16,7 +16,8 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use crate::engine::CmdOutcome;
 use crate::runner::RunHandle;
 
-/// SIGTERM→SIGKILL grace for a user stop.
+/// SIGTERM→SIGKILL grace for engine teardown, on a user stop and in
+/// the startup sweep alike.
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// How long the exit watcher waits for a mid-start spawn to become
@@ -173,6 +174,40 @@ async fn run_start(
     Ok(())
 }
 
+/// The startup sweep's kill targets: live gui-owned cards that carry
+/// the engine's pid. Terminal-owned cards are never targets — the GUI
+/// does not own that process — and a stale card is a dead run.
+fn orphan_kill_targets(cards: &[runcards::RunCard], now_ms: u64) -> Vec<(String, i32)> {
+    cards
+        .iter()
+        .filter(|card| card.owner == "gui" && card.pid.is_some() && card.is_alive(now_ms))
+        .map(|card| (card.run_id.clone(), card.pid.unwrap_or_default() as i32))
+        .collect()
+}
+
+/// Startup sweep: an owned card with a fresh heartbeat names an engine
+/// this process never spawned — the orphan of a prior app instance (a
+/// rebuild kills the app, the engine's own process group survives). A
+/// GUI-spawned engine leads its own process group, so only a pid that
+/// is its own group's leader is killed: a pid sharing a terminal's
+/// group is never signalled, and its card falls to the staleness
+/// rules. A dead pid skips the kill outright — its card is a
+/// staleness-rule matter too.
+pub fn sweep_orphaned_gui_runs(dir: &Path, now_ms: u64) {
+    for (run_id, pid) in orphan_kill_targets(&runcards::read_cards(dir, now_ms), now_ms) {
+        // getpgid fails on a dead pid and differs on a group member,
+        // so this one check is both the liveness probe and the
+        // leader gate.
+        if unsafe { libc::getpgid(pid) } != pid {
+            continue;
+        }
+        let dir = dir.to_path_buf();
+        runner::stop_group(pid, STOP_GRACE, move || {
+            let _ = std::fs::remove_file(runcards::card_path(&dir, &run_id));
+        });
+    }
+}
+
 #[tauri::command]
 fn run_stop(state: tauri::State<RunnerState>) -> Result<bool, String> {
     // Stop kills the engine process group. When the model sidecar was
@@ -209,6 +244,10 @@ pub fn run() {
     tauri::Builder::default()
         .manage(RunnerState::new())
         .setup(|app| {
+            // An orphan of a prior app instance still runs with a
+            // fresh card on the whiteboard; stop it before anything
+            // reads the dir as truth.
+            sweep_orphaned_gui_runs(&runcards::runs_dir(), runcards::now_ms());
             // Leftovers of runs that died more than a day ago never
             // come back; sweep them before anything reads the dir.
             runcards::sweep_stale_cards(&runcards::runs_dir(), runcards::now_ms());
@@ -295,12 +334,22 @@ mod tests {
     }
 
     fn write_card(dir: &Path, run_id: &str, alive_at_unix_ms: u64) {
-        let card = serde_json::json!({
+        write_card_as(dir, run_id, "terminal", alive_at_unix_ms, None);
+    }
+
+    fn write_card_as(
+        dir: &Path,
+        run_id: &str,
+        owner: &str,
+        alive_at_unix_ms: u64,
+        pid: Option<u32>,
+    ) {
+        let mut card = serde_json::json!({
             "schema": runcards::CARD_SCHEMA,
             "v": runcards::CARD_VERSION,
             "run_id": run_id,
             "scenario": "northlight-machine",
-            "owner": "terminal",
+            "owner": owner,
             "started_at_unix_ms": alive_at_unix_ms - 60_000,
             "alive_at_unix_ms": alive_at_unix_ms,
             "repeats": 1,
@@ -313,6 +362,9 @@ mod tests {
             "elapsed_ms": 0,
             "events": [],
         });
+        if let Some(pid) = pid {
+            card["pid"] = serde_json::json!(pid);
+        }
         std::fs::write(dir.join(format!("{run_id}.json")), card.to_string()).expect("card written");
     }
 
@@ -340,5 +392,35 @@ mod tests {
             card_gate_error(&dir.0, now).is_none(),
             "a card gone stale mid-build must not block the spawn"
         );
+    }
+
+    #[test]
+    fn the_sweep_targets_only_live_gui_cards_that_carry_a_pid() {
+        let dir = TempRunsDir::new("sweep-targets");
+        let now = runcards::now_ms();
+
+        let targets = || orphan_kill_targets(&runcards::read_cards(&dir.0, now), now);
+        assert!(targets().is_empty(), "empty dir");
+
+        write_card_as(&dir.0, "foreign", "terminal", now - 1_000, Some(4242));
+        assert!(
+            targets().is_empty(),
+            "a terminal-owned run is never the GUI's to kill"
+        );
+
+        write_card_as(&dir.0, "pidless-own", "gui", now - 1_000, None);
+        assert!(
+            targets().is_empty(),
+            "a card without a pid names no process to kill"
+        );
+
+        write_card_as(&dir.0, "dead-own", "gui", now - 40_000, Some(4242));
+        assert!(
+            targets().is_empty(),
+            "a stale card is a dead run, not a kill target"
+        );
+
+        write_card_as(&dir.0, "live-own", "gui", now - 1_000, Some(4242));
+        assert_eq!(targets(), vec![("live-own".into(), 4242)]);
     }
 }
