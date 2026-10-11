@@ -2,8 +2,14 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RunCard } from "../engine/types";
 import { $page } from "../nav/store";
-import { $liveRun, resetLiveRun } from "../runs/live";
+import {
+  ingestCards,
+  ingestOwnedEnded,
+  refreshLiveCards,
+  resetLiveRun,
+} from "../runs/live";
 import {
   launchRunsFixture,
   launchScenariosFixture,
@@ -13,22 +19,23 @@ import { $launchData } from "./store";
 import Launch from "./Launch";
 
 // mockIPC stands in for every engine call; run_start only records the
-// scenario — the tests drive $liveRun directly, so the queue advances
-// on hand-set "ended" states with no real timers. Each branch returns
-// the shape its real invoke would, so the handler's return type is
-// unknown by construction.
-function mockEngine() {
+// scenario — the tests drive the card store through its ingest
+// functions, so the queue advances on hand-set owned-ended outcomes
+// with no real timers. Each branch returns the shape its real invoke
+// would, so the handler's return type is unknown by construction.
+function mockEngine(liveCards: RunCard[] = []) {
   const started: string[] = [];
   let stopCalls = 0;
-  mockIPC((cmd, args): unknown => {
-    if (cmd === "engine_cmd") {
+  let engineCmds = 0;
+  mockIPC((cmd, args): unknown => {    if (cmd === "engine_cmd") {
+      engineCmds += 1;
       const subcommand = (args as { args: string[] }).args[0];
       const docs: Record<string, unknown> = {
         scenarios: launchScenariosFixture,
         runs: launchRunsFixture,
       };
       if (subcommand === undefined || !(subcommand in docs)) {
-        throw new Error(`unexpected engine command: ${String(subcommand)}`);
+        return { exit: 1, stdout: "", stderr: "unused" };
       }
       return { exit: 0, stdout: JSON.stringify(docs[subcommand]), stderr: "" };
     }
@@ -40,42 +47,43 @@ function mockEngine() {
       stopCalls += 1;
       return true;
     }
+    if (cmd === "live_run_cards") return liveCards;
     return null;
   });
   return {
     started,
     stopCalls: () => stopCalls,
+    engineCmds: () => engineCmds,
   };
 }
 
-function setRunning(scenario: string, recordPath: string | null = null) {
-  act(() => {
-    $liveRun.set({
-      status: "running",
-      scenario,
-      repeats: 3,
-      repeat: 1,
-      phase: "generate",
-      done: 40,
-      total: 151,
-      etaMs: 125_000,
-      recordPath,
-      events: [],
-    });
-  });
+function card(overrides: Partial<RunCard> = {}): RunCard {
+  return {
+    schema: "anymatter.eval.runcard",
+    run_id: "own-1",
+    scenario: "northlight-machine",
+    owner: "gui",
+    started_at_unix_ms: 1_000,
+    alive_at_unix_ms: 900_000,
+    repeats: 3,
+    repeat: 1,
+    phase: "generate",
+    done: 40,
+    total: 151,
+    rate_per_sec: 4.5,
+    eta_ms: 125_000,
+    elapsed_ms: 900_000,
+    events: [],
+    dead: false,
+    ...overrides,
+  };
 }
 
-function setEnded(scenario: string, stoppedByUser = false) {
-  act(() => {
-    $liveRun.set({
-      status: "ended",
-      scenario,
-      exit: stoppedByUser ? 1 : 0,
-      stoppedByUser,
-      stderrTail: "",
-    });
-  });
-}
+const foreignCard = (overrides: Partial<RunCard> = {}) =>
+  card({ run_id: "ext-1", owner: "terminal", ...overrides });
+
+const tail = (count: number): string[] =>
+  Array.from({ length: count }, (_, index) => `generate ${String(100 + index)}/151`);
 
 beforeEach(() => {
   $launchData.set({ status: "loading" });
@@ -85,14 +93,8 @@ beforeEach(() => {
 
 afterEach(() => {
   // A failed assertion can leave the queue drain suspended waiting
-  // for a terminal state; end it so the next test starts idle.
-  $liveRun.set({
-    status: "ended",
-    scenario: "",
-    exit: null,
-    stoppedByUser: false,
-    stderrTail: "",
-  });
+  // for a terminal outcome; end it so the next test starts idle.
+  ingestOwnedEnded({ exit: null, stopped_by_user: false, stderr_tail: "" });
   resetLiveRun();
   vi.restoreAllMocks();
 });
@@ -115,7 +117,21 @@ describe("Launch", () => {
     expect(screen.getByText("2 scenarios · ~40 min")).toBeInTheDocument();
   });
 
-  it("runs the selected queue in order, shows the recorded line, and reports the total", async () => {
+  it("recovers the live run from the card list on mount", async () => {
+    const engine = mockEngine([card()]);
+    render(<Launch />);
+    await act(async () => {
+      await refreshLiveCards();
+    });
+
+    expect(await screen.findByText(/running for/)).toBeInTheDocument();
+    expect(screen.getByText(/repeat 2\/3 · generate/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+    expect(engine.started).toEqual([]);
+  });
+
+  it("runs the selected queue in order and reports the total", async () => {
     const engine = mockEngine();
     const user = userEvent.setup();
 
@@ -127,18 +143,16 @@ describe("Launch", () => {
     await waitFor(() => {
       expect(engine.started).toEqual(["northlight-machine"]);
     });
-
-    setRunning("northlight-machine", "/runs/north-3.record");
-    setEnded("northlight-machine");
-    expect(
-      await screen.findByText("Recorded: north-3.record"),
-    ).toBeInTheDocument();
+    act(() => {
+      ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    });
 
     await waitFor(() => {
       expect(engine.started).toEqual(["northlight-machine", "quiet-desk"]);
     });
-
-    setEnded("quiet-desk");
+    act(() => {
+      ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    });
 
     expect(await screen.findByText("Done — 2 runs recorded")).toBeInTheDocument();
     expect(screen.getByText("northlight-machine — recorded")).toBeInTheDocument();
@@ -148,7 +162,7 @@ describe("Launch", () => {
     expect($page.get()).toEqual({ kind: "dashboard" });
   });
 
-  it("shows only the last eight stream events while running", async () => {
+  it("shows the owned run card with the last eight log lines", async () => {
     const engine = mockEngine();
     const user = userEvent.setup();
 
@@ -159,92 +173,103 @@ describe("Launch", () => {
     await waitFor(() => {
       expect(engine.started).toEqual(["northlight-machine"]);
     });
-
     act(() => {
-      $liveRun.set({
-        status: "running",
-        scenario: "northlight-machine",
-        repeats: 3,
-        repeat: 1,
-        phase: "generate",
-        done: 150,
-        total: 151,
-        etaMs: 42_000,
-        recordPath: null,
-        events: Array.from({ length: 10 }, (_, index) => ({
-          event: "progress" as const,
-          schema_version: 1,
-          repeat: 1,
-          repeats: 3,
-          phase: "generate",
-          done: 100 + index,
-          total: 151,
-          rate_per_sec: 4.5,
-          eta_ms: 42_000,
-          elapsed_ms: (100 + index) * 222,
-        })),
-      });
+      ingestCards([card({ events: tail(10) })]);
     });
 
-    expect(screen.getByText(/generate · 150\/151 · ETA 0:42/)).toBeInTheDocument();
+    expect(screen.getByText(/repeat 2\/3 · generate/)).toBeInTheDocument();
     expect(screen.getByText("5/s")).toBeInTheDocument();
+    expect(screen.getByText(/running for 15 min/)).toBeInTheDocument();
+    expect(screen.getByText(/generate · 40\/151 · ETA 2:05/)).toBeInTheDocument();
     expect(
-      screen.queryByText(/generate 100\/151/),
+      screen.queryByText("generate 100/151"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/generate 109\/151/)).toBeInTheDocument();
-    // The whole-run bar rides on top of the phase bar.
-    expect(screen.getByText(/whole run · ~/)).toBeInTheDocument();
+    expect(screen.getByText("generate 109/151")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 
-    // Let the queue drain finish so the next test starts idle.
-    setEnded("northlight-machine");
-    await screen.findByText("Done — 1 run recorded");
+    act(() => {
+      ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    });
+    expect(await screen.findByText("Run finished.")).toBeInTheDocument();
   });
 
-  it("hides all repeat language on a single-pass run", async () => {
-    const engine = mockEngine();
-    const user = userEvent.setup();
-
+  it("shows a foreign run watch-only: full display, no stop", async () => {
+    mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
-    await user.click(screen.getByRole("button", { name: "Start" }));
-
-    await waitFor(() => {
-      expect(engine.started).toEqual(["northlight-machine"]);
-    });
 
     act(() => {
-      $liveRun.set({
-        status: "running",
-        scenario: "northlight-machine",
-        repeats: 1,
-        repeat: 0,
-        phase: "generate",
-        done: 120,
-        total: 151,
-        etaMs: 42_000,
-        recordPath: null,
-        events: [
-          {
-            event: "progress" as const,
-            schema_version: 1,
-            repeat: 0,
-            repeats: 1,
-            phase: "generate",
-            done: 120,
-            total: 151,
-            rate_per_sec: 4.5,
-            eta_ms: 42_000,
-            elapsed_ms: 1000,
-          },
-        ],
-      });
+      ingestCards([foreignCard({ events: tail(3) })]);
     });
 
-    expect(screen.getByText(/^generate$/)).toBeInTheDocument();
-    expect(screen.queryByText(/repeat/)).not.toBeInTheDocument();
+    expect(screen.getByText(/started from terminal/)).toBeInTheDocument();
+    expect(screen.getByText(/repeat 2\/3 · generate/)).toBeInTheDocument();
+    expect(screen.getByText("generate 102/151")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Stop" }),
+    ).not.toBeInTheDocument();
+  });
 
-    setEnded("northlight-machine");
-    await screen.findByText("Done — 1 run recorded");
+  it("marks a dead card as an abrupt end once nothing is live", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    const at = new Date(1_760_123_456_789);
+    const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    act(() => {
+      ingestCards([foreignCard({ dead: true, alive_at_unix_ms: at.getTime() })]);
+    });
+
+    expect(
+      screen.getByText(`northlight-machine — ended abruptly at ${clock}`),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Stop" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reports each owned end: finished, stopped, and failed", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestOwnedEnded({ exit: 0, stopped_by_user: false, stderr_tail: "" });
+    });
+    // Each end also triggers a history refresh, which flips the page
+    // through loading before the summary settles.
+    expect(await screen.findByText("Run finished.")).toBeInTheDocument();
+
+    act(() => {
+      ingestOwnedEnded({ exit: null, stopped_by_user: true, stderr_tail: "" });
+    });
+    expect(await screen.findByText("Stopped by user.")).toBeInTheDocument();
+
+    act(() => {
+      ingestOwnedEnded({ exit: 1, stopped_by_user: false, stderr_tail: "boom" });
+    });
+    expect(await screen.findByText("boom")).toBeInTheDocument();
+  });
+
+  it("refreshes the records when a foreign run finishes cleanly", async () => {
+    const engine = mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([foreignCard()]);
+    });
+    const before = engine.engineCmds();
+    expect(before).toBeGreaterThan(0); // the initial page load
+
+    act(() => {
+      ingestCards([]);
+    });
+    await waitFor(() => {
+      expect(engine.engineCmds()).toBeGreaterThan(before);
+    });
   });
 
   it("stops mid-queue: kills the run and clears the remaining queue", async () => {
@@ -267,7 +292,9 @@ describe("Launch", () => {
     await user.click(screen.getByRole("button", { name: "Stop run" }));
 
     expect(engine.stopCalls()).toBe(1);
-    setEnded("northlight-machine", true);
+    act(() => {
+      ingestOwnedEnded({ exit: null, stopped_by_user: true, stderr_tail: "" });
+    });
 
     await screen.findByText("Stopped — 0 runs recorded");
     await waitFor(() => {

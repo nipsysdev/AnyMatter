@@ -151,81 +151,46 @@ export interface CompareDoc {
   questions_moved: { qid: string; verdicts_a: string[]; verdicts_b: string[] }[];
 }
 
-// The live `run --json-events` stream. Ephemeral events follow the
-// additive law for EXTRA fields only; `gui_stream_end` is this app's
-// own terminal line after the engine exits.
-export type RunStreamEvent =
-  | {
-      event: "run_start";
-      schema_version: number;
-      scenario: string;
-      repeats: number;
-      cli_path: string;
-      cli_channel: string;
-      cli_built: string;
-      model_mode: string;
-      model_acquisition: string;
-      manifest_path: string;
-      world_hash: string;
-      manifest_sha256: string;
-    }
-  | {
-      event: "progress";
-      schema_version: number;
-      repeat: number;
-      repeats: number;
-      phase: string;
-      done: number;
-      total: number;
-      rate_per_sec: number;
-      eta_ms: number | null;
-      elapsed_ms: number;
-    }
-  | {
-      event: "repeat_done";
-      schema_version: number;
-      repeat: number;
-      status: string;
-      duration_ms: number;
-      phases_ms: Record<string, number>;
-    }
-  | {
-      event: "run_end";
-      schema_version: number;
-      record_path: string | null;
-      report_path: string | null;
-      // Older emitters predate the field: treat undefined as unknown.
-      score?: string;
-      exit: number;
-    }
-  | {
-      event: "gui_stream_end";
-      exit: number | null;
-      stopped_by_user: boolean;
-      stderr_tail: string;
-    };
+// One live run card, exactly the backend's runcards.rs envelope plus
+// its derived `dead` verdict. The backend republishes the full list
+// on every change; a card whose run ended cleanly is deleted by the
+// engine, so a vanished card is a clean finish and a dead card is an
+// abrupt one.
+export interface RunCard {
+  schema: string;
+  run_id: string;
+  scenario: string;
+  /** "gui" means this app spawned the run; anything else is external. */
+  owner: string;
+  started_at_unix_ms: number;
+  alive_at_unix_ms: number;
+  repeats: number;
+  repeat: number;
+  phase: string;
+  done: number;
+  total: number;
+  rate_per_sec: number;
+    eta_ms: number | null;
+  elapsed_ms: number;
+  /** Bounded tail of the engine's event log lines, oldest first. */
+  events: string[];
+  dead: boolean;
+}
 
-/// Parse one stream line; unknown event tags (a newer engine) return
-/// undefined so callers skip them instead of crashing.
-export function parseStreamLine(line: string): RunStreamEvent | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== "object" || parsed === null) return undefined;
-  const tag = (parsed as { event?: unknown }).event;
-  const known = [
-    "run_start",
-    "progress",
-    "repeat_done",
-    "run_end",
-    "gui_stream_end",
-  ];
-  return typeof tag === "string" && known.includes(tag)
-    ? (parsed as RunStreamEvent)
-    : undefined;
+// How a GUI-spawned run's process ended, from the backend's own
+// plumbing (runs://owned-ended).
+export interface OwnedEndedWire {
+  exit: number | null;
+  stopped_by_user: boolean;
+  stderr_tail: string;
+}
+
+// The same outcome as the store holds it — the wire casing is
+// normalized once, at the ingest boundary.
+export interface OwnedEndedOutcome {
+  exit: number | null;
+  stoppedByUser: boolean;
+  stderrTail: string;
 }
 
 // The seven graded dimensions, in engine order — the dashboard's card

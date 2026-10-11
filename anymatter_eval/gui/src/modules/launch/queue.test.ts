@@ -3,7 +3,7 @@ import { $liveRun, resetLiveRun } from "../runs/live";
 import { $launchQueue, queueBusy, startQueue, stopQueue } from "./queue";
 
 // The queue's terminal waits and skip paths are pure store logic —
-// drive them with $liveRun transitions, no engine.
+// drive them with owned-ended outcomes, no engine.
 afterEach(() => {
   resetLiveRun();
   $launchQueue.set({ remaining: [], done: [] });
@@ -12,11 +12,8 @@ afterEach(() => {
 
 function endRun(exit: number | null, stopped: boolean) {
   $liveRun.set({
-    status: "ended",
-    scenario: "north",
-    exit,
-    stoppedByUser: stopped,
-    stderrTail: "",
+    ...$liveRun.get(),
+    ownedEnded: { exit, stoppedByUser: stopped, stderrTail: "" },
   });
 }
 

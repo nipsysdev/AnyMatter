@@ -1,125 +1,166 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseStreamLine, type RunStreamEvent } from "../engine/types";
-import { $liveRun, absorbEvent, resetLiveRun, startRun, stopRun } from "./live";
+import type { RunCard } from "../engine/types";
+import {
+  $liveRun,
+  deadCard,
+  displayCard,
+  ingestCards,
+  ingestOwnedEnded,
+  refreshLiveCards,
+  resetLiveRun,
+  startRun,
+} from "./live";
 
-const runStartLine = JSON.stringify({
-  event: "run_start",
-  schema_version: 1,
-  scenario: "north",
-  repeats: 3,
-  cli_path: "/cli",
-  cli_channel: "debug",
-  cli_built: "today",
-  model_mode: "sidecar",
-  model_acquisition: "door-adopted",
-  manifest_path: "/m.db",
-  world_hash: "0123",
-  manifest_sha256: "a",
-});
-
-function terminalLine(exit: number | null, stopped: boolean): string {
-  return JSON.stringify({
-    event: "gui_stream_end",
-    exit,
-    stopped_by_user: stopped,
-    stderr_tail: "",
-  });
+function card(overrides: Partial<RunCard> = {}): RunCard {
+  return {
+    schema: "anymatter.eval.runcard",
+    run_id: "own-1",
+    scenario: "north",
+    owner: "gui",
+    started_at_unix_ms: 1_000,
+    alive_at_unix_ms: 900_000,
+    repeats: 3,
+    repeat: 1,
+    phase: "generate",
+    done: 40,
+    total: 151,
+    rate_per_sec: 4.5,
+    eta_ms: 125_000,
+    elapsed_ms: 900_000,
+    events: ["generate 40/151"],
+    dead: false,
+    ...overrides,
+  };
 }
 
-function parseOrThrow(line: string): RunStreamEvent {
-  const event = parseStreamLine(line);
-  if (event === undefined) {
-    throw new Error(`stream line failed to parse: ${line}`);
-  }
-  return event;
-}
+const foreign = (overrides: Partial<RunCard> = {}) =>
+  card({ run_id: "ext-1", owner: "terminal", ...overrides });
 
 afterEach(() => {
   resetLiveRun();
 });
 
+describe("displayCard", () => {
+  it("prefers the owned run and labels the rest as foreign", () => {
+    expect(displayCard($liveRun.get())).toBeNull();
+
+    ingestCards([foreign()]);
+    expect(displayCard($liveRun.get())).toMatchObject({
+      kind: "foreign",
+      card: { run_id: "ext-1" },
+    });
+
+    ingestCards([foreign(), card()]);
+    expect(displayCard($liveRun.get())).toMatchObject({
+      kind: "owned",
+      card: { run_id: "own-1" },
+    });
+  });
+
+  it("never shows a dead card as the live run", () => {
+    ingestCards([card({ dead: true })]);
+    expect(displayCard($liveRun.get())).toBeNull();
+    expect(deadCard($liveRun.get())?.run_id).toBe("own-1");
+  });
+});
+
+describe("refreshLiveCards", () => {
+  it("loads the backend's card list and clears a matching pending start", async () => {
+    mockIPC((cmd): unknown => {
+      if (cmd === "live_run_cards") return [card()];
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    $liveRun.set({ cards: [], pendingStart: "north", ownedEnded: null });
+
+    await refreshLiveCards();
+    const state = $liveRun.get();
+    expect(state.cards).toHaveLength(1);
+    expect(state.pendingStart).toBeNull();
+  });
+
+  it("triggers the history refresh when a foreign run finishes cleanly", async () => {
+    let engineCmds = 0;
+    let cards: RunCard[] = [foreign()];
+    mockIPC((cmd): unknown => {
+      if (cmd === "live_run_cards") return cards;
+      if (cmd === "engine_cmd") {
+        engineCmds += 1;
+        return { exit: 1, stdout: "", stderr: "unused" };
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await refreshLiveCards();
+    expect(engineCmds).toBe(0);
+
+    cards = [];
+    await refreshLiveCards();
+    expect(engineCmds).toBeGreaterThan(0);
+  });
+
+  it("leaves the history alone when an owned card vanishes", async () => {
+    let engineCmds = 0;
+    let cards: RunCard[] = [card()];
+    mockIPC((cmd): unknown => {
+      if (cmd === "live_run_cards") return cards;
+      if (cmd === "engine_cmd") {
+        engineCmds += 1;
+        return { exit: 1, stdout: "", stderr: "unused" };
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    await refreshLiveCards();
+    cards = [];
+    await refreshLiveCards();
+    // The owned run's end story comes from runs://owned-ended instead.
+    expect(engineCmds).toBe(0);
+  });
+});
+
+describe("ingestOwnedEnded", () => {
+  it("records the outcome and triggers the history refresh", () => {
+    let engineCmds = 0;
+    mockIPC((cmd) => {
+      if (cmd === "engine_cmd") {
+        engineCmds += 1;
+        return { exit: 1, stdout: "", stderr: "unused" };
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    ingestOwnedEnded({ exit: 1, stopped_by_user: false, stderr_tail: "boom" });
+    expect($liveRun.get().ownedEnded).toEqual({
+      exit: 1,
+      stoppedByUser: false,
+      stderrTail: "boom",
+    });
+    expect(engineCmds).toBeGreaterThan(0);
+  });
+});
+
 describe("startRun", () => {
-  it("initiates from idle and reports the skip when the store is busy", async () => {
+  it("initiates from an empty board and skips while a run is live", async () => {
     mockIPC((cmd) => {
       if (cmd === "run_start") return null;
       throw new Error(`unexpected command: ${cmd}`);
     });
     expect(await startRun("north")).toBe(true);
-    expect($liveRun.get().status).toBe("starting");
+    expect($liveRun.get().pendingStart).toBe("north");
 
+    // A foreign card blocks a second start just like an owned one.
+    ingestCards([foreign()]);
     expect(await startRun("other")).toBe(false);
-    expect($liveRun.get().status).toBe("starting");
   });
 
-  it("records a transport failure as an ended run", async () => {
+  it("records a refused start as the owned end", async () => {
     mockIPC(() => {
-      throw new Error("backend gone");
+      throw new Error("a run is already active (scenario north, started by terminal)");
     });
-    await startRun("north");
+    expect(await startRun("north")).toBe(true);
     const state = $liveRun.get();
-    expect(state.status).toBe("ended");
-    if (state.status === "ended") {
-      expect(state.stderrTail).toContain("backend gone");
-    }
-  });
-});
-
-describe("stopRun", () => {
-  it("latches stopping only when the backend registers the stop", async () => {
-    $liveRun.set({ status: "running", scenario: "north", repeats: 3, repeat: 0, phase: "ask", done: 0, total: 10, etaMs: null, recordPath: null, events: [] });
-
-    mockIPC((cmd) => {
-      if (cmd === "run_stop") return false;
-      throw new Error(`unexpected command: ${cmd}`);
-    });
-    await stopRun();
-    // An unregistered stop changes nothing.
-    expect($liveRun.get().status).toBe("running");
-
-    mockIPC((cmd) => {
-      if (cmd === "run_stop") return true;
-      throw new Error(`unexpected command: ${cmd}`);
-    });
-    await stopRun();
-    expect($liveRun.get().status).toBe("stopping");
-  });
-});
-
-describe("absorbEvent", () => {
-  it("moves through running states with the payload fields", () => {
-    $liveRun.set({ status: "starting", scenario: "north" });
-    absorbEvent(parseOrThrow(runStartLine));
-    let state = $liveRun.get();
-    expect(state).toMatchObject({ status: "running", scenario: "north", repeats: 3 });
-
-    absorbEvent(
-      parseOrThrow(
-        JSON.stringify({
-          event: "progress",
-          schema_version: 1,
-          repeat: 1,
-          repeats: 3,
-          phase: "extracting",
-          done: 4,
-          total: 149,
-          rate_per_sec: 2,
-          eta_ms: 60000,
-          elapsed_ms: 1000,
-        }),
-      ),
-    );
-    state = $liveRun.get();
-    expect(state).toMatchObject({ status: "running", repeat: 1, phase: "extracting", total: 149 });
-  });
-
-  it("ends once; a late duplicate terminal line is a no-op", () => {
-    $liveRun.set({ status: "running", scenario: "north", repeats: 3, repeat: 2, phase: "ask", done: 9, total: 10, etaMs: null, recordPath: "/r.json", events: [] });
-    absorbEvent(parseOrThrow(terminalLine(0, false)));
-    expect($liveRun.get()).toMatchObject({ status: "ended", exit: 0, stoppedByUser: false });
-
-    absorbEvent(parseOrThrow(terminalLine(9, true)));
-    // The duplicate must not overwrite the first terminal record.
-    expect($liveRun.get()).toMatchObject({ status: "ended", exit: 0, stoppedByUser: false });
+    expect(state.pendingStart).toBeNull();
+    expect(state.ownedEnded?.stderrTail).toContain("a run is already active");
   });
 });
