@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -231,7 +231,7 @@ describe("Launch", () => {
     expect(screen.queryByText("not json at all")).not.toBeInTheDocument();
   });
 
-  it("shows the extraction detail: the mail-header block above the facts tail", async () => {
+  it("shows the extraction detail: mail-header block, fact rows, step measures", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -258,15 +258,23 @@ describe("Launch", () => {
     expect(await screen.findByText("ada@example.com")).toBeInTheDocument();
     expect(screen.getByText("Re: kitchen timeline")).toBeInTheDocument();
     expect(screen.getByText("A")).toBeInTheDocument();
-    expect(
-      screen.getByText("person · Ada Lovelace · works_for · Meridian Bank"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("extracting · email 41 of 151 · 26% · 4.5 email/s · 2 min left"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Facts")).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText("person")).toBeInTheDocument();
+    expect(screen.getByText("Ada Lovelace")).toHaveClass("font-medium");
+    expect(screen.getByText("works_for")).toBeInTheDocument();
+    expect(screen.getByText("Meridian Bank")).toBeInTheDocument();
+    expect(screen.getByText("extracting")).toBeInTheDocument();
+    expect(screen.getByText("email")).toBeInTheDocument();
+    expect(screen.getByText("41 of 151")).toBeInTheDocument();
+    expect(screen.getByText("26%")).toBeInTheDocument();
+    expect(screen.getByText("4.5")).toBeInTheDocument();
+    expect(screen.getByText("email/s")).toBeInTheDocument();
+    expect(screen.getByText("2 min")).toBeInTheDocument();
+    expect(screen.getByText("left")).toBeInTheDocument();
   });
 
-  it("renders the matters tail under the matter title during filing", async () => {
+  it("shows the matters tail with the newest row as the current one", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -283,15 +291,25 @@ describe("Launch", () => {
       ]);
     });
 
+    expect(screen.getByText("Matters")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    // The in-flight matter is the tail's newest row — never a second
+    // line above the tail repeating it.
+    expect(screen.queryByText("Halcyon rebrand")).not.toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    const oldest = rows.find((row) => within(row).queryByText("Northlight kickoff"));
+    const newest = rows.find((row) =>
+      within(row).queryByText("Meridian Bank Migration"),
+    );
+    expect(oldest).not.toBeNull();
+    expect(newest).not.toBeNull();
     expect(
-      await screen.findByText("Halcyon rebrand"),
-    ).toBeInTheDocument();
-    const oldest = screen.getByText("Northlight kickoff");
-    const newest = screen.getByText("Meridian Bank Migration");
-    expect(oldest.compareDocumentPosition(newest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(
-      screen.getByText("filing · matter 2 of 5 · 20% · 4.5 matter/s · 2 min left"),
-    ).toBeInTheDocument();
+      (oldest as Element).compareDocumentPosition(newest as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getAllByText("current")).toHaveLength(1);
+    expect(screen.getByText("Meridian Bank Migration")).toHaveClass("font-medium");
+    expect(screen.getByText("Northlight kickoff")).not.toHaveClass("font-medium");
 
     act(() => {
       ingestCards([card({ phase: "filing", done: 2, total: 5, matters_tail: [] })]);
@@ -299,6 +317,28 @@ describe("Launch", () => {
     expect(
       screen.queryByText("Meridian Bank Migration"),
     ).not.toBeInTheDocument();
+    expect(await screen.findByText(/No matters yet/)).toBeInTheDocument();
+  });
+
+  it("stands the in-flight matter in as the current row before the tail lands", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "filing",
+          done: 0,
+          total: 5,
+          current_matter: "Halcyon rebrand",
+          matters_tail: [],
+        }),
+      ]);
+    });
+
+    expect(screen.getByText("Halcyon rebrand")).toBeInTheDocument();
+    expect(screen.getAllByText("current")).toHaveLength(1);
   });
 
   it("wipes the detail area when the phase changes", async () => {
@@ -327,18 +367,15 @@ describe("Launch", () => {
       ]);
     });
 
-    expect(
-      await screen.findByText("Meridian Bank Migration"),
-    ).toBeInTheDocument();
+    // The in-flight matter never renders beside the tail that owns it.
+    expect(await screen.findByText("Matters")).toBeInTheDocument();
     expect(screen.getByText("Northlight kickoff")).toBeInTheDocument();
     expect(
-      screen.getByText("filing · matter 2 of 5 · 20% · 4.5 matter/s · 2 min left"),
-    ).toBeInTheDocument();
+      screen.queryByText("Meridian Bank Migration"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("ada@example.com")).not.toBeInTheDocument();
     expect(screen.queryByText("kickoff")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("person · Ada Lovelace · works_for · Meridian Bank"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Facts")).not.toBeInTheDocument();
 
     act(() => {
       ingestCards([
@@ -363,17 +400,15 @@ describe("Launch", () => {
     expect(
       await screen.findByText("who approved the transfer?"),
     ).toBeInTheDocument();
-    expect(screen.getByText("asking · question 3 of 10")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Meridian Bank Migration"),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText("asking")).toBeInTheDocument();
+    expect(screen.getByText("3 of 10")).toBeInTheDocument();
+    expect(screen.queryByText("Matters")).not.toBeInTheDocument();
     expect(screen.queryByText("Northlight kickoff")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("person · Ada Lovelace · works_for · Meridian Bank"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Facts")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
   });
 
-  it("renders the facts tail newest-last and drops it when empty", async () => {
+  it("renders the facts tail newest-last and swaps in an empty state when drained", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -399,18 +434,68 @@ describe("Launch", () => {
       ]);
     });
 
-    const oldest = screen.getByText(
-      "person · Ada Lovelace · works_for · Meridian Bank",
-    );
-    const newest = screen.getByText("money · E045 · amount · $12,000");
-    expect(oldest.compareDocumentPosition(newest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const rows = screen.getAllByRole("listitem");
+    const oldest = rows.find((row) => within(row).queryByText("Ada Lovelace"));
+    const newest = rows.find((row) => within(row).queryByText("E045"));
+    expect(oldest).not.toBeNull();
+    expect(newest).not.toBeNull();
+    expect(
+      (oldest as Element).compareDocumentPosition(newest as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     act(() => {
       ingestCards([card({ facts_tail: [] })]);
     });
     expect(
-      screen.queryByText("money · E045 · amount · $12,000"),
-    ).not.toBeInTheDocument();
+      await screen.findByText(/No facts yet/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Meridian Bank")).not.toBeInTheDocument();
+  });
+
+  it("never renders the message-id key as a fact subject, so no negative number shows", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          facts_tail: [
+            {
+              kind: "message_meta",
+              subject: "-92",
+              predicate: "language",
+              value: "en",
+            },
+            {
+              kind: "topic",
+              subject: "-171",
+              predicate: "topic",
+              value: "print proofs",
+            },
+            {
+              kind: "person",
+              subject: "Ada Lovelace",
+              predicate: "works_for",
+              value: "Meridian Bank",
+            },
+          ],
+        }),
+      ]);
+    });
+
+    // The store's row ids are negative for imported mail; the fact
+    // row names kind and finding, never the id.
+    expect(screen.queryByText("-92")).not.toBeInTheDocument();
+    expect(screen.queryByText("-171")).not.toBeInTheDocument();
+    expect(screen.getByText("message_meta")).toBeInTheDocument();
+    expect(screen.getByText("language")).toBeInTheDocument();
+    expect(screen.getByText("en")).toBeInTheDocument();
+    // kind badge and predicate share the word: one row carries both.
+    expect(screen.getAllByText("topic")).toHaveLength(2);
+    expect(screen.getByText("print proofs")).toBeInTheDocument();
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
   });
 
   it("orders the header, whole-run bar, step bar, and step line on the card", async () => {
@@ -440,17 +525,19 @@ describe("Launch", () => {
     expect(
       screen.getByRole("progressbar", { name: "ask phase" }),
     ).toBeInTheDocument();
-    // The header carries position and elapsed time; nothing names the
-    // whole-run bar.
+    // The header carries position and elapsed time; the step line's
+    // phase noun is the one place the step is named.
     expect(
-      screen.getByText("repeat 2 of 3 · step 4 of 4 · running for 15min"),
+      screen.getByText("repeat 2 of 3 · running for 15min"),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/step \d of \d/)).not.toBeInTheDocument();
     expect(screen.queryByText(/whole run/)).not.toBeInTheDocument();
     // The step line counts the in-flight question; the asking phase
-    // carries no percent.
-    expect(
-      screen.getByText("asking · question 3 of 10"),
-    ).toBeInTheDocument();
+    // carries no percent, rate, or eta.
+    expect(screen.getByText("asking")).toBeInTheDocument();
+    expect(screen.getByText("question")).toBeInTheDocument();
+    expect(screen.getByText("3 of 10")).toBeInTheDocument();
+    expect(screen.queryByText("left")).not.toBeInTheDocument();
   });
 
   it("renders the header and step line for a single-repeat run mid-pipeline", async () => {
@@ -470,15 +557,15 @@ describe("Launch", () => {
       name: "whole run",
     });
     expect(whole).toHaveAttribute("aria-valuenow", "30");
-    expect(
-      screen.getByText("step 2 of 4 · running for 15min"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("running for 15min")).toBeInTheDocument();
     expect(
       screen.getByRole("progressbar", { name: "filing phase" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("filing · matter 2 of 5 · 20% · 4.5 matter/s · 2 min left"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("filing")).toBeInTheDocument();
+    expect(screen.getByText("2 of 5")).toBeInTheDocument();
+    expect(screen.getByText("20%")).toBeInTheDocument();
+    expect(screen.getByText("4.5")).toBeInTheDocument();
+    expect(screen.getByText("matter/s")).toBeInTheDocument();
   });
 
   it("shows no step line for a phase outside the step list", async () => {
@@ -501,8 +588,7 @@ describe("Launch", () => {
 
     // The card's pre-tick token claims no step position: the old
     // repeat-based fraction (1 + 0.5) / 3 = 50% stands in, the header
-    // drops the step part, an hour of running reads in hours, and no
-    // step bar or line renders.
+    // is repeat plus elapsed, and no step bar or line renders.
     const whole = await screen.findByRole("progressbar", {
       name: "whole run",
     });
@@ -511,7 +597,7 @@ describe("Launch", () => {
       screen.getByText("repeat 2 of 3 · running for 1h 05min"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/step \d of \d/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/starting ·/)).not.toBeInTheDocument();
+    expect(screen.queryByText("starting")).not.toBeInTheDocument();
   });
 
   it("recovers the live run from the card list on mount", async () => {
@@ -523,7 +609,7 @@ describe("Launch", () => {
 
     expect(await screen.findByText(/running for/)).toBeInTheDocument();
     expect(
-      screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
+      screen.getByText("repeat 1 of 3 · running for 15min"),
     ).toBeInTheDocument();
     expect(screen.getByText("owned")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
@@ -579,11 +665,11 @@ describe("Launch", () => {
     });
 
     expect(
-      screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
+      screen.getByText("repeat 1 of 3 · running for 15min"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("extracting · email 41 of 151 · 26% · 4.5 email/s · 2 min left"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("extracting")).toBeInTheDocument();
+    expect(screen.getByText("41 of 151")).toBeInTheDocument();
+    expect(screen.getByText("26%")).toBeInTheDocument();
     expect(
       screen.queryByText("generate 109/151"),
     ).not.toBeInTheDocument();
@@ -605,7 +691,7 @@ describe("Launch", () => {
     });
 
     expect(
-      screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
+      screen.getByText("repeat 1 of 3 · running for 15min"),
     ).toBeInTheDocument();
     expect(screen.getByText("watched")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();

@@ -5,6 +5,21 @@ export interface NowLine {
   text: string;
 }
 
+/// One counted value with its unit label: the value renders in
+/// tabular numerals, the label muted beside it.
+export interface StepMeasure {
+  label: string;
+  value: string;
+}
+
+export interface StepLine {
+  phase: string;
+  counts: StepMeasure;
+  percent: string | null;
+  rate: StepMeasure | null;
+  eta: StepMeasure | null;
+}
+
 /// The card's step vocabulary: an open ask marker promotes the phase
 /// even in the poll window before ask-scoped progress lands.
 function stepPhase(card: RunCard): string {
@@ -31,69 +46,80 @@ export function nowLine(card: RunCard): NowLine | null {
   return null;
 }
 
-/// The step line under the phase bar: phase, the current item's
-/// count, the bare percent, then the live rate and ETA when the card
-/// carries them. The ask phase reports counts only — its counter
-/// stands still while a question is being answered, so a percent,
-/// rate, or ETA would freeze mid-phase.
-export function stepLine(card: RunCard): string | null {
+/// The structured step line under the phase bar. The ask phase
+/// reports counts only — its counter stands still while a question is
+/// being answered, so a percent, rate, or ETA would freeze mid-phase.
+export function stepLine(card: RunCard): StepLine | null {
   const total = card.total;
   if (total <= 0) return null;
-  const current = Math.min(card.done + 1, total);
-  const counts = `${String(current)} of ${String(total)}`;
-  const percent = String(Math.round((card.done / total) * 100));
+  const counts: StepMeasure = {
+    label: "",
+    value: `${String(Math.min(card.done + 1, total))} of ${String(total)}`,
+  };
   switch (stepPhase(card)) {
     case "extracting":
-      return stepParts("extracting", "email", counts, percent, card);
+      return stepMeasures("extracting", "email", counts, card);
     case "filing":
-      return stepParts("filing", "matter", counts, percent, card);
+      return stepMeasures("filing", "matter", counts, card);
     case "embedding":
-      return stepParts("embedding", "message", counts, percent, card);
+      return stepMeasures("embedding", "message", counts, card);
     case "ask":
       return card.phase === "ask"
-        ? `asking · question ${counts}`
+        ? { phase: "asking", counts: { ...counts, label: "question" }, percent: null, rate: null, eta: null }
         : null;
     default:
       return null;
   }
 }
 
-function stepParts(
+function stepMeasures(
   phase: string,
   noun: string,
-  counts: string,
-  percent: string,
+  counts: StepMeasure,
   card: RunCard,
-): string {
-  const parts = [`${phase} · ${noun} ${counts} · ${percent}%`];
-  const rate = friendlyRate(card.rate_per_sec, noun);
-  if (rate !== null) parts.push(rate);
-  if (card.eta_ms !== null && card.eta_ms > 0) parts.push(formatEta(card.eta_ms));
-  return parts.join(" · ");
+): StepLine {
+  return {
+    phase,
+    counts: { ...counts, label: noun },
+    percent: `${String(Math.round((card.done / card.total) * 100))}%`,
+    rate: rateMeasure(card.rate_per_sec, noun),
+    eta: card.eta_ms !== null ? etaMeasure(card.eta_ms) : null,
+  };
 }
 
 /// Speeds read with the item noun carrying the unit: one decimal
 /// per-second at 1.0 and above (`2.3 email/s`), per-minute below one
 /// per second (`36 email/min`) so a slow drain never reads as
-/// `0 email/s`. A zero rate (the ask phase reports none) renders
-/// nothing.
-function friendlyRate(perSec: number, noun: string): string | null {
+/// `0 email/s`. Zero and negative rates (ask reports zero; a bad
+/// sample must never print a minus) render nothing.
+function rateMeasure(perSec: number, noun: string): StepMeasure | null {
   if (perSec <= 0) return null;
-  if (perSec >= 1) return `${String(Math.round(perSec * 10) / 10)} ${noun}/s`;
-  return `${String(Math.max(1, Math.round(perSec * 60)))} ${noun}/min`;
+  if (perSec >= 1) {
+    return { label: `${noun}/s`, value: String(Math.round(perSec * 10) / 10) };
+  }
+  return {
+    label: `${noun}/min`,
+    value: String(Math.max(1, Math.round(perSec * 60))),
+  };
 }
 
 /// Time left reads human: seconds below a minute, whole minutes
 /// below an hour, hours with leftover minutes from there
-/// (`45 sec left`, `4 min left`, `1h 15min left`).
-function formatEta(etaMs: number): string {
+/// (`45 sec left`, `4 min left`, `1h 15min left`). Non-positive
+/// samples render nothing.
+function etaMeasure(etaMs: number): StepMeasure | null {
+  if (etaMs <= 0) return null;
   const totalSeconds = Math.round(etaMs / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
+  let value: string;
   if (hours > 0) {
-    return `${String(hours)}h ${String(minutes).padStart(2, "0")}min left`;
+    value = `${String(hours)}h ${String(minutes).padStart(2, "0")}min`;
+  } else if (minutes > 0) {
+    value = `${String(minutes)} min`;
+  } else {
+    value = `${String(seconds)} sec`;
   }
-  if (minutes > 0) return `${String(minutes)} min left`;
-  return `${String(seconds)} sec left`;
+  return { label: "left", value };
 }

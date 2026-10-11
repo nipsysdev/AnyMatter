@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import type {
+  CardFact,
   OwnedEndedOutcome,
   RunCard,
   RunSummaryDoc,
@@ -29,7 +31,7 @@ import type {
 import { go } from "../nav/store";
 import { readRuns } from "../engine/client";
 import { $liveRun, deadCard, displayCard } from "../runs/live";
-import { stepLine } from "../runs/nowLine";
+import { stepLine, type StepLine, type StepMeasure } from "../runs/nowLine";
 import { OwnerPill } from "../runs/OwnerPill";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
@@ -279,11 +281,50 @@ function RunningCardView({
             value={(card.done / card.total) * 100}
             aria-label={`${card.phase} phase`}
           />
-          <p className="text-xs text-neutral-500">{step}</p>
+          <StepLineView step={step} />
         </div>
       )}
       <PhaseDetail card={card} />
     </div>
+  );
+}
+
+/// The step line as grouped label·value pairs: the phase noun and the
+/// unit labels muted, the counted values in tabular numerals.
+function StepLineView({ step }: { readonly step: StepLine }) {
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+      <span className="font-medium text-muted-foreground">{step.phase}</span>
+      <span aria-hidden className="text-muted-foreground">·</span>
+      <Measure measure={step.counts} />
+      {step.percent !== null && (
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <span className="tabular-nums">{step.percent}</span>
+        </>
+      )}
+      {step.rate !== null && (
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <Measure measure={step.rate} />
+        </>
+      )}
+      {step.eta !== null && (
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <Measure measure={step.eta} />
+        </>
+      )}
+    </p>
+  );
+}
+
+function Measure({ measure }: { readonly measure: StepMeasure }) {
+  return (
+    <span className="flex items-baseline gap-1 text-muted-foreground">
+      <span className="tabular-nums text-foreground">{measure.value}</span>
+      <span>{measure.label}</span>
+    </span>
   );
 }
 
@@ -305,20 +346,53 @@ function PhaseDetail({ card }: { readonly card: RunCard }) {
         {card.current_email !== null && (
           <CurrentEmailHeader email={card.current_email} />
         )}
-        <FactsTail facts={card.facts_tail} />
+        <TailSection
+          label="Facts"
+          count={card.facts_tail.length}
+          empty="No facts yet — they appear as emails are read."
+        >
+          <ul className="divide-y divide-border">
+            {card.facts_tail.map((fact, index) => (
+              <FactRow key={index} fact={fact} />
+            ))}
+          </ul>
+        </TailSection>
       </div>
     );
   }
   if (card.phase === "filing") {
+    // The matter in flight is the tail's newest row the moment it is
+    // filed; before that first landing it stands alone as the row.
+    const inFlight = card.current_matter !== null ? [card.current_matter] : [];
+    const matters = card.matters_tail.length > 0 ? card.matters_tail : inFlight;
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
-        {card.current_matter && (
-          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {card.current_matter}
-          </p>
-        )}
-        <MattersTail matters={card.matters_tail} />
-      </div>
+      <TailSection
+        label="Matters"
+        count={matters.length}
+        empty="No matters yet — they appear as mail is filed."
+      >
+        <ul className="divide-y divide-border">
+          {matters.map((name, index) => (
+            <li
+              key={`${name}-${String(index)}`}
+              className={`flex items-center gap-2 py-2 text-sm first:pt-0 last:pb-0 ${
+                index === matters.length - 1 ? "" : "text-muted-foreground"
+              }`}
+            >
+              <span
+                className={`min-w-0 truncate ${
+                  index === matters.length - 1 ? "font-medium" : ""
+                }`}
+              >
+                {name}
+              </span>
+              {index === matters.length - 1 && (
+                <Badge variant="secondary">current</Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+      </TailSection>
     );
   }
   return null;
@@ -357,6 +431,41 @@ function senderInitial(sender: string): string {
   return sender.trim().charAt(0).toUpperCase();
 }
 
+/// A tail area that describes itself: a small muted caption with a
+/// count badge above, then the rows in a following scroll box — or a
+/// one-line empty state so the area never sits blank.
+function TailSection({
+  label,
+  count,
+  empty,
+  children,
+}: {
+  readonly label: string;
+  readonly count: number;
+  readonly empty: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">
+          {label}
+        </span>
+        <Badge variant="secondary">{String(count)}</Badge>
+      </div>
+      {count === 0 ? (
+        <Empty className="flex-1 justify-center rounded-lg py-6">
+          <EmptyHeader>
+            <EmptyDescription>{empty}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <FollowTail>{children}</FollowTail>
+      )}
+    </div>
+  );
+}
+
 /// The bounded tail box: rows oldest first, newest pinned to the
 /// bottom. The view follows the newest row only while the reader
 /// sits at the bottom; scrolled up, rows accumulate silently. The
@@ -381,34 +490,39 @@ function FollowTail({ children }: { readonly children: ReactNode }) {
         followRef.current =
           box.scrollHeight - box.scrollTop - box.clientHeight < 8;
       }}
-      className="min-h-0 flex-1 overflow-y-auto rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900"
+      className="min-h-0 flex-1 overflow-y-auto rounded-md bg-muted/40 p-2 leading-5"
     >
       {children}
     </div>
   );
 }
 
-function FactsTail({ facts }: { readonly facts: RunCard["facts_tail"] }) {
-  if (facts.length === 0) return null;
-  return (
-    <FollowTail>
-      {facts.map((fact, index) => (
-        <p key={index}>
-          {`${fact.kind} · ${fact.subject} · ${fact.predicate} · ${fact.value}`}
-        </p>
-      ))}
-    </FollowTail>
-  );
+/// A bare integer subject is the store's message-id key on
+/// message-scoped facts — negative for imported mail — never a
+/// displayable entity, so it renders as nothing and no internal id
+/// (let alone a negative number) can reach the screen.
+function displaySubject(subject: string): string | null {
+  return /^[+-]?\d+$/.test(subject.trim()) ? null : subject;
 }
 
-function MattersTail({ matters }: { readonly matters: string[] }) {
-  if (matters.length === 0) return null;
+function FactRow({ fact }: { readonly fact: CardFact }) {
+  const subject = displaySubject(fact.subject);
   return (
-    <FollowTail>
-      {matters.map((name, index) => (
-        <p key={index}>{name}</p>
-      ))}
-    </FollowTail>
+    <li className="flex items-start gap-2 py-2 first:pt-0 last:pb-0">
+      <Badge variant="secondary" className="mt-0.5 shrink-0">
+        {fact.kind}
+      </Badge>
+      <span className="min-w-0 text-sm">
+        {subject !== null && (
+          <>
+            <span className="font-medium">{subject}</span>
+            <span className="text-muted-foreground"> — </span>
+          </>
+        )}
+        <span className="text-muted-foreground">{fact.predicate}</span>{" "}
+        <span>{fact.value}</span>
+      </span>
+    </li>
   );
 }
 
@@ -766,20 +880,14 @@ function wholeRunProgress(card: RunCard): number {
   return Math.min(1, Math.max(0, overall)) * 100;
 }
 
-/// The header line beside the scenario id: the run's step position
-/// and live elapsed time, with the repeat position when the run has
-/// more than one repeat. A phase outside [`RUN_STEPS`] claims no
-/// step, leaving just the elapsed time.
+/// The header line beside the scenario id: the repeat position when
+/// the run has more than one repeat, plus the live elapsed time. The
+/// phase itself is named once — in the step line — so the header
+/// claims no step of its own.
 function headerLine(card: RunCard): string {
   const parts: string[] = [];
   if (card.repeats > 1) {
     parts.push(`repeat ${String(card.repeat)} of ${String(card.repeats)}`);
-  }
-  const stepIndex = RUN_STEPS.indexOf(card.phase);
-  if (stepIndex >= 0) {
-    parts.push(
-      `step ${String(stepIndex + 1)} of ${String(RUN_STEPS.length)}`,
-    );
   }
   parts.push(`running for ${elapsedLabel(card.elapsed_ms)}`);
   return parts.join(" · ");

@@ -31,27 +31,41 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
 
 describe("stepLine", () => {
   it("reads phase, current item counts, then the bare percent", () => {
-    expect(stepLine(card())).toBe("extracting · email 98 of 159 · 61%");
-    expect(
-      stepLine(card({ phase: "filing", done: 2, total: 5 })),
-    ).toBe("filing · matter 3 of 5 · 40%");
+    const extracting = stepLine(card());
+    expect(extracting).toEqual({
+      phase: "extracting",
+      counts: { label: "email", value: "98 of 159" },
+      percent: "61%",
+      rate: null,
+      eta: null,
+    });
+    expect(stepLine(card({ phase: "filing", done: 2, total: 5 }))).toMatchObject({
+      phase: "filing",
+      counts: { label: "matter", value: "3 of 5" },
+      percent: "40%",
+    });
     expect(
       stepLine(card({ phase: "embedding", done: 9, total: 10 })),
-    ).toBe("embedding · message 10 of 10 · 90%");
+    ).toMatchObject({
+      phase: "embedding",
+      counts: { label: "message", value: "10 of 10" },
+      percent: "90%",
+    });
   });
 
-  it("appends the live rate and eta when the card carries them", () => {
-    expect(stepLine(card({ rate_per_sec: 2.3, eta_ms: 240_000 }))).toBe(
-      "extracting · email 98 of 159 · 61% · 2.3 email/s · 4 min left",
-    );
+  it("carries the live rate and eta as value·label measures", () => {
+    expect(stepLine(card({ rate_per_sec: 2.3, eta_ms: 240_000 }))).toMatchObject({
+      rate: { label: "email/s", value: "2.3" },
+      eta: { label: "left", value: "4 min" },
+    });
   });
 
   it("reads a slow drain per minute and omits the eta while it warms up", () => {
     expect(
       stepLine(
         card({ phase: "filing", done: 2, total: 5, rate_per_sec: 0.6, eta_ms: null }),
-      ),
-    ).toBe("filing · matter 3 of 5 · 40% · 36 matter/min");
+      )?.rate,
+    ).toEqual({ label: "matter/min", value: "36" });
   });
 
   it("reads an hour-long eta in hours and minutes", () => {
@@ -65,7 +79,25 @@ describe("stepLine", () => {
           eta_ms: 4_500_000,
         }),
       ),
-    ).toBe("embedding · message 10 of 10 · 90% · 1 message/s · 1h 15min left");
+    ).toMatchObject({
+      rate: { label: "message/s", value: "1" },
+      eta: { label: "left", value: "1h 15min" },
+    });
+  });
+
+  it("never renders a negative rate or eta, whatever a reset sample carries", () => {
+    const line = stepLine(card({ rate_per_sec: -2.1, eta_ms: -4_000 }));
+    expect(line?.rate).toBeNull();
+    expect(line?.eta).toBeNull();
+    expect(line?.percent).toBe("61%");
+  });
+
+  it("restarts clean at a fresh phase baseline: count 1, percent zero", () => {
+    expect(stepLine(card({ phase: "filing", done: 0, total: 5 }))).toMatchObject({
+      phase: "filing",
+      counts: { value: "1 of 5" },
+      percent: "0%",
+    });
   });
 
   it("keeps the asking line counts-only even when stale rate fields linger", () => {
@@ -80,7 +112,13 @@ describe("stepLine", () => {
           ask: { qid: "Q03", question: "who approved?" },
         }),
       ),
-    ).toBe("asking · question 3 of 10");
+    ).toEqual({
+      phase: "asking",
+      counts: { label: "question", value: "3 of 10" },
+      percent: null,
+      rate: null,
+      eta: null,
+    });
   });
 
   it("counts the asking phase's in-flight question and keeps no percent", () => {
@@ -93,7 +131,13 @@ describe("stepLine", () => {
           ask: { qid: "Q03", question: "who approved?" },
         }),
       ),
-    ).toBe("asking · question 3 of 10");
+    ).toEqual({
+      phase: "asking",
+      counts: { label: "question", value: "3 of 10" },
+      percent: null,
+      rate: null,
+      eta: null,
+    });
   });
 
   it("holds the asking line once the ask marker opens, before ask progress lands", () => {
@@ -107,9 +151,11 @@ describe("stepLine", () => {
   });
 
   it("clamps the current item at the total when a phase sits completed", () => {
-    expect(stepLine(card({ done: 159, total: 159 }))).toBe(
-      "extracting · email 159 of 159 · 100%",
-    );
+    expect(stepLine(card({ done: 159, total: 159 }))?.counts).toEqual({
+      label: "email",
+      value: "159 of 159",
+    });
+    expect(stepLine(card({ done: 159, total: 159 }))?.percent).toBe("100%");
   });
 
   it("stays silent without counts or for a phase outside the vocabulary", () => {

@@ -3,6 +3,8 @@ import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "./App";
 import type { RunCard } from "./modules/engine/types";
+import { launchScenariosFixture } from "./modules/launch/fixtures";
+import { go } from "./modules/nav/store";
 import { resetLiveRun } from "./modules/runs/live";
 import { mockCommands } from "./testing/mock-commands";
 
@@ -38,6 +40,7 @@ const foreignCard = () =>
   card({ run_id: "ext-1", scenario: "quiet-desk", owner: "terminal" });
 
 afterEach(() => {
+  go({ kind: "dashboard" });
   resetLiveRun();
 });
 
@@ -159,6 +162,39 @@ describe("RunControl strip", () => {
       await emit("runs://live", { cards: [ownedCard()] });
     });
     expect(await screen.findByText("north")).toBeInTheDocument();
+  });
+
+  it("stands down on the Launch page where the full live card renders", async () => {
+    mockCommands((cmd, payload): unknown => {
+      if (cmd === "live_run_cards") return [ownedCard()];
+      if (cmd === "engine_cmd") {
+        const { args } = payload as { args: string[] };
+        const sub = args[0] ?? "";
+        const docs: Record<string, unknown> = {
+          scenarios: launchScenariosFixture,
+          runs: { schema_version: 1, runs: [], unreadable: [] },
+        };
+        if (sub in docs) {
+          return { exit: 0, stdout: JSON.stringify(docs[sub]), stderr: "" };
+        }
+        return { exit: 1, stdout: "", stderr: "unused" };
+      }
+      return null;
+    });
+
+    render(<App />);
+    await screen.findByText("north");
+
+    fireEvent.click(screen.getByRole("button", { name: "Launch" }));
+    expect(await screen.findByText(/running for/)).toBeInTheDocument();
+
+    // Every strip fact would be on screen twice with the card up, so
+    // the strip prints nothing there — not even its stop button.
+    expect(screen.queryByText("ask · 1/10")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Stop run" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 });
 

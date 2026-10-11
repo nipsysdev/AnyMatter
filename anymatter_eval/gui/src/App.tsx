@@ -265,7 +265,9 @@ export default function App() {
 /// The always-visible run section: quiet when idle (a start shortcut
 /// into the launch page), live card status while any run is going —
 /// this app's own run first, otherwise an externally started one,
-/// which is watch-only. A pending spawn shows as starting.
+/// which is watch-only. A pending spawn shows as starting. On the
+/// Launch page the full live card is on screen, so the strip stands
+/// down rather than print every one of its facts twice.
 function RunControl({
   live,
   queueActive,
@@ -275,7 +277,14 @@ function RunControl({
   readonly queueActive: boolean;
   readonly onStop: () => void;
 }) {
+  const page = useStore($page);
   const shown = displayCard(live);
+  if (
+    page.kind === "launch" &&
+    (shown !== null || live.pendingStart !== null || queueActive)
+  ) {
+    return null;
+  }
   if (shown !== null) {
     const { kind, card } = shown;
     const line = nowLine(card);
