@@ -257,6 +257,7 @@ function RunningCardView({
   readonly card: RunCard;
 }) {
   const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
+  const wholePct = card.repeats > 1 ? wholeRunFraction(card) * 100 : null;
   const rate = friendlyRate(card.rate_per_sec);
   const eta = card.eta_ms !== null && card.eta_ms > 0 ? card.eta_ms : null;
   const failedRepeats = failedRepeatIndices(card.events);
@@ -288,16 +289,24 @@ function RunningCardView({
       )}
       {pct !== null && (
         <div className="flex flex-col gap-1">
-          <Progress value={pct} />
+          <Progress value={pct} aria-label={`${card.phase} phase`} />
           <p className="text-xs text-neutral-500">
             {card.phase} · {String(card.done)}/{String(card.total)}
             {eta !== null && ` · ETA ${formatEta(eta)}`}
           </p>
         </div>
       )}
+      {wholePct !== null && (
+        <div className="flex flex-col gap-1">
+          <Progress value={wholePct} aria-label="whole run" />
+          <p className="text-xs text-neutral-500">
+            whole run · {String(Math.round(wholePct))}%
+          </p>
+        </div>
+      )}
       <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
         {card.events.slice(-8).map((line, index) => (
-          <p key={index}>{line}</p>
+          <p key={index}>{eventLogLine(line)}</p>
         ))}
       </div>
     </div>
@@ -420,30 +429,119 @@ function DeadCardEnd({ card }: { readonly card: RunCard }) {
 
 type RunOutcome = "ok" | "skipped" | "failed";
 
+/// One decoded engine `--json-events` line, the shared shape behind
+/// both readers of the card's event tail — the failed-repeat verdict
+/// and the log box's display text. Field sets mirror
+/// anymatter_eval/src/run_events.rs; additive fields are ignored and
+/// absent ones decode to safe defaults.
+type RunEventLine =
+  | { kind: "run_start"; scenario: string | null }
+  | {
+      kind: "progress";
+      phase: string;
+      done: number;
+      total: number;
+      ratePerSec: number;
+    }
+  | { kind: "repeat_done"; repeat: number; status: string }
+  | { kind: "run_end"; score: string; exit: number | null };
+
+function parseRunEvent(line: string): RunEventLine | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const fields = parsed as { event?: unknown };
+  switch (fields.event) {
+    case "run_start": {
+      const { scenario } = parsed as { scenario?: unknown };
+      return {
+        kind: "run_start",
+        scenario: typeof scenario === "string" ? scenario : null,
+      };
+    }
+    case "progress": {
+      const { phase, done, total, rate_per_sec } = parsed as {
+        phase?: unknown;
+        done?: unknown;
+        total?: unknown;
+        rate_per_sec?: unknown;
+      };
+      if (
+        typeof phase !== "string" ||
+        typeof done !== "number" ||
+        typeof total !== "number"
+      ) {
+        return null;
+      }
+      return {
+        kind: "progress",
+        phase,
+        done,
+        total,
+        ratePerSec: typeof rate_per_sec === "number" ? rate_per_sec : 0,
+      };
+    }
+    case "repeat_done": {
+      const { repeat, status } = parsed as { repeat?: unknown; status?: unknown };
+      if (typeof repeat !== "number" || typeof status !== "string") return null;
+      return { kind: "repeat_done", repeat, status };
+    }
+    case "run_end": {
+      const { score, exit } = parsed as { score?: unknown; exit?: unknown };
+      return {
+        kind: "run_end",
+        score: typeof score === "string" ? score : "",
+        exit: typeof exit === "number" ? exit : null,
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/// The log box's display text for one event line: known events read
+/// as short human sentences, anything unparseable or foreign stays
+/// the raw line.
+function eventLogLine(line: string): string {
+  const parsed = parseRunEvent(line);
+  if (parsed === null) return line;
+  switch (parsed.kind) {
+    case "run_start":
+      return parsed.scenario === null
+        ? "run started"
+        : `run started — ${parsed.scenario}`;
+    case "progress": {
+      const rate = friendlyRate(parsed.ratePerSec);
+      return `${parsed.phase} ${String(parsed.done)}/${String(parsed.total)}${
+        rate === null ? "" : ` · ${rate}`
+      }`;
+    }
+    case "repeat_done":
+      // Event repeats are zero-based; the display counts from one.
+      return `repeat ${String(parsed.repeat + 1)} ${parsed.status}`;
+    case "run_end": {
+      if (parsed.score !== "") return `run ended — ${parsed.score}`;
+      if (parsed.exit !== null) return `run ended — exit ${String(parsed.exit)}`;
+      return "run ended";
+    }
+  }
+}
+
 /// The zero-based indices of repeats the event tail reported as
-/// failed. Lines are the engine's raw --json-events output, so each
-/// repeat_done line carries its own status; anything unparseable or
-/// foreign is skipped.
+/// failed, via the shared event parser.
 function failedRepeatIndices(events: string[]): number[] {
   const indices: number[] = [];
   for (const line of events) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
+    const parsed = parseRunEvent(line);
+    if (parsed?.kind === "repeat_done" && parsed.status === "failed") {
+      indices.push(parsed.repeat);
     }
-    const failed = failedRepeatOf(parsed);
-    if (failed !== null) indices.push(failed);
   }
   return indices;
-}
-
-function failedRepeatOf(parsed: unknown): number | null {
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const fields = parsed as { event?: unknown; status?: unknown; repeat?: unknown };
-  if (fields.event !== "repeat_done" || fields.status !== "failed") return null;
-  return typeof fields.repeat === "number" ? fields.repeat : null;
 }
 
 function entryOutcome(entry: QueueDone): string {
@@ -577,6 +675,15 @@ function friendlyRate(perSec: number): string | null {
   if (perSec <= 0) return null;
   if (perSec >= 1) return `${String(Math.round(perSec))}/s`;
   return `${String(Math.max(1, Math.round(perSec * 60)))}/min`;
+}
+
+/// Whole-run progress across repeats: the completed repeats plus the
+/// live phase's fraction of its work, so a 3-repeat run sits at 50%
+/// when repeat 2 of 3 is half done. Card repeats are 1-based.
+function wholeRunFraction(card: RunCard): number {
+  const phaseFraction = card.total > 0 ? card.done / card.total : 0;
+  const overall = (card.repeat - 1 + phaseFraction) / card.repeats;
+  return Math.min(1, Math.max(0, overall));
 }
 
 function formatEta(etaMs: number): string {

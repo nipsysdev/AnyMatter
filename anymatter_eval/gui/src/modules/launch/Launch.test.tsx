@@ -186,10 +186,114 @@ describe("Launch", () => {
       ]);
     });
 
-    expect(await screen.findByText("repeat 2 failed")).toBeInTheDocument();
-    // An ok repeat_done line names nothing; the raw lines stay in the
-    // tail box, so the absence check targets the rendered verdict.
+    expect(await screen.findAllByText("repeat 2 failed")).toHaveLength(2);
+    // One match is the verdict line, one the formatted log line; an
+    // ok repeat_done names nothing as failed.
     expect(screen.queryByText("repeat 1 failed")).not.toBeInTheDocument();
+  });
+
+  it("renders the event tail as readable lines with a raw fallback", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    const runStart = (scenario: string | null): string =>
+      JSON.stringify({
+        event: "run_start",
+        schema_version: 1,
+        ...(scenario === null ? {} : { scenario }),
+        repeats: 3,
+      });
+    const progress = (overrides: Record<string, unknown>): string =>
+      JSON.stringify({
+        event: "progress",
+        schema_version: 1,
+        repeat: 0,
+        repeats: 3,
+        ...overrides,
+      });
+
+    act(() => {
+      ingestCards([
+        card({
+          events: [
+            runStart("northlight-machine"),
+            runStart(null),
+            progress({
+              phase: "extracting",
+              done: 34,
+              total: 149,
+              rate_per_sec: 2.1,
+            }),
+            progress({ phase: "ask", done: 4, total: 10, rate_per_sec: 0 }),
+            repeatDoneLine(0, "ok"),
+            JSON.stringify({
+              event: "run_end",
+              schema_version: 1,
+              record_path: null,
+              report_path: null,
+              score: "ok",
+              exit: 0,
+            }),
+            "not json at all",
+            JSON.stringify({ event: "run_middle", schema_version: 1 }),
+          ],
+        }),
+      ]);
+    });
+
+    expect(
+      await screen.findByText("run started — northlight-machine"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("run started")).toBeInTheDocument();
+    expect(screen.getByText("extracting 34/149 · 2/s")).toBeInTheDocument();
+    // A zero rate renders no rate suffix.
+    expect(screen.getByText("ask 4/10")).toBeInTheDocument();
+    expect(screen.getByText("repeat 1 ok")).toBeInTheDocument();
+    expect(screen.getByText("run ended — ok")).toBeInTheDocument();
+    // Unparseable and unknown lines stay raw.
+    expect(screen.getByText("not json at all")).toBeInTheDocument();
+    expect(
+      screen.getByText('{"event":"run_middle","schema_version":1}'),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a whole-run bar across repeats alongside the phase bar", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([card({ repeats: 3, repeat: 2, done: 50, total: 100 })]);
+    });
+
+    // Repeat 2 of 3, half through its phase: (1 + 0.5) / 3 = 50%.
+    const whole = await screen.findByRole("progressbar", {
+      name: "whole run",
+    });
+    expect(whole).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.getByText(/whole run · 50%/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "generate phase" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no whole-run bar for a single-repeat run", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([singleRepeatCardFixture]);
+    });
+
+    expect(await screen.findByText(/running for/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("progressbar", { name: "whole run" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "generate phase" }),
+    ).toBeInTheDocument();
   });
 
   it("recovers the live run from the card list on mount", async () => {
