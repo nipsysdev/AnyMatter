@@ -371,6 +371,8 @@ describe("Launch", () => {
     expect(
       screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
     ).toBeInTheDocument();
+    expect(screen.getByText("owned")).toBeInTheDocument();
+    expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(engine.started).toEqual([]);
@@ -449,10 +451,11 @@ describe("Launch", () => {
       ingestCards([foreignCard({ events: tail(3) })]);
     });
 
-    expect(screen.getByText(/started from terminal/)).toBeInTheDocument();
     expect(
       screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
     ).toBeInTheDocument();
+    expect(screen.getByText("watched")).toBeInTheDocument();
+    expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(screen.getByText("generate 102/151")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(

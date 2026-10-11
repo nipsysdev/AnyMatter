@@ -60,11 +60,12 @@ describe("RunControl strip", () => {
 
     expect(await screen.findByText("north")).toBeInTheDocument();
     expect(screen.queryByText("quiet-desk")).not.toBeInTheDocument();
+    expect(screen.getByText("owned")).toBeInTheDocument();
     expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop run" })).toBeInTheDocument();
   });
 
-  it("shows a foreign run labeled as externally started, without a stop", async () => {
+  it("shows a foreign run labeled as watched, without a stop", async () => {
     mockCommands((cmd) => {
       if (cmd === "live_run_cards") return [foreignCard()];
       return null;
@@ -73,9 +74,9 @@ describe("RunControl strip", () => {
     render(<App />);
 
     expect(await screen.findByText("quiet-desk")).toBeInTheDocument();
-    expect(
-      screen.getByText(/started from terminal · repeat 1\/3 · ask · 1\/10/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("repeat 1/3 · ask · 1/10")).toBeInTheDocument();
+    expect(screen.getByText("watched")).toBeInTheDocument();
+    expect(screen.queryByText(/started from/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Stop run" }),
     ).not.toBeInTheDocument();

@@ -37,6 +37,7 @@ import { $launchQueue, queueBusy, stopQueue } from "./modules/launch/queue";
 import QuestionPage from "./modules/runs/QuestionPage";
 import RunDetail from "./modules/runs/RunDetail";
 import RunsList from "./modules/runs/RunsList";
+import { OwnerPill } from "./modules/runs/OwnerPill";
 import {
   connectLiveRuns,
   displayCard,
@@ -282,12 +283,12 @@ function RunControl({
           {card.scenario}
         </span>
         <span>
-          {kind === "foreign" && `started from ${card.owner} · `}
           {card.repeats > 1 &&
             `repeat ${String(card.repeat)}/${String(card.repeats)} · `}
           {card.phase}
           {card.total > 0 && ` · ${String(card.done)}/${String(card.total)}`}
         </span>
+        <OwnerPill card={card} />
         {kind === "owned" && (
           <Button size="sm" variant="destructive" onClick={onStop}>
             Stop run

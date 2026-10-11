@@ -29,6 +29,7 @@ import type {
 import { go } from "../nav/store";
 import { readRuns } from "../engine/client";
 import { $liveRun, deadCard, displayCard } from "../runs/live";
+import { OwnerPill } from "../runs/OwnerPill";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
 
@@ -188,7 +189,7 @@ export default function Launch() {
             )}
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
-            {shown && <RunningCardView kind={shown.kind} card={shown.card} />}
+            {shown && <RunningCardView card={shown.card} />}
             {live.pendingStart !== null && !shown && (
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
                 Starting {live.pendingStart}…
@@ -246,14 +247,11 @@ export default function Launch() {
   );
 }
 
-/// The live card, rendered from the whiteboard. Foreign runs get the
-/// full display minus the stop control — this app does not own that
-/// process.
+/// The live card, rendered from the whiteboard. One layout for both
+/// run kinds; the pill beside the header names whose run it is.
 function RunningCardView({
-  kind,
   card,
 }: {
-  readonly kind: "owned" | "foreign";
   readonly card: RunCard;
 }) {
   const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
@@ -266,17 +264,13 @@ function RunningCardView({
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{card.scenario}</span>
         <span className="text-neutral-500">{headerLine(card)}</span>
+        <OwnerPill card={card} />
       </div>
       {failedRepeats.length > 0 && (
         <p className="text-sm text-red-600">
           {failedRepeats
             .map((index) => `repeat ${String(index + 1)} failed`)
             .join(", ")}
-        </p>
-      )}
-      {kind === "foreign" && (
-        <p className="text-xs text-neutral-500">
-          started from {card.owner} — watch only
         </p>
       )}
       <Progress value={whole} aria-label="whole run" />
