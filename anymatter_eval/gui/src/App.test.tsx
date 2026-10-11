@@ -26,6 +26,7 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     current_email: null,
     current_matter: null,
     facts_tail: [],
+    matters_tail: [],
     ask: null,
     dead: false,
     ...overrides,

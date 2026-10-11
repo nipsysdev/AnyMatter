@@ -78,6 +78,7 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     current_email: null,
     current_matter: null,
     facts_tail: [],
+    matters_tail: [],
     ask: null,
     dead: false,
     ...overrides,
@@ -230,7 +231,7 @@ describe("Launch", () => {
     expect(screen.queryByText("not json at all")).not.toBeInTheDocument();
   });
 
-  it("shows the extraction detail: the current email preview above the facts tail", async () => {
+  it("shows the extraction detail: the mail-header block above the facts tail", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
@@ -254,14 +255,50 @@ describe("Launch", () => {
       ]);
     });
 
-    expect(await screen.findByText("From: ada@example.com")).toBeInTheDocument();
+    expect(await screen.findByText("ada@example.com")).toBeInTheDocument();
     expect(screen.getByText("Re: kitchen timeline")).toBeInTheDocument();
+    expect(screen.getByText("A")).toBeInTheDocument();
     expect(
       screen.getByText("person · Ada Lovelace · works_for · Meridian Bank"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("extracting · email 41 of 151 · 26%"),
+      screen.getByText("extracting · email 41 of 151 · 26% · 4.5 email/s · 2 min left"),
     ).toBeInTheDocument();
+  });
+
+  it("renders the matters tail under the matter title during filing", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "filing",
+          done: 1,
+          total: 5,
+          current_matter: "Halcyon rebrand",
+          matters_tail: ["Northlight kickoff", "Meridian Bank Migration"],
+        }),
+      ]);
+    });
+
+    expect(
+      await screen.findByText("Halcyon rebrand"),
+    ).toBeInTheDocument();
+    const oldest = screen.getByText("Northlight kickoff");
+    const newest = screen.getByText("Meridian Bank Migration");
+    expect(oldest.compareDocumentPosition(newest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      screen.getByText("filing · matter 2 of 5 · 20% · 4.5 matter/s · 2 min left"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      ingestCards([card({ phase: "filing", done: 2, total: 5, matters_tail: [] })]);
+    });
+    expect(
+      screen.queryByText("Meridian Bank Migration"),
+    ).not.toBeInTheDocument();
   });
 
   it("wipes the detail area when the phase changes", async () => {
@@ -277,6 +314,7 @@ describe("Launch", () => {
           total: 5,
           current_matter: "Meridian Bank Migration",
           current_email: { sender: "ada@example.com", subject: "kickoff" },
+          matters_tail: ["Northlight kickoff"],
           facts_tail: [
             {
               kind: "person",
@@ -292,8 +330,11 @@ describe("Launch", () => {
     expect(
       await screen.findByText("Meridian Bank Migration"),
     ).toBeInTheDocument();
-    expect(screen.getByText("filing · matter 2 of 5 · 20%")).toBeInTheDocument();
-    expect(screen.queryByText("From: ada@example.com")).not.toBeInTheDocument();
+    expect(screen.getByText("Northlight kickoff")).toBeInTheDocument();
+    expect(
+      screen.getByText("filing · matter 2 of 5 · 20% · 4.5 matter/s · 2 min left"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("ada@example.com")).not.toBeInTheDocument();
     expect(screen.queryByText("kickoff")).not.toBeInTheDocument();
     expect(
       screen.queryByText("person · Ada Lovelace · works_for · Meridian Bank"),
@@ -307,6 +348,7 @@ describe("Launch", () => {
           total: 10,
           ask: { qid: "Q07", question: "who approved the transfer?" },
           current_matter: "Meridian Bank Migration",
+          matters_tail: ["Northlight kickoff"],
           facts_tail: [
             {
               kind: "person",
@@ -325,6 +367,7 @@ describe("Launch", () => {
     expect(
       screen.queryByText("Meridian Bank Migration"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Northlight kickoff")).not.toBeInTheDocument();
     expect(
       screen.queryByText("person · Ada Lovelace · works_for · Meridian Bank"),
     ).not.toBeInTheDocument();
@@ -434,7 +477,7 @@ describe("Launch", () => {
       screen.getByRole("progressbar", { name: "filing phase" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("filing · matter 2 of 5 · 20%"),
+      screen.getByText("filing · matter 2 of 5 · 20% · 4.5 matter/s · 2 min left"),
     ).toBeInTheDocument();
   });
 
@@ -539,7 +582,7 @@ describe("Launch", () => {
       screen.getByText("repeat 1 of 3 · step 1 of 4 · running for 15min"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("extracting · email 41 of 151 · 26%"),
+      screen.getByText("extracting · email 41 of 151 · 26% · 4.5 email/s · 2 min left"),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("generate 109/151"),

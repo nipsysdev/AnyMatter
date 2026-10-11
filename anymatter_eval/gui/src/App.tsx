@@ -176,7 +176,7 @@ export default function App() {
             />
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-6">
+        <main className="flex flex-1 flex-col overflow-auto p-6">
           {page.kind === "dashboard" && <Dashboard />}
           {page.kind === "runs" && <RunsList />}
           {page.kind === "run" && <RunDetail />}

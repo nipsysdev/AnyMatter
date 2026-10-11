@@ -188,6 +188,8 @@ export interface RunCard {
   current_matter: string | null;
   /** Bounded tail of extracted facts, oldest first. */
   facts_tail: CardFact[];
+  /** Bounded tail of matter names, in filing order, oldest first. */
+  matters_tail: string[];
   /** The question currently being answered, while one runs. */
   ask: { qid: string; question: string } | null;
   dead: boolean;

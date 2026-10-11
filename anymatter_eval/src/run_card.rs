@@ -24,6 +24,8 @@ pub const RUN_CARD_VERSION: u32 = 1;
 pub const EVENT_TAIL_LEN: usize = 8;
 /// The live fact tail the card mirrors from the pipeline poll.
 pub const FACT_TAIL_LEN: usize = 30;
+/// The live matter tail the card mirrors from the pipeline poll.
+pub const MATTERS_TAIL_LEN: usize = 30;
 /// Reader-side staleness contract: a card whose alive_at is older
 /// than this belongs to a dead run.
 pub const ALIVE_STALE_AFTER_MS: u64 = 30_000;
@@ -117,6 +119,10 @@ pub struct RunCardDoc {
     /// to newest; the writer enforces the cap.
     #[serde(default)]
     pub facts_tail: Vec<FactTailDoc>,
+    /// The matter names the pipeline filed into, in filing order,
+    /// capped at [`MATTERS_TAIL_LEN`]; the writer enforces the cap.
+    #[serde(default)]
+    pub matters_tail: Vec<String>,
     /// The ask phase's in-flight question, or None outside the phase.
     #[serde(default)]
     pub ask: Option<RunCardAsk>,
@@ -136,6 +142,7 @@ struct Live {
     current_email: Option<CurrentEmailDoc>,
     current_matter: Option<String>,
     facts_tail: Vec<FactTailDoc>,
+    matters_tail: Vec<String>,
     ask: Option<RunCardAsk>,
     events: VecDeque<String>,
 }
@@ -165,6 +172,7 @@ impl Live {
             current_email: self.current_email.clone(),
             current_matter: self.current_matter.clone(),
             facts_tail: self.facts_tail.clone(),
+            matters_tail: self.matters_tail.clone(),
             ask: self.ask.clone(),
         }
     }
@@ -221,13 +229,15 @@ impl RunCardHandle {
     }
 
     /// One live-facts sample, verbatim from a pipeline_status poll.
-    /// The fact tail keeps at most the last [`FACT_TAIL_LEN`] rows,
-    /// oldest to newest.
+    /// The fact tail keeps at most the last [`FACT_TAIL_LEN`] rows and
+    /// the matter tail at most the last [`MATTERS_TAIL_LEN`] names,
+    /// each oldest to newest.
     pub fn set_pipeline_facts(
         &self,
         current_email: Option<CurrentEmailDoc>,
         current_matter: Option<String>,
         facts_tail: Vec<FactTailDoc>,
+        matters_tail: Vec<String>,
     ) {
         let mut live = self.locked();
         live.current_email = current_email;
@@ -237,6 +247,11 @@ impl RunCardHandle {
             facts_tail.drain(..facts_tail.len() - FACT_TAIL_LEN);
         }
         live.facts_tail = facts_tail;
+        let mut matters_tail = matters_tail;
+        if matters_tail.len() > MATTERS_TAIL_LEN {
+            matters_tail.drain(..matters_tail.len() - MATTERS_TAIL_LEN);
+        }
+        live.matters_tail = matters_tail;
     }
 
     /// Mark the ask phase's in-flight question.
@@ -532,6 +547,7 @@ mod tests {
                 predicate: "display_name".to_string(),
                 value: "Sarah Chen".to_string(),
             }],
+            matters_tail: vec!["Halcyon rebrand".to_string()],
             ask: Some(RunCardAsk {
                 qid: "Q05".to_string(),
                 question: "When is the Halcyon deadline?".to_string(),
@@ -557,6 +573,7 @@ mod tests {
               \"current_email\":{\"sender\":\"sarah@northlightstudio.example\",\"subject\":\"Contract renewal\"},\
               \"current_matter\":\"Halcyon rebrand\",\
               \"facts_tail\":[{\"kind\":\"contact_name\",\"subject\":\"sarah@northlightstudio.example\",\"predicate\":\"display_name\",\"value\":\"Sarah Chen\"}],\
+              \"matters_tail\":[\"Halcyon rebrand\"],\
               \"ask\":{\"qid\":\"Q05\",\"question\":\"When is the Halcyon deadline?\"}}"
         );
     }
@@ -797,6 +814,7 @@ mod tests {
         assert_eq!(old.current_email, None);
         assert_eq!(old.current_matter, None);
         assert!(old.facts_tail.is_empty());
+        assert!(old.matters_tail.is_empty());
         assert_eq!(old.ask, None);
     }
 
@@ -818,6 +836,7 @@ mod tests {
             None,
             None,
             (0..35).map(|index| fact(format!("k{index}"))).collect(),
+            vec![],
         );
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let stored = read_card(&path).unwrap();
@@ -827,6 +846,29 @@ mod tests {
             "the oldest kept row survives the cap"
         );
         assert_eq!(stored.facts_tail[29].kind, "k34", "the newest row");
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The writer caps the matter tail at the last thirty names, in
+    /// filing order — the same keep-last rule as the fact tail.
+    #[tokio::test]
+    async fn matters_tail_caps_at_the_last_thirty_rows() {
+        let dir = fresh_dir("matter-tail");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-13", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-13");
+        let matters: Vec<String> = (0..35).map(|index| format!("m{index}")).collect();
+        card.handle()
+            .set_pipeline_facts(None, None, vec![], matters);
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.matters_tail.len(), MATTERS_TAIL_LEN);
+        assert_eq!(
+            stored.matters_tail[0], "m5",
+            "the oldest kept name survives the cap"
+        );
+        assert_eq!(stored.matters_tail[29], "m34", "the newest name");
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -854,6 +896,7 @@ mod tests {
             Some(email.clone()),
             Some("Halcyon rebrand".to_string()),
             tail,
+            vec!["Halcyon rebrand".to_string()],
         );
         card.handle()
             .set_ask("Q05", "When is the Halcyon deadline?");
@@ -862,6 +905,7 @@ mod tests {
         assert_eq!(stored.current_email, Some(email));
         assert_eq!(stored.current_matter.as_deref(), Some("Halcyon rebrand"));
         assert_eq!(stored.facts_tail.len(), 1);
+        assert_eq!(stored.matters_tail, vec!["Halcyon rebrand"]);
         assert_eq!(
             stored.ask,
             Some(RunCardAsk {

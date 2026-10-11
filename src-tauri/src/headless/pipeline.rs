@@ -74,6 +74,7 @@ const ETA_WARMUP_DONE: u64 = 5;
 /// How many extracted facts the status payload's tail keeps — the
 /// newest 30, oldest to newest.
 pub(crate) const FACTS_TAIL_LEN: usize = 30;
+pub(crate) const MATTERS_TAIL_LEN: usize = 30;
 
 pub(crate) type PipelineLlm =
     dyn FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError> + Send + 'static;
@@ -216,6 +217,11 @@ pub struct PipelineState {
     /// decodes with null.
     #[serde(default)]
     pub current_matter: Option<String>,
+    /// Additive (live facts): the matter names resolved from Filed
+    /// outcomes, in filing order, capped at [`MATTERS_TAIL_LEN`].
+    /// JSON from builds before the stage decodes with an empty list.
+    #[serde(default)]
+    pub matters_tail: Vec<String>,
     /// Additive (live facts): the extracted facts as written, oldest
     /// to newest, capped at [`FACTS_TAIL_LEN`]. JSON from builds
     /// before the stage decodes with an empty list.
@@ -853,7 +859,10 @@ fn drain(
         // Filing's phase work is over on every exit (idle, stop,
         // streak, error): the typed sweep and embeddings drain are
         // neither extraction nor filing work.
-        state.lock().unwrap().current_matter = None;
+        let mut end_state = state.lock().unwrap();
+        end_state.current_matter = None;
+        end_state.matters_tail.clear();
+        drop(end_state);
         if filing_ok && !stop.load(Ordering::Acquire) {
             // The typed-facts sweep runs after filing so the entity
             // book already resolves senders: the claim predicate
@@ -1081,7 +1090,11 @@ fn drain_filing(
                 .with_conn(|conn| matter_name(conn, matter_id))
                 .and_then(Result::ok)
                 .flatten();
-            state.lock().unwrap().current_matter = name;
+            let mut g = state.lock().unwrap();
+            g.current_matter = name.clone();
+            if let Some(name) = name {
+                push_matter_tail(&mut g, name);
+            }
         }
         match outcome {
             FilingOutcome::Filed { .. }
@@ -1260,6 +1273,14 @@ fn drain_embeddings(
 
 fn elapsed_ms(started: &Instant) -> u64 {
     started.elapsed().as_millis() as u64
+}
+
+/// Join one resolved matter name to the bounded tail, oldest to
+/// newest, keeping only the newest [`MATTERS_TAIL_LEN`].
+fn push_matter_tail(state: &mut PipelineState, name: String) {
+    state.matters_tail.push(name);
+    let overflow = state.matters_tail.len().saturating_sub(MATTERS_TAIL_LEN);
+    state.matters_tail.drain(..overflow);
 }
 
 fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
@@ -1649,6 +1670,23 @@ mod tests {
         assert_eq!(tail.last().unwrap().subject, format!("s{}", total - 1));
     }
 
+    /// The matter tail keeps exactly the newest MATTERS_TAIL_LEN
+    /// names, in filing order, when filings overrun the cap.
+    #[test]
+    fn matters_tail_keeps_only_the_newest_thirty() {
+        let mut state = PipelineState::default();
+        let total = MATTERS_TAIL_LEN + 5;
+        for i in 0..total {
+            push_matter_tail(&mut state, format!("m{i}"));
+        }
+        assert_eq!(state.matters_tail.len(), MATTERS_TAIL_LEN);
+        assert_eq!(state.matters_tail.first().unwrap(), "m5");
+        assert_eq!(
+            state.matters_tail.last().unwrap(),
+            &format!("m{}", total - 1)
+        );
+    }
+
     /// A Filed outcome resolves the matter's name into the state while
     /// the filing phase is still running, and the phase-end clear
     /// empties it for the rest of the drain.
@@ -1684,12 +1722,22 @@ mod tests {
         filed_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("second filing tick claimed a conversation");
-        let named = runner.snapshot().current_matter;
+        let snapshot = runner.snapshot();
+        let named = snapshot.current_matter;
         let _ = release_tx.send(());
         assert_eq!(named.as_deref(), Some("Filed matter"));
+        assert_eq!(
+            snapshot.matters_tail,
+            vec!["Filed matter".to_string()],
+            "the resolved name joins the matter tail in filing order"
+        );
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
         assert_eq!(state.current_matter, None);
+        assert!(
+            state.matters_tail.is_empty(),
+            "the filing-end clear wipes the tail"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2084,6 +2132,7 @@ mod tests {
             serde_json::from_str(&old.to_string()).expect("old state JSON must decode");
         assert_eq!(state.current_email, None);
         assert_eq!(state.current_matter, None);
+        assert!(state.matters_tail.is_empty());
         assert!(state.facts_tail.is_empty());
     }
 

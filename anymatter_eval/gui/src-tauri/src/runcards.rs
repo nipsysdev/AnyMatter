@@ -39,6 +39,9 @@ const EVENT_TAIL_LEN: usize = 8;
 /// Facts-tail rows kept per card, matching the engine's own tail.
 const FACTS_TAIL_LEN: usize = 30;
 
+/// Matters-tail rows kept per card, matching the engine's own tail.
+const MATTERS_TAIL_LEN: usize = 30;
+
 /// Upper bound for any single string a card carries.
 const MAX_STRING_BYTES: usize = 4 * 1024;
 
@@ -102,6 +105,7 @@ pub struct RunCard {
     pub current_email: Option<CardEmail>,
     pub current_matter: Option<String>,
     pub facts_tail: Vec<CardFact>,
+    pub matters_tail: Vec<String>,
     pub ask: Option<CardAsk>,
     #[serde(skip_deserializing)]
     pub dead: bool,
@@ -193,6 +197,13 @@ fn bound_card_size(mut card: RunCard) -> RunCard {
         cap_string(&mut fact.subject);
         cap_string(&mut fact.predicate);
         cap_string(&mut fact.value);
+    }
+    if card.matters_tail.len() > MATTERS_TAIL_LEN {
+        let excess = card.matters_tail.len() - MATTERS_TAIL_LEN;
+        card.matters_tail.drain(..excess);
+    }
+    for matter in &mut card.matters_tail {
+        cap_string(matter);
     }
     card
 }

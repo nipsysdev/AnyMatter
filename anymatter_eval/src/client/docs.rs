@@ -171,10 +171,12 @@ pub struct PipelineStatusDoc {
     pub progress: Option<PipelineProgressDoc>,
     /// Live-fact mirrors the runner tees onto the run card: the
     /// message under extraction, the matter it is being filed into,
-    /// and the facts landed so far (oldest to newest). JSON from CLI
-    /// builds before each field decodes with None / an empty vec.
+    /// the facts landed so far (oldest to newest), and the matter
+    /// names landed in filing order. JSON from CLI builds before
+    /// each field decodes with None / an empty vec.
     pub current_email: Option<CurrentEmailDoc>,
     pub current_matter: Option<String>,
+    pub matters_tail: Vec<String>,
     pub facts_tail: Vec<FactTailDoc>,
 }
 
@@ -411,6 +413,7 @@ mod tests {
         assert_eq!(doc.progress, None);
         assert_eq!(doc.current_email, None);
         assert_eq!(doc.current_matter, None);
+        assert!(doc.matters_tail.is_empty());
         assert!(doc.facts_tail.is_empty());
         let failed: PipelineStatusDoc = serde_json::from_str(
             r#"{"schema_version":1,"versions":{},

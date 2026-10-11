@@ -491,6 +491,7 @@ async fn pipeline_phase<W: Write>(
                 status.current_email.clone(),
                 status.current_matter.clone(),
                 status.facts_tail.clone(),
+                status.matters_tail.clone(),
             );
         }
         if let (Some(phase), Some(pipeline_progress)) = (&status.phase, &status.progress) {

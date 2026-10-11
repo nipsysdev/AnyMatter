@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -101,7 +101,7 @@ export default function Launch() {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4">
+    <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4">
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-medium">Scenarios</CardTitle>
@@ -175,7 +175,7 @@ export default function Launch() {
           </CardContent>
         </Card>
       ) : (
-        <Card>
+        <Card className="flex min-h-0 flex-1 flex-col">
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-sm font-medium">Live</CardTitle>
             {(shown?.kind === "owned" || live.pendingStart !== null) && (
@@ -189,7 +189,7 @@ export default function Launch() {
               </Button>
             )}
           </CardHeader>
-          <CardContent className="flex flex-col gap-2">
+          <CardContent className="flex min-h-0 flex-1 flex-col gap-2">
             {shown && <RunningCardView card={shown.card} />}
             {live.pendingStart !== null && !shown && (
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
@@ -259,7 +259,7 @@ function RunningCardView({
   const step = stepLine(card);
   const failedRepeats = failedRepeatIndices(card.events);
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{card.scenario}</span>
         <span className="text-neutral-500">{headerLine(card)}</span>
@@ -289,7 +289,8 @@ function RunningCardView({
 
 /// The active phase's own detail, wiped clean on every phase change:
 /// each phase renders only its fields, so a mirror still carrying the
-/// previous phase's email or facts can never linger into the next.
+/// previous phase's email, facts, or matters can never linger into
+/// the next.
 function PhaseDetail({ card }: { readonly card: RunCard }) {
   if (card.ask !== null) {
     return (
@@ -300,33 +301,68 @@ function PhaseDetail({ card }: { readonly card: RunCard }) {
   }
   if (card.phase === "extracting") {
     return (
-      <div className="flex flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
         {card.current_email !== null && (
-          <div className="flex flex-col text-sm text-neutral-700 dark:text-neutral-300">
-            <span className="truncate">{`From: ${card.current_email.sender}`}</span>
-            <span className="truncate text-neutral-500 dark:text-neutral-400">
-              {card.current_email.subject}
-            </span>
-          </div>
+          <CurrentEmailHeader email={card.current_email} />
         )}
         <FactsTail facts={card.facts_tail} />
       </div>
     );
   }
-  if (card.phase === "filing" && card.current_matter) {
+  if (card.phase === "filing") {
     return (
-      <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-        {card.current_matter}
-      </p>
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {card.current_matter && (
+          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {card.current_matter}
+          </p>
+        )}
+        <MattersTail matters={card.matters_tail} />
+      </div>
     );
   }
   return null;
 }
 
-/// The bounded facts tail, oldest row first, newest pinned to the
-/// bottom. The view follows the newest row only while the reader sits
-/// at the bottom; scrolled up, rows accumulate silently.
-function FactsTail({ facts }: { readonly facts: RunCard["facts_tail"] }) {
+/// The message being extracted, presented like one entry in a mail
+/// client: an avatar circle with the sender's initial, the sender in
+/// bold beside it, the subject below — a distinct block, not text
+/// lines blending into the facts list.
+function CurrentEmailHeader({
+  email,
+}: {
+  readonly email: { sender: string; subject: string };
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+      <span
+        aria-hidden
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-sm font-semibold text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200"
+      >
+        {senderInitial(email.sender)}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          {email.sender}
+        </span>
+        <span className="truncate text-sm text-neutral-500 dark:text-neutral-400">
+          {email.subject}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function senderInitial(sender: string): string {
+  return sender.trim().charAt(0).toUpperCase();
+}
+
+/// The bounded tail box: rows oldest first, newest pinned to the
+/// bottom. The view follows the newest row only while the reader
+/// sits at the bottom; scrolled up, rows accumulate silently. The
+/// box fills the card's remaining height and scrolls internally only
+/// when the rows overflow it.
+function FollowTail({ children }: { readonly children: ReactNode }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
 
@@ -334,9 +370,8 @@ function FactsTail({ facts }: { readonly facts: RunCard["facts_tail"] }) {
     const box = boxRef.current;
     if (box === null || !followRef.current) return;
     box.scrollTop = box.scrollHeight;
-  }, [facts]);
+  });
 
-  if (facts.length === 0) return null;
   return (
     <div
       ref={boxRef}
@@ -346,14 +381,34 @@ function FactsTail({ facts }: { readonly facts: RunCard["facts_tail"] }) {
         followRef.current =
           box.scrollHeight - box.scrollTop - box.clientHeight < 8;
       }}
-      className="max-h-60 overflow-y-auto rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900"
+      className="min-h-0 flex-1 overflow-y-auto rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900"
     >
+      {children}
+    </div>
+  );
+}
+
+function FactsTail({ facts }: { readonly facts: RunCard["facts_tail"] }) {
+  if (facts.length === 0) return null;
+  return (
+    <FollowTail>
       {facts.map((fact, index) => (
         <p key={index}>
           {`${fact.kind} · ${fact.subject} · ${fact.predicate} · ${fact.value}`}
         </p>
       ))}
-    </div>
+    </FollowTail>
+  );
+}
+
+function MattersTail({ matters }: { readonly matters: string[] }) {
+  if (matters.length === 0) return null;
+  return (
+    <FollowTail>
+      {matters.map((name, index) => (
+        <p key={index}>{name}</p>
+      ))}
+    </FollowTail>
   );
 }
 

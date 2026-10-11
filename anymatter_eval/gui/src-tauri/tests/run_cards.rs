@@ -330,6 +330,7 @@ fn a_card_with_current_work_and_facts_decodes_them() {
         "current_email": { "sender": "ada@example.com", "subject": "kickoff" },
         "current_matter": "Meridian Bank Migration",
         "ask": { "qid": "Q07", "question": "who approved the transfer?" },
+        "matters_tail": ["Meridian Bank Migration", "Halcyon rebrand"],
         "facts_tail": [
             {
                 "kind": "person",
@@ -365,6 +366,13 @@ fn a_card_with_current_work_and_facts_decodes_them() {
     assert_eq!(parsed.facts_tail[0].predicate, "works_for");
     assert_eq!(parsed.facts_tail[0].value, "Meridian Bank");
     assert_eq!(parsed.facts_tail[1].value, "$12,000");
+    assert_eq!(
+        parsed.matters_tail,
+        vec![
+            "Meridian Bank Migration".to_string(),
+            "Halcyon rebrand".to_string()
+        ]
+    );
 }
 
 /// Whatever slipped under the size gate is bounded: the facts tail
@@ -391,6 +399,15 @@ fn a_long_facts_tail_and_oversized_strings_are_bounded() {
         "run_id": "chatty",
         "alive_at_unix_ms": now,
         "current_matter": "m".repeat(2 * 4096),
+        "matters_tail": (0..40)
+            .map(|index| {
+                let mut name = format!("matter {index}");
+                if index == 15 {
+                    name.push_str(&"x".repeat(2 * 4096));
+                }
+                json!(name)
+            })
+            .collect::<Vec<_>>(),
         "facts_tail": facts,
     });
     std::fs::write(dir.path.join("chatty.json"), card.to_string()).expect("card written");
@@ -411,6 +428,18 @@ fn a_long_facts_tail_and_oversized_strings_are_bounded() {
     assert_eq!(bounded.value.len(), 4096);
     let matter = parsed.current_matter.as_deref().expect("matter");
     assert_eq!(matter.len(), 4096);
+    assert_eq!(parsed.matters_tail.len(), 30);
+    assert_eq!(
+        parsed.matters_tail[0], "matter 10",
+        "the newest rows survive"
+    );
+    assert_eq!(parsed.matters_tail[29], "matter 39");
+    let bounded_name = parsed
+        .matters_tail
+        .iter()
+        .find(|name| name.starts_with("matter 15"))
+        .expect("kept matter name");
+    assert_eq!(bounded_name.len(), 4096);
 }
 
 fn set_modified(path: &Path, time: SystemTime) {
