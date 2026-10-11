@@ -1,0 +1,695 @@
+//! The run card: a live status file per eval run at
+//! `<state_dir>/runs/<run_id>.json`, written so a reader (the eval
+//! GUI) can watch runs it did not start. The run_id matches the run
+//! record's file stem in the repo runs dir. Writes are atomic
+//! (temp file + rename in the same dir); `alive_at_unix_ms` is the
+//! heartbeat — readers treat a card whose alive_at is older than
+//! [`ALIVE_STALE_AFTER_MS`] as dead. The file is deleted on a clean
+//! finish and deliberately left behind on abnormal death, where the
+//! frozen alive_at is the death signal.
+
+use std::collections::VecDeque;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::client::session::POLL_INTERVAL;
+
+pub const RUN_CARD_SCHEMA: &str = "anymatter.eval.runcard";
+pub const RUN_CARD_VERSION: u32 = 1;
+/// The event-log tail the card keeps for a log-tail view.
+pub const EVENT_TAIL_LEN: usize = 8;
+/// Reader-side staleness contract: a card whose alive_at is older
+/// than this belongs to a dead run.
+pub const ALIVE_STALE_AFTER_MS: u64 = 30_000;
+/// Sweep age: cards this old at run start are leftovers from dead
+/// runs and get deleted.
+const SWEEP_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
+const INITIAL_PHASE: &str = "starting";
+
+/// The state dir the rest of this repo's cross-process state uses
+/// (`anymatter_door::FrontDoor::from_env`): the env override, else
+/// `~/.anymatter`.
+pub fn resolve_state_dir() -> PathBuf {
+    std::env::var("ANYMATTER_MLX_STATE_DIR")
+        .ok()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".anymatter"))
+}
+
+pub fn runs_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("runs")
+}
+
+pub fn card_path(runs_dir: &Path, run_id: &str) -> PathBuf {
+    runs_dir.join(format!("{run_id}.json"))
+}
+
+/// Who started the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardOwner {
+    Terminal,
+    Gui,
+}
+
+impl CardOwner {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CardOwner::Terminal => "terminal",
+            CardOwner::Gui => "gui",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "terminal" => Some(CardOwner::Terminal),
+            "gui" => Some(CardOwner::Gui),
+            _ => None,
+        }
+    }
+}
+
+/// The card document. Field order in the JSON follows declaration
+/// order; the envelope leads so a reader can identify the file before
+/// reading further.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunCardDoc {
+    pub schema: String,
+    pub v: u32,
+    pub run_id: String,
+    pub scenario: String,
+    pub owner: CardOwner,
+    pub started_at_unix_ms: u64,
+    pub alive_at_unix_ms: u64,
+    pub repeats: usize,
+    /// Current repeat, 1-based.
+    pub repeat: usize,
+    /// Verbatim phase from the run-event/progress vocabulary; the
+    /// last-known phase survives pauses between stages.
+    pub phase: String,
+    pub done: u64,
+    pub total: u64,
+    pub rate_per_sec: f64,
+    pub eta_ms: Option<u64>,
+    pub elapsed_ms: u64,
+    /// The last [`EVENT_TAIL_LEN`] raw --json-events output lines.
+    pub events: Vec<String>,
+}
+
+/// The fields that change while the run lives; shared between the run
+/// path (quick sets) and the heartbeat task (snapshot + write).
+#[derive(Debug, Default)]
+struct Live {
+    stopping: bool,
+    repeat: usize,
+    phase: String,
+    done: u64,
+    total: u64,
+    rate_per_sec: f64,
+    eta_ms: Option<u64>,
+    elapsed_ms: u64,
+    events: VecDeque<String>,
+}
+
+impl Live {
+    fn snapshot(&self, identity: &Identity, now_ms: u64) -> RunCardDoc {
+        RunCardDoc {
+            schema: RUN_CARD_SCHEMA.to_string(),
+            v: RUN_CARD_VERSION,
+            run_id: identity.run_id.clone(),
+            scenario: identity.scenario.clone(),
+            owner: identity.owner,
+            started_at_unix_ms: identity.started_at_unix_ms,
+            alive_at_unix_ms: now_ms,
+            repeats: identity.repeats,
+            repeat: self.repeat,
+            phase: self.phase.clone(),
+            done: self.done,
+            total: self.total,
+            rate_per_sec: self.rate_per_sec,
+            eta_ms: self.eta_ms,
+            elapsed_ms: self.elapsed_ms,
+            events: self.events.iter().cloned().collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Identity {
+    run_id: String,
+    scenario: String,
+    owner: CardOwner,
+    repeats: usize,
+    started_at_unix_ms: u64,
+}
+
+/// Cloneable view of the card's live fields for the run path.
+#[derive(Debug, Clone)]
+pub struct RunCardHandle {
+    live: Arc<Mutex<Live>>,
+}
+
+impl RunCardHandle {
+    /// Set the current repeat (1-based).
+    pub fn set_repeat(&self, repeat: usize) {
+        self.locked().repeat = repeat;
+    }
+
+    /// One progress sample, verbatim from the pipeline poll tick or
+    /// the ask loop ("ask" carries zero rate, no eta, zero elapsed —
+    /// the ask Progress-event shape).
+    pub fn set_progress(
+        &self,
+        phase: &str,
+        done: u64,
+        total: u64,
+        rate_per_sec: f64,
+        eta_ms: Option<u64>,
+        elapsed_ms: u64,
+    ) {
+        let mut live = self.locked();
+        live.phase = phase.to_string();
+        live.done = done;
+        live.total = total;
+        live.rate_per_sec = rate_per_sec;
+        live.eta_ms = eta_ms;
+        live.elapsed_ms = elapsed_ms;
+    }
+
+    /// Feed one raw --json-events output line into the tail.
+    pub fn push_event_line(&self, line: &str) {
+        let mut live = self.locked();
+        if live.events.len() == EVENT_TAIL_LEN {
+            live.events.pop_front();
+        }
+        live.events.push_back(line.to_string());
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, Live> {
+        self.live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A live run card: written at run start, refreshed by a heartbeat
+/// task, deleted by [`RunCard::finish`]. Dropping without finishing
+/// stops the heartbeat but leaves the file (the abnormal-death shape).
+pub struct RunCard {
+    path: PathBuf,
+    live: Arc<Mutex<Live>>,
+    heartbeat: tokio::task::JoinHandle<()>,
+}
+
+impl RunCard {
+    /// Sweep stale cards, write the initial card, start the
+    /// heartbeat. Errors mean the runs dir is unusable; the caller
+    /// downgrades that to a warning, never a failed run.
+    pub fn start(
+        runs_dir: &Path,
+        run_id: &str,
+        scenario: &str,
+        owner: CardOwner,
+        repeats: usize,
+    ) -> Result<RunCard, String> {
+        std::fs::create_dir_all(runs_dir)
+            .map_err(|err| format!("cannot create {}: {err}", runs_dir.display()))?;
+        sweep_stale(runs_dir, now_ms());
+        let identity = Identity {
+            run_id: run_id.to_string(),
+            scenario: scenario.to_string(),
+            owner,
+            repeats,
+            started_at_unix_ms: now_ms(),
+        };
+        let live = Arc::new(Mutex::new(Live {
+            repeat: 1,
+            phase: INITIAL_PHASE.to_string(),
+            ..Live::default()
+        }));
+        let path = card_path(runs_dir, run_id);
+        {
+            let guard = lock(&live);
+            let card = guard.snapshot(&identity, now_ms());
+            write_card(&path, &card)
+                .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+        }
+        let ticker_live = Arc::clone(&live);
+        let ticker_path = path.clone();
+        let ticker_identity = identity.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(POLL_INTERVAL).await;
+                heartbeat_step(&ticker_path, &ticker_live, &ticker_identity);
+            }
+        });
+        Ok(RunCard {
+            path,
+            live,
+            heartbeat,
+        })
+    }
+
+    pub fn handle(&self) -> RunCardHandle {
+        RunCardHandle {
+            live: Arc::clone(&self.live),
+        }
+    }
+
+    /// Clean finish: stop the heartbeat, delete the card. Normal end
+    /// and graceful stop both count as clean.
+    pub fn finish(self) {
+        self.stop_heartbeat();
+        let _ = std::fs::remove_file(&self.path);
+    }
+
+    fn stop_heartbeat(&self) {
+        lock(&self.live).stopping = true;
+        self.heartbeat.abort();
+    }
+}
+
+impl Drop for RunCard {
+    fn drop(&mut self) {
+        self.stop_heartbeat();
+    }
+}
+
+/// One heartbeat step: snapshot the live fields and write the card.
+/// The lock is held across the write so finish() can never delete the
+/// file between the stopping check and the write that would resurrect
+/// it. Factored out so tests drive it without timing races.
+fn heartbeat_step(path: &Path, live: &Mutex<Live>, identity: &Identity) {
+    let guard = lock(live);
+    if guard.stopping {
+        return;
+    }
+    let card = guard.snapshot(identity, now_ms());
+    let _ = write_card(path, &card);
+}
+
+/// Cards whose alive_at is older than [`SWEEP_AFTER_MS`] are
+/// leftovers of dead runs. Unparsable files are left alone.
+pub fn sweep_stale(runs_dir: &Path, now_ms: u64) -> usize {
+    let Ok(entries) = std::fs::read_dir(runs_dir) else {
+        return 0;
+    };
+    let cutoff = now_ms.saturating_sub(SWEEP_AFTER_MS);
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let stale = read_card(&path)
+            .map(|card| card.alive_at_unix_ms < cutoff)
+            .unwrap_or(false);
+        if stale && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+pub fn read_card(path: &Path) -> std::io::Result<RunCardDoc> {
+    let text = std::fs::read_to_string(path)?;
+    serde_json::from_str(&text)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
+}
+
+pub fn write_card(path: &Path, card: &RunCardDoc) -> std::io::Result<()> {
+    let json = serde_json::to_vec(card)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    atomic_write(path, &json)
+}
+
+/// Temp file + rename in the same directory: a reader sees either the
+/// previous card or the new one, never a torn one.
+fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = path.with_file_name(format!(
+        "{}.tmp-{}",
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path))
+}
+
+/// Forwards every byte to an inner writer and feeds complete lines to
+/// the card's event tail — the sink --json-events runs use so the
+/// card carries the raw event lines.
+pub struct EventLineTee<W> {
+    inner: W,
+    card: RunCardHandle,
+    pending: Vec<u8>,
+}
+
+impl<W: Write> EventLineTee<W> {
+    pub fn new(inner: W, card: RunCardHandle) -> Self {
+        Self {
+            inner,
+            card,
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl<W: Write> Write for EventLineTee<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.pending.extend_from_slice(&buf[..written]);
+        while let Some(pos) = self.pending.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=pos).collect();
+            self.card
+                .push_event_line(&String::from_utf8_lossy(&line[..line.len() - 1]));
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn lock(live: &Mutex<Live>) -> std::sync::MutexGuard<'_, Live> {
+    live.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn now_ms() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The exact identity start() wrote, rebuilt from the stored card
+    /// so tests can drive heartbeat steps without owning RunCard
+    /// internals.
+    fn stored_identity(path: &Path) -> Identity {
+        let doc = read_card(path).unwrap();
+        Identity {
+            run_id: doc.run_id,
+            scenario: doc.scenario,
+            owner: doc.owner,
+            repeats: doc.repeats,
+            started_at_unix_ms: doc.started_at_unix_ms,
+        }
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "anymatter-eval-runcard-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_card() -> RunCardDoc {
+        RunCardDoc {
+            schema: RUN_CARD_SCHEMA.to_string(),
+            v: RUN_CARD_VERSION,
+            run_id: "northlight-machine-20261011T040000Z-abc1234".to_string(),
+            scenario: "northlight-machine".to_string(),
+            owner: CardOwner::Gui,
+            started_at_unix_ms: 1_760_000_000_000,
+            alive_at_unix_ms: 1_760_000_000_500,
+            repeats: 3,
+            repeat: 2,
+            phase: "extracting".to_string(),
+            done: 34,
+            total: 149,
+            rate_per_sec: 2.1,
+            eta_ms: Some(90_000),
+            elapsed_ms: 12_000,
+            events: vec![r#"{"event":"run_start"}"#.to_string()],
+        }
+    }
+
+    /// The envelope is self-describing and leads; every field name is
+    /// pinned because a GUI in another process reads the raw JSON.
+    #[test]
+    fn envelope_serializes_with_the_pinned_field_names() {
+        let json = serde_json::to_string(&sample_card()).unwrap();
+        assert_eq!(
+            json,
+            "{\"schema\":\"anymatter.eval.runcard\",\"v\":1,\
+              \"run_id\":\"northlight-machine-20261011T040000Z-abc1234\",\
+              \"scenario\":\"northlight-machine\",\"owner\":\"gui\",\
+              \"started_at_unix_ms\":1760000000000,\
+              \"alive_at_unix_ms\":1760000000500,\"repeats\":3,\"repeat\":2,\
+              \"phase\":\"extracting\",\"done\":34,\"total\":149,\
+              \"rate_per_sec\":2.1,\"eta_ms\":90000,\"elapsed_ms\":12000,\
+              \"events\":[\"{\\\"event\\\":\\\"run_start\\\"}\"]}"
+        );
+    }
+
+    #[test]
+    fn envelope_round_trips_through_json() {
+        let card = sample_card();
+        assert_eq!(
+            serde_json::from_str::<RunCardDoc>(&serde_json::to_string(&card).unwrap()).unwrap(),
+            card
+        );
+    }
+
+    #[test]
+    fn card_path_sits_in_the_runs_dir() {
+        assert_eq!(
+            card_path(Path::new("/s/.anymatter/runs"), "run-1"),
+            PathBuf::from("/s/.anymatter/runs/run-1.json")
+        );
+        assert_eq!(
+            runs_dir(Path::new("/s/.anymatter")),
+            PathBuf::from("/s/.anymatter/runs")
+        );
+    }
+
+    #[test]
+    fn owner_labels_map_exactly() {
+        assert_eq!(CardOwner::from_label("terminal"), Some(CardOwner::Terminal));
+        assert_eq!(CardOwner::from_label("gui"), Some(CardOwner::Gui));
+        assert_eq!(CardOwner::from_label("bot"), None);
+        assert_eq!(CardOwner::Terminal.as_str(), "terminal");
+        assert_eq!(CardOwner::Gui.as_str(), "gui");
+    }
+
+    /// Create, refresh, delete: the initial card carries the identity
+    /// and the starting phase, a refresh after handle mutations lands
+    /// verbatim, and finish removes the file for good.
+    #[tokio::test]
+    async fn create_refresh_delete_round_trip() {
+        let dir = fresh_dir("roundtrip");
+        let runs = runs_dir(&dir);
+        let card =
+            RunCard::start(&runs, "run-1", "northlight-machine", CardOwner::Terminal, 2).unwrap();
+        let path = card_path(&runs, "run-1");
+        let initial = read_card(&path).unwrap();
+        assert_eq!(initial.run_id, "run-1");
+        assert_eq!(initial.scenario, "northlight-machine");
+        assert_eq!(initial.owner, CardOwner::Terminal);
+        assert_eq!(initial.repeats, 2);
+        assert_eq!(initial.repeat, 1);
+        assert_eq!(initial.phase, "starting");
+        assert!(initial.events.is_empty());
+
+        card.handle()
+            .set_progress("filing", 7, 42, 0.5, None, 3_000);
+        card.handle().push_event_line(r#"{"event":"progress"}"#);
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let refreshed = read_card(&path).unwrap();
+        assert_eq!(refreshed.phase, "filing");
+        assert_eq!(refreshed.done, 7);
+        assert_eq!(refreshed.total, 42);
+        assert_eq!(refreshed.eta_ms, None);
+        assert_eq!(refreshed.events, vec![r#"{"event":"progress"}"#]);
+        assert!(
+            refreshed.alive_at_unix_ms >= refreshed.started_at_unix_ms,
+            "alive_at advances"
+        );
+
+        card.finish();
+        assert!(!path.exists(), "a clean finish deletes the card");
+        tokio::time::sleep(POLL_INTERVAL).await;
+        assert!(
+            !path.exists(),
+            "the stopped heartbeat cannot resurrect the card"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The heartbeat keeps alive_at advancing on its own — a reader
+    /// watching mid-run sees life even between stages.
+    #[tokio::test]
+    async fn heartbeat_advances_alive_at_between_polls() {
+        let dir = fresh_dir("heartbeat");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-2", "s", CardOwner::Gui, 1).unwrap();
+        let path = card_path(&runs, "run-2");
+        let before = read_card(&path).unwrap().alive_at_unix_ms;
+        tokio::time::sleep(POLL_INTERVAL * 2).await;
+        let after = read_card(&path).unwrap().alive_at_unix_ms;
+        assert!(after > before, "alive_at {before} must advance to {after}");
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Atomic replace: a concurrent reader never observes a torn
+    /// card, and no temp files survive.
+    #[tokio::test]
+    async fn atomic_replace_survives_a_concurrent_reader() {
+        let dir = fresh_dir("atomic");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-3", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-3");
+        let reader = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let mut reads = 0;
+                while reads < 200 {
+                    if let Ok(parsed) = read_card(&path) {
+                        assert_eq!(parsed.schema, RUN_CARD_SCHEMA);
+                        reads += 1;
+                    }
+                }
+            })
+        };
+        for done in 0..300 {
+            card.handle()
+                .set_progress("extracting", done, 300, 1.0, None, done);
+            heartbeat_step(&path, &card.live, &stored_identity(&path));
+        }
+        reader.join().unwrap();
+        let final_card = read_card(&path).unwrap();
+        assert_eq!(final_card.done, 299);
+        let leftovers: Vec<_> = std::fs::read_dir(&runs)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files must not survive a rename: {leftovers:?}"
+        );
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Sweep deletes only cards whose alive_at is older than 24h.
+    #[test]
+    fn sweep_deletes_only_cards_older_than_24h() {
+        let dir = fresh_dir("sweep");
+        let runs = runs_dir(&dir);
+        std::fs::create_dir_all(&runs).unwrap();
+        let now = 1_760_000_000_000u64;
+        let backdate = |run_id: &str, age_ms: u64| {
+            let mut card = sample_card();
+            card.run_id = run_id.to_string();
+            card.alive_at_unix_ms = now - age_ms;
+            write_card(&card_path(&runs, run_id), &card).unwrap();
+        };
+        backdate("stale", 25 * 60 * 60 * 1000);
+        backdate("fresh", 23 * 60 * 60 * 1000);
+        backdate("just-now", 0);
+        assert_eq!(sweep_stale(&runs, now), 1, "only the 25h-old card dies");
+        assert!(!card_path(&runs, "stale").exists());
+        assert!(card_path(&runs, "fresh").exists());
+        assert!(card_path(&runs, "just-now").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Run start sweeps first: a leftover from a dead run is gone
+    /// once a new run starts in the same runs dir.
+    #[tokio::test]
+    async fn start_sweeps_stale_cards_first() {
+        let dir = fresh_dir("start-sweep");
+        let runs = runs_dir(&dir);
+        std::fs::create_dir_all(&runs).unwrap();
+        let now = now_ms();
+        let mut leftover = sample_card();
+        leftover.run_id = "leftover".to_string();
+        leftover.alive_at_unix_ms = now - 25 * 60 * 60 * 1000;
+        write_card(&card_path(&runs, "leftover"), &leftover).unwrap();
+        let card = RunCard::start(&runs, "run-4", "s", CardOwner::Terminal, 1).unwrap();
+        assert!(!card_path(&runs, "leftover").exists());
+        assert!(card_path(&runs, "run-4").exists());
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The heartbeat task start() spawns needs a runtime even for a
+    /// synchronous-looking test body.
+    #[tokio::test]
+    async fn event_tail_keeps_the_last_eight_lines() {
+        let dir = fresh_dir("tail");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-5", "s", CardOwner::Terminal, 1).unwrap();
+        for index in 0..10 {
+            card.handle().push_event_line(&format!("line-{index}"));
+        }
+        heartbeat_step(
+            &card_path(&runs, "run-5"),
+            &card.live,
+            &stored_identity(&card_path(&runs, "run-5")),
+        );
+        let stored = read_card(&card_path(&runs, "run-5")).unwrap();
+        let expected: Vec<String> = (2..10).map(|index| format!("line-{index}")).collect();
+        assert_eq!(stored.events, expected);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tee feeds complete lines even when the writer fragments
+    /// its bytes.
+    #[tokio::test]
+    async fn event_tee_feeds_complete_lines_from_fragmented_writes() {
+        let dir = fresh_dir("tee");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-6", "s", CardOwner::Terminal, 1).unwrap();
+        let mut tee = EventLineTee::new(Vec::new(), card.handle());
+        let line = b"{\"event\":\"progress\"}\n";
+        tee.write_all(&line[..5]).unwrap();
+        tee.write_all(&line[5..]).unwrap();
+        tee.write_all(b"{\"event\":\"run_end\"}\n").unwrap();
+        heartbeat_step(
+            &card_path(&runs, "run-6"),
+            &card.live,
+            &stored_identity(&card_path(&runs, "run-6")),
+        );
+        let stored = read_card(&card_path(&runs, "run-6")).unwrap();
+        assert_eq!(
+            stored.events,
+            vec![
+                "{\"event\":\"progress\"}".to_string(),
+                "{\"event\":\"run_end\"}".to_string(),
+            ]
+        );
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Env mutation is process-global: the resolution test serializes
+    /// on one lock (the same pattern the door's own tests use).
+    #[test]
+    fn state_dir_resolves_env_override_then_home() {
+        static ENV_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap();
+        let saved = std::env::var_os("ANYMATTER_MLX_STATE_DIR");
+        std::env::set_var("ANYMATTER_MLX_STATE_DIR", "/tmp/state-override");
+        assert_eq!(resolve_state_dir(), PathBuf::from("/tmp/state-override"));
+        match saved {
+            Some(value) => std::env::set_var("ANYMATTER_MLX_STATE_DIR", value),
+            None => std::env::remove_var("ANYMATTER_MLX_STATE_DIR"),
+        }
+        assert_eq!(
+            resolve_state_dir(),
+            std::env::home_dir().unwrap_or_default().join(".anymatter")
+        );
+    }
+}

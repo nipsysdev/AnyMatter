@@ -200,6 +200,7 @@ fn json_compare_command(args: &[String]) -> ExitCode {
 
 const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--corpus <PATH>] \
                           [--repeats N (default 1)] [--no-score] [--json-events] [--with-drawer] \
+                          [--owner <terminal|gui>] \
                           [--timeout-<phase>-secs N] \
                           (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
                           (inbox: a scenario id like northlight-machine, or a scenario directory path)";
@@ -224,7 +225,14 @@ struct RunArgs {
     no_score: bool,
     json_events: bool,
     with_drawer: bool,
+    owner: Option<anymatter_eval::run_card::CardOwner>,
     timeout_secs: BTreeMap<String, u64>,
+}
+
+fn resolve_owner(parsed: &RunArgs) -> anymatter_eval::run_card::CardOwner {
+    parsed
+        .owner
+        .unwrap_or(anymatter_eval::run_card::CardOwner::Terminal)
 }
 
 fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
@@ -237,6 +245,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         no_score: false,
         json_events: false,
         with_drawer: false,
+        owner: None,
         timeout_secs: BTreeMap::new(),
     };
     let mut args = args.iter();
@@ -270,6 +279,16 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
             "--no-score" => parsed.no_score = true,
             "--json-events" => parsed.json_events = true,
             "--with-drawer" => parsed.with_drawer = true,
+            "--owner" => {
+                let label = args
+                    .next()
+                    .cloned()
+                    .ok_or("--owner needs terminal or gui")?;
+                parsed.owner = Some(
+                    anymatter_eval::run_card::CardOwner::from_label(&label)
+                        .ok_or_else(|| format!("--owner must be terminal or gui (got {label})"))?,
+                );
+            }
             flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
                 let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
                 if !anymatter_eval::client::PHASES.contains(&phase) {
@@ -547,6 +566,20 @@ async fn run_command(args: &[String]) -> ExitCode {
     };
     let git = anymatter_eval::record::GitInfo::discover(None);
     let runs_dir = anymatter_eval::record::runs_dir(git.repo_root.as_deref());
+    // The record path is minted at run start so the run card's run_id
+    // (its file stem) is known from the first heartbeat; the record
+    // itself is written to this exact path at the end.
+    let record_path = anymatter_eval::record::mint_record_path(
+        &runs_dir,
+        &expected.scenario_id,
+        &anymatter_eval::record::utc_stamp(chrono::Utc::now()),
+        &git.short_hash,
+        git.dirty,
+    );
+    let run_id = record_path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| record_path.to_string_lossy().into_owned());
     let mut timeouts = anymatter_eval::client::Timeouts::default();
     for (phase, secs) in &parsed.timeout_secs {
         timeouts = timeouts
@@ -554,11 +587,35 @@ async fn run_command(args: &[String]) -> ExitCode {
             .expect("phase names validated at parse time");
     }
     let repeats = resolve_repeats(&parsed);
+    // The run card: sweep leftovers of dead runs, then publish ours
+    // so a GUI can watch the run live. Best-effort — a card failure
+    // downgrades to a warning, never a failed run.
+    let card_runs_dir =
+        anymatter_eval::run_card::runs_dir(&anymatter_eval::run_card::resolve_state_dir());
+    let mut card = match anymatter_eval::run_card::RunCard::start(
+        &card_runs_dir,
+        &run_id,
+        &expected.scenario_id,
+        resolve_owner(&parsed),
+        repeats,
+    ) {
+        Ok(card) => Some(card),
+        Err(err) => {
+            eprintln!("warning: run card disabled: {err}");
+            None
+        }
+    };
+    let card_handle = card.as_ref().map(|card| card.handle());
     // Under --json-events stdout belongs to the event stream: every
     // human line (progress, audit, card) moves to stderr and prints
     // plain — no in-place rewrites in a captured pipe.
     let event_log = if parsed.json_events {
-        anymatter_eval::run_events::RunEventLog::stdout()
+        match &card_handle {
+            Some(handle) => anymatter_eval::run_events::RunEventLog::with_sink(Box::new(
+                anymatter_eval::run_card::EventLineTee::new(std::io::stdout(), handle.clone()),
+            )),
+            None => anymatter_eval::run_events::RunEventLog::stdout(),
+        }
     } else {
         anymatter_eval::run_events::RunEventLog::disabled()
     };
@@ -594,6 +651,9 @@ async fn run_command(args: &[String]) -> ExitCode {
     {
         Ok(seeds) => seeds,
         Err(err) => {
+            if let Some(card) = card.take() {
+                card.finish();
+            }
             eprintln!("error: {err}");
             return ExitCode::from(1);
         }
@@ -620,6 +680,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         seeds,
         model_base_url: model_session.child_base_url(),
         fixed_now,
+        card: card_handle,
         timeouts,
     };
     out.line(&format!(
@@ -655,11 +716,11 @@ async fn run_command(args: &[String]) -> ExitCode {
     // ExitCode cannot be read back once built, so the numeric value
     // rides alongside for the run_end event.
     let mut exit: u8 = 0;
-    let mut record_path = None;
-    match anymatter_eval::record::write_record(&runs_dir, &record) {
-        Ok(path) => {
-            out.line(&format!("run record: {}", path.display()));
-            record_path = Some(path);
+    let mut written_path = None;
+    match anymatter_eval::record::write_record_at(&record_path, &record) {
+        Ok(()) => {
+            out.line(&format!("run record: {}", record_path.display()));
+            written_path = Some(record_path.clone());
         }
         Err(err) => {
             eprintln!("error: {err}");
@@ -673,16 +734,19 @@ async fn run_command(args: &[String]) -> ExitCode {
     let mut score_outcome = "off";
     let mut report_path = None;
     if !parsed.no_score {
-        if let Some(record_path) = record_path.as_deref() {
+        if let Some(record_path) = written_path.as_deref() {
             let (path, outcome) =
                 score_completed_run(record_path, &manifest_path, parsed.json_events);
             report_path = path;
             score_outcome = outcome;
         }
     }
+    if let Some(card) = card.take() {
+        card.finish();
+    }
     out.emit(anymatter_eval::run_events::RunEvent::RunEnd {
         schema_version: anymatter_eval::run_events::RUN_EVENT_SCHEMA_VERSION,
-        record_path: record_path.as_ref().map(|path| path.display().to_string()),
+        record_path: written_path.as_ref().map(|path| path.display().to_string()),
         report_path: report_path.as_ref().map(|path| path.display().to_string()),
         score: score_outcome.to_string(),
         exit,
@@ -1537,10 +1601,31 @@ mod tests {
     }
 
     #[test]
+    fn run_args_parse_the_owner_flag_with_terminal_default() {
+        let parsed = parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli"])).unwrap();
+        assert_eq!(
+            resolve_owner(&parsed),
+            anymatter_eval::run_card::CardOwner::Terminal,
+            "runs started by hand are terminal runs"
+        );
+        let parsed =
+            parse_run_args(&arg_vec(&["dir", "--cli", "/bin/cli", "--owner", "gui"])).unwrap();
+        assert_eq!(
+            resolve_owner(&parsed),
+            anymatter_eval::run_card::CardOwner::Gui
+        );
+        let err = parse_run_args(&arg_vec(&["dir", "--owner", "bot"])).unwrap_err();
+        assert!(err.contains("--owner must be terminal or gui"), "{err}");
+        let err = parse_run_args(&arg_vec(&["dir", "--owner"])).unwrap_err();
+        assert!(err.contains("--owner needs"), "{err}");
+    }
+
+    #[test]
     fn run_usage_advertises_the_no_score_flag() {
         assert!(RUN_USAGE.contains("--no-score"));
         assert!(RUN_USAGE.contains("--json-events"));
         assert!(RUN_USAGE.contains("--with-drawer"));
+        assert!(RUN_USAGE.contains("--owner"));
     }
 
     #[test]

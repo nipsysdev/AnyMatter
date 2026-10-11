@@ -209,18 +209,21 @@ pub fn record_filename(
     }
 }
 
-pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(runs_dir)
-        .map_err(|err| format!("cannot create {}: {err}", runs_dir.display()))?;
-    let stamp = utc_stamp(chrono::Utc::now());
-    let base = record_filename(
-        &record.scenario_id,
-        &stamp,
-        &record.config.git_short_hash,
-        record.config.dirty,
-    );
-    // Same-second reruns of one scenario would silently overwrite the
-    // earlier record; a counter suffix keeps every run on disk.
+/// The record's final path for a stamp, collision-resolved against
+/// the runs dir now. Runs that must publish their record filename
+/// before the record exists (the run card's run_id is the file stem)
+/// mint here at run start and write later with [`write_record_at`].
+/// The runs dir is created here so the minted promise stays writable;
+/// a dir that cannot be created surfaces later as the write error.
+pub fn mint_record_path(
+    runs_dir: &Path,
+    scenario_id: &str,
+    stamp: &str,
+    git_short_hash: &str,
+    dirty: bool,
+) -> PathBuf {
+    let _ = std::fs::create_dir_all(runs_dir);
+    let base = record_filename(scenario_id, stamp, git_short_hash, dirty);
     let mut path = runs_dir.join(&base);
     let mut counter = 1u32;
     while path.exists() {
@@ -228,6 +231,25 @@ pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, Stri
         let stem = base.strip_suffix(".json").unwrap_or(base.as_str());
         path = runs_dir.join(format!("{stem}-{counter}.json"));
     }
+    path
+}
+
+pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, String> {
+    let stamp = utc_stamp(chrono::Utc::now());
+    let path = mint_record_path(
+        runs_dir,
+        &record.scenario_id,
+        &stamp,
+        &record.config.git_short_hash,
+        record.config.dirty,
+    );
+    write_record_at(&path, record)?;
+    Ok(path)
+}
+
+/// Write the record to an exact, pre-minted path (atomic temp file +
+/// rename, same as [`write_record`]).
+pub fn write_record_at(path: &Path, record: &RunRecord) -> Result<(), String> {
     let json = serde_json::to_string_pretty(record)
         .map_err(|err| format!("cannot serialize the run record: {err}"))?;
     let temp = path.with_file_name(format!(
@@ -238,9 +260,8 @@ pub fn write_record(runs_dir: &Path, record: &RunRecord) -> Result<PathBuf, Stri
         std::process::id()
     ));
     std::fs::write(&temp, json)
-        .and_then(|()| std::fs::rename(&temp, &path))
-        .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
-    Ok(path)
+        .and_then(|()| std::fs::rename(&temp, path))
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))
 }
 
 #[cfg(test)]
@@ -461,6 +482,45 @@ mod tests {
         let third = write_record(&dir, &sample_record()).unwrap();
         assert_ne!(third, first);
         assert_ne!(third, second);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Minting up front and writing later lands the record exactly at
+    /// the minted path, and two same-second mints stay distinct once
+    /// the first write exists.
+    #[test]
+    fn minted_paths_write_where_they_promised() {
+        let dir =
+            std::env::temp_dir().join(format!("anymatter-eval-record-m-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let minted = mint_record_path(
+            &dir,
+            "northlight-machine",
+            "20261011T040000Z",
+            "abc1234",
+            false,
+        );
+        assert_eq!(
+            minted,
+            dir.join("northlight-machine-20261011T040000Z-abc1234.json")
+        );
+        write_record_at(&minted, &sample_record()).unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&minted).unwrap()).unwrap();
+        assert_eq!(
+            stored["scenario_id"],
+            serde_json::json!("northlight-machine")
+        );
+        let second_mint = mint_record_path(
+            &dir,
+            "northlight-machine",
+            "20261011T040000Z",
+            "abc1234",
+            false,
+        );
+        assert_ne!(second_mint, minted, "the written mint shifts the counter");
+        assert!(!second_mint.exists(), "an unwritten mint reserves nothing");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -94,12 +94,18 @@ impl RunEventLog {
         Self { sink: None }
     }
 
+    /// A log writing to a caller-provided sink — the run card's tee
+    /// uses this so --json-events lines also land in the card tail.
+    pub fn with_sink(sink: Box<dyn Write + Send>) -> Self {
+        Self {
+            sink: Some(Arc::new(Mutex::new(sink))),
+        }
+    }
+
     /// One line per event on stdout, flushed immediately so a pipe
     /// reader observes each event as it happens.
     pub fn stdout() -> Self {
-        Self {
-            sink: Some(Arc::new(Mutex::new(Box::new(std::io::stdout())))),
-        }
+        Self::with_sink(Box::new(std::io::stdout()))
     }
 
     /// Test seam: capture emissions in a shared buffer.

@@ -45,6 +45,9 @@ pub struct RepeatSpec {
     /// startup ([`resolve_fixed_now`]) and forwarded verbatim to
     /// every child; None leaves the child on its own wall clock.
     pub fixed_now: Option<String>,
+    /// The run card's live view; None when the runs dir was unusable
+    /// and the card was downgraded to a warning.
+    pub card: Option<crate::run_card::RunCardHandle>,
     pub timeouts: Timeouts,
 }
 
