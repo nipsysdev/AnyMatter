@@ -3223,6 +3223,9 @@ mod tests {
             .iter()
             .filter(|line| line.contains("pipeline filing stalled"))
             .collect();
+        // One line suffices: the stamp drops pending to zero, so the
+        // drain leaves idle-with-pending and no further heartbeat can
+        // fire.
         assert_eq!(
             stalls.len(),
             1,
