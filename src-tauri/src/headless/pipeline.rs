@@ -44,7 +44,9 @@ use crate::store::facts::typed::{
 };
 use crate::store::facts::Fact;
 use crate::store::filing::llm::{call_filing_llm, FilingRequest};
-use crate::store::filing::tick::{filing_counts, filing_tick, FilingOutcome};
+use crate::store::filing::tick::{
+    filing_counts, filing_tick_with_budget, FilingOutcome, FILING_DEFER_BUDGET,
+};
 use crate::store::kb::matters::matter_name;
 use crate::store::{now_unix_ms, Store};
 
@@ -465,13 +467,15 @@ fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
     }
 }
 
-/// The exact stderr line for one filing-stall heartbeat: counts,
-/// elapsed clock digits, and the wedged conversation's internal id —
-/// never message-derived text. Pure so tests can assert the text
-/// without capturing stderr.
-fn stall_line_text(pending: u64, idle_for: Duration, conversation: i64) -> String {
+/// The exact stderr line for one filing-stall heartbeat: the
+/// phase-wide pending count, elapsed clock digits, and the
+/// just-deferred conversation's internal id (the count covers the
+/// whole phase; the id names only the conversation this tick
+/// deferred) — never message-derived text. Pure so tests can assert
+/// the text without capturing stderr.
+fn stall_line_text(pending_total: u64, idle_for: Duration, conversation: i64) -> String {
     format!(
-        "[anymatter:cli] pipeline filing stalled: pending={pending} idle={} conversation={conversation}",
+        "[anymatter:cli] pipeline filing stalled: pending_total={pending_total} idle={} conversation={conversation}",
         clock_elapsed(idle_for.as_millis() as u64)
     )
 }
@@ -921,6 +925,7 @@ fn drain(
             embedder,
             ask_door.as_ref(),
             &mut report,
+            FILING_DEFER_BUDGET,
         );
         // Filing's phase work is over on every exit (idle, stop,
         // streak, error): the typed sweep and embeddings drain are
@@ -1081,7 +1086,9 @@ fn drain_typed_facts(
 /// Phase two: the filing drain. Filing prefers settled bodies, so it
 /// runs after extraction reaches idle; its own idle hands off to the
 /// embeddings drain and the layer-0 pass, and only then lands the
-/// combined idle flag.
+/// combined idle flag. `defer_budget` injects the tick's defer budget
+/// — the production path passes [`FILING_DEFER_BUDGET`], tests shrink
+/// it.
 #[allow(clippy::too_many_arguments)]
 fn drain_filing(
     store: &Store,
@@ -1092,6 +1099,7 @@ fn drain_filing(
     embedder: EmbedderPlan,
     ask_door: Option<&FrontDoor>,
     report: &mut PhaseReporter,
+    defer_budget: Duration,
 ) -> bool {
     refresh_filing_counts(store, state);
     let baseline_decided = {
@@ -1145,7 +1153,14 @@ fn drain_filing(
         // committed nothing and the next tick re-claims the same
         // conversation.
         let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            filing_tick(store, model_id, filing_llm, &|| false, now_unix_ms())
+            filing_tick_with_budget(
+                store,
+                model_id,
+                filing_llm,
+                &|| false,
+                now_unix_ms(),
+                defer_budget,
+            )
         }));
         let outcome = match tick {
             Ok(Ok(outcome)) => outcome,
@@ -1184,7 +1199,11 @@ fn drain_filing(
             FilingOutcome::Filed { .. }
             | FilingOutcome::TagsOnly { .. }
             | FilingOutcome::TerminalLength
-            | FilingOutcome::TerminalParse => transport_streak = 0,
+            | FilingOutcome::TerminalParse
+            // A defer-budget stamp is decisive: the stamped members
+            // left the claimable set, so it counts as progress —
+            // never toward a transport abort.
+            | FilingOutcome::DeferTerminal => transport_streak = 0,
             FilingOutcome::TransportTerminal | FilingOutcome::Retryable => transport_streak += 1,
             FilingOutcome::Idle { deferred } => {
                 // Idle covers "nothing claimable" AND "claimable but
@@ -2928,6 +2947,7 @@ mod tests {
                 embedder,
                 door.as_ref(),
                 &mut report,
+                FILING_DEFER_BUDGET,
             );
         });
         (stop, lines, worker)
@@ -2957,7 +2977,7 @@ mod tests {
         }
         let first = lines.lock().unwrap()[0].clone();
         assert!(first.contains("pipeline filing stalled"), "{first}");
-        assert!(first.contains("pending=1"), "{first}");
+        assert!(first.contains("pending_total=1"), "{first}");
         assert!(first.contains("conversation=-101"), "{first}");
         assert!(first.contains("idle=0:00"), "{first}");
         // Ticks keep repeating every FILING_DEFER_PAUSE; the 2s
@@ -3102,6 +3122,7 @@ mod tests {
             injected_fake(),
             None,
             &mut report,
+            FILING_DEFER_BUDGET,
         );
         assert!(ok, "a healthy drain reports idle");
         assert_eq!(filing_counts(&store).unwrap().pending, 0);
@@ -3117,15 +3138,111 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// End to end over the drain: a budgeted defer wedge (decided
+    /// extraction, FTS search broken) with a tiny injected budget
+    /// ages to the `DeferTerminal` stamp — the heartbeat fired while
+    /// it wedged and stays silent after the stamp, the drain exits
+    /// idle with nothing pending, and the transport streak never
+    /// tripped. The stamp is progress, not a transport failure.
+    #[test]
+    fn defer_budget_stamps_the_wedge_and_the_drain_exits_idle() {
+        let (store, dir) = crafted_arc("pipeline-defer-budget-e2e");
+        ready_row(
+            &store,
+            1,
+            101,
+            "Hello,\n\nA body extraction has not decided.",
+        );
+        // Extraction settled before filing claims, matching the real
+        // drain order.
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                         (message_id, state, extraction_version, created_at_unix_ms, updated_at_unix_ms)
+                      VALUES (101, 'extracted', 1, 1, 1)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages_fts", []))
+            .unwrap()
+            .unwrap();
+        let state = Arc::new(Mutex::new(PipelineState {
+            running: true,
+            ..PipelineState::default()
+        }));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recording = Arc::clone(&lines);
+        let mut report = PhaseReporter::new(Arc::new(Mutex::new(None)));
+        report.stall_interval = Duration::ZERO;
+        report.sink = Box::new(move |line| recording.lock().unwrap().push(line.to_string()));
+        let mut filing_llm: Box<PipelineFilingLlm> =
+            Box::new(|_: &FilingRequest| -> Result<String, LlmCallError> {
+                panic!("a deferred or stamped wedge must never reach the model")
+            });
+        let ok = drain_filing(
+            &store,
+            &state,
+            &AtomicBool::new(false),
+            Some("test-model"),
+            &mut filing_llm,
+            injected_fake(),
+            None,
+            &mut report,
+            Duration::ZERO,
+        );
+        assert!(ok, "the stamped wedge lets the drain exit idle");
+        {
+            let g = state.lock().unwrap();
+            assert!(
+                g.last_error.is_none(),
+                "the transport streak never tripped: {:?}",
+                g.last_error
+            );
+            assert_eq!(g.filing.pending, 0);
+            assert_eq!(g.filing.failed, 1);
+        }
+        let defer_stamps: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings
+                      WHERE message_id = 101 AND state = 'terminal_failed'
+                        AND fail_reason = 'defer'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(defer_stamps, 1, "the wedge landed exactly one defer stamp");
+        let lines = lines.lock().unwrap();
+        let stalls: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("pipeline filing stalled"))
+            .collect();
+        assert_eq!(
+            stalls.len(),
+            1,
+            "one heartbeat before the stamp, none after (idle_since cleared): {:?}",
+            *lines
+        );
+        assert!(stalls[0].contains("pending_total=1"), "{}", stalls[0]);
+        assert!(stalls[0].contains("conversation=-101"), "{}", stalls[0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn stall_line_text_renders_pending_idle_and_conversation() {
         assert_eq!(
             stall_line_text(3, Duration::from_millis(65_000), -501),
-            "[anymatter:cli] pipeline filing stalled: pending=3 idle=1:05 conversation=-501"
+            "[anymatter:cli] pipeline filing stalled: pending_total=3 idle=1:05 conversation=-501"
         );
         assert_eq!(
             stall_line_text(1, Duration::from_millis(999), 7),
-            "[anymatter:cli] pipeline filing stalled: pending=1 idle=0:00 conversation=7"
+            "[anymatter:cli] pipeline filing stalled: pending_total=1 idle=0:00 conversation=7"
         );
     }
 
@@ -3153,7 +3270,7 @@ mod tests {
             2,
             "a zero interval is always due"
         );
-        assert!(lines.lock().unwrap()[0].contains("pending=2"));
+        assert!(lines.lock().unwrap()[0].contains("pending_total=2"));
         assert!(lines.lock().unwrap()[0].contains("conversation=42"));
     }
 
