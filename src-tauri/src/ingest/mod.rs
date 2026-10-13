@@ -559,11 +559,16 @@ fn spawn_filing_backfill(app: AppHandle) {
                     FilingOutcome::Filed { .. }
                     | FilingOutcome::TagsOnly { .. }
                     | FilingOutcome::TerminalLength
-                    | FilingOutcome::TerminalParse => 0,
+                    | FilingOutcome::TerminalParse
+                    // A defer-budget stamp is decisive — the stamped
+                    // members left the claimable set — so it resets
+                    // the streak like any decisive outcome instead of
+                    // walking the loop into a false transport halt.
+                    | FilingOutcome::DeferTerminal => 0,
                     FilingOutcome::TransportTerminal | FilingOutcome::Retryable => {
                         transport_streak + 1
                     }
-                    FilingOutcome::Idle => transport_streak,
+                    FilingOutcome::Idle { .. } => transport_streak,
                 };
                 if filing_backfill_should_halt(transport_streak) {
                     eprintln!("[anymatter:filing] backfill halted (reason=transport-streak)");

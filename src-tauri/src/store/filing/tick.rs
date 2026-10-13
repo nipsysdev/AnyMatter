@@ -26,7 +26,21 @@
 //! `filing_retry_streak_count`, 3 consecutive retryables on one
 //! conversation stamp `terminal_failed` with fail_reason `transport`
 //! for its claimable messages, and any decisive outcome resets the
-//! streak.
+//! streak. Defers budget by cause: a send-back while a settleable
+//! member's extraction row is still undecided (its body ready, or
+//! still pending while the first sync's insert batches drain) is
+//! first-sync backlog — it never creates a window and refreshes an
+//! existing one to now, while every other undecided send-back
+//! (a gate wedge extraction can never settle, a vanished row, an
+//! internal error) touches `filing_defer_since:{id}` — a window older
+//! than
+//! [`FILING_DEFER_BUDGET`] stamps `defer` terminal failures for the
+//! claimable members (reported as `DeferTerminal`), and any decisive
+//! outcome clears the key. A member whose body can never settle keeps
+//! its conversation un-filable, so live mail arriving in that thread
+//! ages toward the defer stamp from the last activity. Keys of conversations no longer in the
+//! claimable set are pruned with the scheduler state, so a reused
+//! conversation id never inherits a stale window as an instant stamp.
 //!
 //! SINGLETON KEY LAW: an unthreaded message (conversation_id NULL or
 //! ≤ 0 — the mirror's shape; imports always carry band ids) is its
@@ -50,10 +64,17 @@
 //! contact-name survivorship tiers.
 //!
 //! PRIVACY: this module's outcomes, logs, and errors are fixed codes
-//! and counts only. Sender, subject, and matter names surface only in
-//! the pipeline status payload a local driver pulls.
+//! and counts only; the one storage-error log line adds the
+//! conversation id and the storage error string — schema-level text,
+//! never message-derived content. That error line's message-freedom
+//! depends on `search()` in src/store/search.rs discarding the
+//! first, content-bearing MATCH error and surfacing only the
+//! safe-query failure. Sender, subject,
+//! and matter names surface only in the pipeline status payload a
+//! local driver pulls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -75,11 +96,23 @@ use crate::store::Store;
 const WAIT_KEY_PREFIX: &str = "filing_wait_";
 const RETRY_STREAK_CONV_KEY: &str = "filing_retry_streak_conv";
 const RETRY_STREAK_COUNT_KEY: &str = "filing_retry_streak_count";
+const DEFER_SINCE_KEY_PREFIX: &str = "filing_defer_since:";
 /// Consecutive retryable LLM attempts on one conversation before the
 /// tick gives up on it: the streak lands a `transport` terminal
 /// failure for the conversation's claimable messages so a permanently
 /// failing call cannot starve the rest of the mirror.
 const FILING_MAX_RETRYABLE: i64 = 3;
+/// Wall-clock budget per conversation for ticks that defer without
+/// deciding: once the conversation's defer window ages past this, its
+/// claimable members stamp `terminal_failed`/`defer` and the drain
+/// moves on. Backlog defers — a settleable member's extraction row
+/// still undecided — never create the window and refresh an existing
+/// one to now, so the budget ages from the last sign of progress.
+/// Ask-pause time
+/// counts toward
+/// the budget by design — the window is real time, not
+/// pause-adjusted.
+pub(crate) const FILING_DEFER_BUDGET: Duration = Duration::from_secs(5 * 60);
 const MS_PER_DAY: i64 = 86_400_000;
 /// The summary's To line carries at most this many addresses (the
 /// prompt document enforces the same cap again).
@@ -90,7 +123,10 @@ const MAX_SUMMARY_TO: usize = 5;
 /// the streak counter climbs; at [`FILING_MAX_RETRYABLE`] consecutive
 /// retryables the streak lands a `transport` terminal failure instead
 /// (`TransportTerminal`), freeing the scheduler for the rest of the
-/// mirror.
+/// mirror. A defer-budget stamp is decisive the same way and reports
+/// `DeferTerminal` — decisive but transport-streak-neutral: consumers
+/// reset their streak on it like any decisive outcome and never
+/// increment toward a transport abort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FilingOutcome {
     Filed {
@@ -108,8 +144,18 @@ pub(crate) enum FilingOutcome {
     TerminalLength,
     TerminalParse,
     TransportTerminal,
+    /// A defer-budget stamp: the conversation's claimable members
+    /// landed `defer` terminal failures, so the outcome is decisive
+    /// for every consumer — but unlike [`FilingOutcome::TransportTerminal`]
+    /// it never counts toward a transport-streak abort.
+    DeferTerminal,
     Retryable,
-    Idle,
+    Idle {
+        /// The conversation this tick deferred, when the idle is a
+        /// deferral; every other idle source carries none. The
+        /// drain's stall heartbeat names it.
+        deferred: Option<i64>,
+    },
 }
 
 /// The conversation the claim picked: its scheduler key plus the
@@ -142,8 +188,8 @@ struct StarterRow {
 /// request; `model_id` (the sidecar's loaded model) is stamped on the
 /// observation facts. `yield_flag` mirrors `MlxServer::extraction_yield`:
 /// background filing never competes with a user-facing ask. `Idle`
-/// covers a closed store, a paused tick, a drained mirror, and an
-/// empty claim.
+/// covers a closed store, a paused tick, a drained mirror, an empty
+/// claim, and a deferral still inside its budget.
 pub(crate) fn filing_tick(
     store: &Store,
     model_id: Option<&str>,
@@ -151,20 +197,62 @@ pub(crate) fn filing_tick(
     yield_flag: &dyn Fn() -> bool,
     now_unix_ms: u64,
 ) -> Result<FilingOutcome, SyncError> {
+    filing_tick_with_budget(
+        store,
+        model_id,
+        llm,
+        yield_flag,
+        now_unix_ms,
+        FILING_DEFER_BUDGET,
+    )
+}
+
+/// [`filing_tick`] with the defer budget injected — the seam drains
+/// and tests use to run the budget at test speed; the public path
+/// passes [`FILING_DEFER_BUDGET`].
+pub(crate) fn filing_tick_with_budget(
+    store: &Store,
+    model_id: Option<&str>,
+    llm: &mut FilingLlm<'_>,
+    yield_flag: &dyn Fn() -> bool,
+    now_unix_ms: u64,
+    defer_budget: Duration,
+) -> Result<FilingOutcome, SyncError> {
     if store.ensure_open(now_unix_ms).is_err() {
-        return Ok(FilingOutcome::Idle);
+        return Ok(FilingOutcome::Idle { deferred: None });
     }
     if yield_flag() {
-        return Ok(FilingOutcome::Idle);
+        return Ok(FilingOutcome::Idle { deferred: None });
     }
     let claimed = match store.with_conn(claim) {
         Some(Ok(Some(claimed))) => claimed,
-        Some(Ok(None)) | None => return Ok(FilingOutcome::Idle),
+        Some(Ok(None)) | None => return Ok(FilingOutcome::Idle { deferred: None }),
         Some(Err(e)) => return Err(e),
     };
 
-    let Some(Some(inputs)) = store.with_conn(|conn| build_prompt_inputs(conn, &claimed)) else {
-        return Ok(FilingOutcome::Idle);
+    let inputs = match store.with_conn(|conn| build_prompt_inputs(conn, &claimed)) {
+        Some(Ok(PromptOutcome::Ready(inputs))) => *inputs,
+        Some(Ok(PromptOutcome::Defer(cause))) => {
+            return handle_defer(store, &claimed, cause, defer_budget, now_unix_ms);
+        }
+        // A closed store never anchors: the same treatment as the
+        // ensure_open and claim paths above.
+        None => return Ok(FilingOutcome::Idle { deferred: None }),
+        // An internal error must never read as a clean empty claim:
+        // defer exactly as before, but leave the one-line trace.
+        Some(Err(error)) => {
+            eprintln!(
+                "{}",
+                prompt_input_error_line(claimed.conversation_id, &error)
+            );
+            return handle_defer(
+                store,
+                &claimed,
+                DeferCause::Internal,
+                defer_budget,
+                now_unix_ms,
+            );
+        }
     };
 
     match assign_with_retry(&inputs.summary, &inputs.candidates, llm) {
@@ -197,6 +285,18 @@ pub(crate) fn filing_tick(
     }
 }
 
+/// The readiness predicate every filing query shares: the bodies the
+/// claim scan and the pending count can take. Ready-only on purpose —
+/// only the backlog classifier widens, to [`BODY_SETTLEABLE_SQL`].
+const BODY_READY_SQL: &str = "m.deleted = 0 AND m.body_state = 'ready'";
+
+/// The backlog classifier's settleability predicate: the body states
+/// body sync still owns — 'ready' once synced, 'pending' until sync
+/// settles the row — so an undecided extraction row on either state
+/// may settle any tick. Only 'unavailable', 'skipped_deleted', and
+/// unknown values are non-settleable and age to the defer stamp.
+const BODY_SETTLEABLE_SQL: &str = "m.deleted = 0 AND m.body_state IN ('ready', 'pending')";
+
 /// The claim transaction: anchor init, claimable-set scan, scheduler
 /// decision, scheduler-state persist — one commit, no LLM.
 fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
@@ -227,7 +327,7 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
                     m.message_id,
                     COALESCE(m.date_sent, m.date_received, 0)
                FROM messages m
-              WHERE m.deleted = 0 AND m.body_state = 'ready' AND {}",
+              WHERE {BODY_READY_SQL} AND {}",
             unfiled_sql()
         );
         let mut stmt = tx.prepare(&sql)?;
@@ -270,7 +370,8 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
 
     let mut state = load_scheduler_state(&tx)?;
     let picked = next_conversation(&cards, anchor_ms, &mut state);
-    persist_scheduler_state(&tx, &state)?;
+    let claimable: BTreeSet<i64> = scan.keys().copied().collect();
+    persist_scheduler_state(&tx, &state, &claimable)?;
     tx.commit()?;
 
     Ok(picked.and_then(|conversation_id| {
@@ -327,7 +428,11 @@ fn load_scheduler_state(conn: &Connection) -> Result<SchedulerState, SyncError> 
     })
 }
 
-fn persist_scheduler_state(conn: &Connection, state: &SchedulerState) -> Result<(), SyncError> {
+fn persist_scheduler_state(
+    conn: &Connection,
+    state: &SchedulerState,
+    claimable: &BTreeSet<i64>,
+) -> Result<(), SyncError> {
     state_set(conn, FILING_CURSOR_KEY, state.picks as i64)?;
     conn.execute(
         "DELETE FROM sync_state WHERE k LIKE ?1",
@@ -336,28 +441,107 @@ fn persist_scheduler_state(conn: &Connection, state: &SchedulerState) -> Result<
     for (id, wait) in &state.waits {
         state_set(conn, &format!("{WAIT_KEY_PREFIX}{id}"), *wait as i64)?;
     }
+    prune_defer_since_keys(conn, claimable)
+}
+
+/// Vanished conversations must not leave defer anchors behind: a
+/// later conversation reusing the id would inherit the stale window
+/// as an instant stamp.
+fn prune_defer_since_keys(conn: &Connection, claimable: &BTreeSet<i64>) -> Result<(), SyncError> {
+    let mut stale = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT k FROM sync_state WHERE k LIKE ?1")?;
+        let mut rows = stmt.query(params![format!("{DEFER_SINCE_KEY_PREFIX}%")])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let anchored = key
+                .strip_prefix(DEFER_SINCE_KEY_PREFIX)
+                .and_then(|suffix| suffix.parse::<i64>().ok());
+            match anchored {
+                Some(id) if claimable.contains(&id) => {}
+                _ => stale.push(key),
+            }
+        }
+    }
+    for key in stale {
+        conn.execute("DELETE FROM sync_state WHERE k = ?1", params![key])?;
+    }
     Ok(())
 }
 
-fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Option<PromptInputs> {
+/// Why one tick sends its claimed conversation back undecided. The
+/// flavors budget differently: extraction backlog never creates the
+/// defer window and refreshes an existing one, while a gate decline,
+/// an internal error, and a vanished row age to the defer stamp.
+enum DeferCause {
+    /// A settleable member with no sender-class fact whose extraction
+    /// row is still pending or absent — body sync / extraction may
+    /// still claim and decide it, so the defer is never budgeted.
+    Backlog,
+    /// The gate declines because some member has no sender-class
+    /// fact, an undecided extraction row, and a body that cannot
+    /// settle ('unavailable', 'skipped_deleted', or unknown) — the
+    /// row can never settle, so the defer budget bounds the wedge.
+    Undecidable,
+    /// The conversation snapshot or its starter row vanished.
+    Vanished,
+    /// A storage error on the inputs path.
+    Internal,
+}
+
+/// What one prompt-inputs load produced: ready inputs, or a deferral
+/// with its cause.
+enum PromptOutcome {
+    Ready(Box<PromptInputs>),
+    Defer(DeferCause),
+}
+
+/// Build the LLM inputs for the claimed conversation. `Defer` covers
+/// the undecided send-backs: a snapshot or starter row that vanished,
+/// backlog — a settleable member whose extraction row is still
+/// pending or absent — or the gate declining a member whose body can
+/// never settle. A storage `Err` is internal-error
+/// territory — the caller logs it once and defers the same way, so
+/// an internal error never reads as a clean empty claim.
+fn build_prompt_inputs(
+    conn: &Connection,
+    claimed: &ClaimedConversation,
+) -> Result<PromptOutcome, SyncError> {
     let conversation_id = claimed.conversation_id;
     let snapshot = if conversation_id >= 0 {
-        candidates::conversation_snapshot(conn, conversation_id).ok()??
+        candidates::conversation_snapshot(conn, conversation_id)?
     } else {
-        singleton_snapshot(conn, -conversation_id).ok()??
+        singleton_snapshot(conn, -conversation_id)?
     };
-    let starter_message_id = *snapshot.message_ids.first()?;
-    let starter = load_starter(conn, starter_message_id).ok()??;
+    let Some(snapshot) = snapshot else {
+        return Ok(PromptOutcome::Defer(DeferCause::Vanished));
+    };
+    let Some(&starter_message_id) = snapshot.message_ids.first() else {
+        return Ok(PromptOutcome::Defer(DeferCause::Vanished));
+    };
+    let Some(starter) = load_starter(conn, starter_message_id)? else {
+        return Ok(PromptOutcome::Defer(DeferCause::Vanished));
+    };
     let (count, first_date, last_date) = if conversation_id >= 0 {
-        thread_stats(conn, conversation_id).ok()?
+        thread_stats(conn, conversation_id)?
     } else {
         (1, starter.date_ms, starter.date_ms)
     };
-    let matter_candidates = candidates::candidates(conn, &snapshot).ok()?;
-    // `None` defers the conversation (the tick reports Idle, nothing
-    // is decided) until extraction settles its members' facts.
-    let machine = conversation_is_machine(conn, &snapshot.message_ids)?;
-    Some(PromptInputs {
+    let matter_candidates = candidates::candidates(conn, &snapshot)?;
+    // The defer split: a member with no sender-class fact whose
+    // extraction row is pending or absent and whose body is settleable
+    // ('ready', or 'pending' while the first sync drains) is backlog —
+    // body sync / extraction may settle it any tick, and a real first
+    // sync must not age to terminal stamps. A row-less member with a
+    // non-settleable body falls through to the gate: extraction can
+    // never decide it, so the decline ages to the budgeted stamp.
+    if conversation_has_pending_extraction(conn, &snapshot.message_ids) {
+        return Ok(PromptOutcome::Defer(DeferCause::Backlog));
+    }
+    let Some(machine) = conversation_is_machine(conn, &snapshot.message_ids) else {
+        return Ok(PromptOutcome::Defer(DeferCause::Undecidable));
+    };
+    Ok(PromptOutcome::Ready(Box::new(PromptInputs {
         summary: ConversationSummary {
             subject: starter.subject,
             from_address: starter.sender,
@@ -383,7 +567,44 @@ fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Opti
             .collect(),
         starter_message_id,
         starter_date_ms: starter.date_ms,
+    })))
+}
+
+/// True when some member still owes extraction a decision it can
+/// make: no sender-class fact, a pending or absent extraction row,
+/// and a settleable body ([`BODY_SETTLEABLE_SQL`]). A member whose
+/// body cannot settle is never extraction-claimable — its
+/// undecided row is the [`DeferCause::Undecidable`] wedge, not
+/// backlog.
+fn conversation_has_pending_extraction(conn: &Connection, message_ids: &[i64]) -> bool {
+    message_ids.iter().any(|message_id| {
+        sender_class_fact(conn, *message_id).is_none()
+            && !extraction_decided(conn, *message_id)
+            && member_settleable(conn, *message_id)
     })
+}
+
+/// The settleability predicate over one member: whether body sync /
+/// extraction still own the body. Widens [`BODY_READY_SQL`] to
+/// 'pending' here only — the claim scan and [`filing_counts`] stay
+/// ready-only.
+fn member_settleable(conn: &Connection, message_id: i64) -> bool {
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM messages m
+          WHERE m.message_id = ?1 AND {BODY_SETTLEABLE_SQL})"
+    );
+    conn.query_row(&sql, params![message_id], |r| r.get::<_, bool>(0))
+        .unwrap_or(false)
+}
+
+/// The exact stderr line for one storage error on the prompt-input
+/// path: fixed code, the conversation's internal id, and the storage
+/// error string — never message-derived text. Pure so tests can
+/// assert the text without capturing stderr.
+fn prompt_input_error_line(conversation_id: i64, error: &SyncError) -> String {
+    format!(
+        "[anymatter:filing] prompt inputs unavailable (code=filing-prompt-inputs conversation={conversation_id} error={error})"
+    )
 }
 
 /// The unthreaded singleton's snapshot: one message, keyed by its own
@@ -483,13 +704,13 @@ fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i6
 /// (business/system/newsletter) makes it a machine member, and a
 /// person verdict overrides even an automated sniff — list-routed
 /// human replies carry List-Id headers, and a named human writing
-/// from a company address is still human mail. A member with no fact
-/// and an undecided extraction defers the whole conversation (`None`)
-/// regardless of the sniff: the fact may be moments away and BOTH
-/// mis-reads are sticky — a sniff-machine verdict could permanently
-/// decline a person's thread, a sniff-human verdict could
-/// permanently mint machine mail. Extraction decided with no fact
-/// resolves to the sniff verdict — the fact is not coming.
+/// from a company address is still human mail. The caller splits the
+/// defer cause before asking: backlog (a settleable member with no
+/// fact whose extraction is still undecided) never reaches the gate,
+/// so a `None` decline means the undecided member's body cannot
+/// settle — extraction can never claim it, and the defer budget
+/// bounds the wedge. Extraction decided with no fact resolves to the
+/// sniff verdict — the fact is not coming.
 fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<bool> {
     if message_ids.is_empty() {
         return Some(false);
@@ -643,12 +864,13 @@ fn write_filed(
             )?;
         }
         reset_retry_streak(&tx)?;
+        clear_defer_since(&tx, conversation_id)?;
         tx.commit()?;
         Ok(matter_id)
     }) {
         // The store closed mid-tick: the closure never ran, nothing
         // landed, and the conversation stays claimable.
-        None => return Ok(FilingOutcome::Idle),
+        None => return Ok(FilingOutcome::Idle { deferred: None }),
         Some(result) => result?,
     };
 
@@ -696,6 +918,7 @@ fn write_terminal(
                 )?;
             }
             reset_retry_streak(&tx)?;
+            clear_defer_since(&tx, claimed.conversation_id)?;
             tx.commit()
         })
         .transpose()?;
@@ -739,6 +962,7 @@ fn handle_retryable(
                     )?;
                 }
                 reset_retry_streak(&tx)?;
+                clear_defer_since(&tx, claimed.conversation_id)?;
                 tx.commit()?;
                 Ok(true)
             } else {
@@ -795,6 +1019,120 @@ fn reset_retry_streak(conn: &Connection) -> Result<(), SyncError> {
     state_set(conn, RETRY_STREAK_COUNT_KEY, 0)
 }
 
+fn defer_since_key(conversation_id: i64) -> String {
+    format!("{DEFER_SINCE_KEY_PREFIX}{conversation_id}")
+}
+
+/// Any decisive outcome on the conversation (filed, tags_only, or a
+/// terminal stamp) ends its defer window; the next defer starts fresh.
+fn clear_defer_since(conn: &Connection, conversation_id: i64) -> Result<(), SyncError> {
+    conn.execute(
+        "DELETE FROM sync_state WHERE k = ?1",
+        params![defer_since_key(conversation_id)],
+    )?;
+    Ok(())
+}
+
+/// A backlog defer's only window touch: refresh an existing window to
+/// now when present — progress on the conversation is evidence of
+/// life, and the budget ages from the last activity — and never
+/// create one (the UPDATE no-ops on a missing row).
+fn refresh_defer_since(
+    conn: &Connection,
+    conversation_id: i64,
+    now_ms: i64,
+) -> Result<(), SyncError> {
+    conn.execute(
+        "UPDATE sync_state SET v = ?2 WHERE k = ?1",
+        params![defer_since_key(conversation_id), now_ms],
+    )?;
+    Ok(())
+}
+
+/// The exact stderr line for a defer-budget stamp: fixed code, the
+/// conversation's internal id, and the stamped message count — never
+/// message-derived text. Pure so tests can assert the text without
+/// capturing stderr.
+fn defer_stamp_line(conversation_id: i64, messages: usize) -> String {
+    format!("[anymatter:filing] conversation terminal (reason=defer conversation={conversation_id} messages={messages})")
+}
+
+/// The wall-clock defer budget, by cause: a backlog defer never
+/// creates the window and refreshes an existing one to now — body /
+/// extraction progress on the conversation is evidence of life, so
+/// the budget ages from the last activity — and a real first sync
+/// must not stamp nearly every conversation terminal. Any other
+/// flavor touches `filing_defer_since:{id}` — absent writes the
+/// window start, present compares age against the injected budget. An
+/// aged window stamps `defer` terminal failures for the claimable
+/// members, clears the key, and reports
+/// [`FilingOutcome::DeferTerminal`]; a window still inside the budget
+/// defers untouched (the anchor stays at the first defer). A store
+/// that closed before the stamp transaction could run reports a
+/// plain idle with no deferred conversation — nothing landed, and
+/// there is no heartbeat id to phantom during shutdown.
+fn handle_defer(
+    store: &Store,
+    claimed: &ClaimedConversation,
+    cause: DeferCause,
+    defer_budget: Duration,
+    now_unix_ms: u64,
+) -> Result<FilingOutcome, SyncError> {
+    if matches!(cause, DeferCause::Backlog) {
+        let refreshed = store
+            .with_conn(|conn| {
+                refresh_defer_since(conn, claimed.conversation_id, now_unix_ms as i64)
+            })
+            .transpose()?;
+        return Ok(FilingOutcome::Idle {
+            deferred: refreshed.map(|_| claimed.conversation_id),
+        });
+    }
+    let now_ms = now_unix_ms as i64;
+    let stamped = store
+        .with_conn(|conn| -> Result<bool, SyncError> {
+            let tx = conn.unchecked_transaction()?;
+            let key = defer_since_key(claimed.conversation_id);
+            match state_get_opt(&tx, &key)? {
+                None => {
+                    state_set(&tx, &key, now_ms)?;
+                    tx.commit()?;
+                    Ok(false)
+                }
+                Some(since) if now_ms.saturating_sub(since) >= defer_budget.as_millis() as i64 => {
+                    for message_id in &claimed.message_ids {
+                        upsert_filing_row(
+                            &tx,
+                            *message_id,
+                            "terminal_failed",
+                            None,
+                            Some("defer"),
+                            now_unix_ms,
+                        )?;
+                    }
+                    clear_defer_since(&tx, claimed.conversation_id)?;
+                    tx.commit()?;
+                    Ok(true)
+                }
+                Some(_) => Ok(false),
+            }
+        })
+        .transpose()?;
+    match stamped {
+        Some(true) => {
+            eprintln!(
+                "{}",
+                defer_stamp_line(claimed.conversation_id, claimed.message_ids.len())
+            );
+            Ok(FilingOutcome::DeferTerminal)
+        }
+        Some(false) => Ok(FilingOutcome::Idle {
+            deferred: Some(claimed.conversation_id),
+        }),
+        None => Ok(FilingOutcome::Idle { deferred: None }),
+    }
+}
+
 /// `YYYY-MM-DD` from unix milliseconds (UTC) — display-only prompt
 /// strings; the model never sees or resolves raw timestamps.
 fn render_date(ms: i64) -> Option<String> {
@@ -843,11 +1181,13 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
+fn state_get_opt(conn: &Connection, key: &str) -> Result<Option<i64>, SyncError> {
+    conn.query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
+        .optional()
+}
+
 fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
-    let v: Option<i64> = conn
-        .query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
-        .optional()?;
-    Ok(v.unwrap_or(0))
+    Ok(state_get_opt(conn, key)?.unwrap_or(0))
 }
 
 /// Surfacing counts for drains and future progress slots: decided rows
@@ -887,7 +1227,7 @@ pub(crate) fn filing_counts(store: &Store) -> Option<FilingCounts> {
             }
             let pending_sql = format!(
                 "SELECT COUNT(*) FROM messages m
-                  WHERE m.deleted = 0 AND m.body_state = 'ready' AND {}",
+                  WHERE {BODY_READY_SQL} AND {}",
                 unfiled_sql()
             );
             let pending: i64 = conn.query_row(&pending_sql, [], |r| r.get(0))?;
@@ -1086,7 +1426,7 @@ mod tests {
         assert_eq!(matter_rows(&store), 0, "no matter was minted");
         assert_eq!(
             tick_with(&store, &mut |_| Ok(none_payload())),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: None },
             "a tags_only decision is decided, never re-claimed"
         );
         drop(store);
@@ -1249,9 +1589,10 @@ mod tests {
     }
 
     /// A member with no fact and undecided extraction defers the
-    /// conversation in BOTH sniff directions: the fact may be moments
-    /// away, and either mis-read is sticky. Nothing is decided, no
-    /// rows land, and the next tick picks it up once extraction
+    /// conversation in BOTH sniff directions as first-sync backlog:
+    /// the fact may be moments away, and either mis-read is sticky.
+    /// Nothing is decided, no rows land, the budget window is never
+    /// anchored, and the next tick picks it up once extraction
     /// settles (decided extraction with no fact falls back to the
     /// sniff — human for a clean sniff, machine for an automated
     /// one).
@@ -1269,8 +1610,13 @@ mod tests {
         extraction_undecided(&store, 1_000);
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: Some(7) },
             "undecided extraction defers instead of leaning human"
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "a backlog defer never anchors the budget window"
         );
         let rows: i64 = store
             .with_conn(|conn| {
@@ -1315,8 +1661,13 @@ mod tests {
         extraction_undecided(&store, 1_000);
         assert_eq!(
             tick_with(&store, &mut |_| Ok(none_payload())),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: Some(7) },
             "the sniff-machine direction defers as well"
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "the machine direction is backlog too: no anchor"
         );
         seed_sender_class(&store, 1_000, "person");
         let mut system_prompt = String::new();
@@ -1354,11 +1705,728 @@ mod tests {
         extraction_undecided(&store, 1_000);
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: Some(7) }
         );
         let counts = filing_counts(&store).unwrap();
         assert_eq!(counts.pending, 1, "the deferral stays claimable");
         assert_eq!(counts.filed + counts.tags_only + counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A storage error on the prompt-input path (here: the FTS
+    /// surface the candidates search relies on) must not read as a
+    /// clean empty claim: the tick stays Idle with the same outcome
+    /// shape as before — no panic, no model call, no decision rows,
+    /// no terminal marks, nothing stamped — while the error surfaces
+    /// through the log line.
+    #[test]
+    fn fts_search_error_defers_with_the_error_logged() {
+        let (store, dir) = crafted("tick-fts-error");
+        conv(
+            &store,
+            7,
+            "Harborview loft lease",
+            "landlord@harborview.test",
+            "lease terms and deposit for the harborview loft",
+            1_000,
+        );
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages_fts", []))
+            .unwrap()
+            .unwrap();
+
+        let mut calls = 0;
+        let outcome = {
+            let mut llm = |_: &FilingRequest| {
+                calls += 1;
+                Ok(create_payload("Harborview lease"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(
+            outcome,
+            FilingOutcome::Idle { deferred: Some(7) },
+            "an internal error defers instead of filing"
+        );
+        assert_eq!(calls, 0, "an internal error never reaches the model");
+
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "the conversation stays claimable");
+        assert_eq!(
+            counts.filed + counts.tags_only + counts.failed,
+            0,
+            "no decision row and no terminal mark landed"
+        );
+        assert!(
+            state_value(&store, RETRY_STREAK_CONV_KEY).is_none(),
+            "the error path stamps nothing in sync_state"
+        );
+
+        let error = store
+            .with_conn(|conn| {
+                let snapshot = candidates::conversation_snapshot(conn, 7).unwrap().unwrap();
+                candidates::candidates(conn, &snapshot).unwrap_err()
+            })
+            .unwrap();
+        let line = prompt_input_error_line(7, &error);
+        assert!(
+            line.starts_with("[anymatter:filing] prompt inputs unavailable"),
+            "the fixed prefix and code identify the swallow site: {line}"
+        );
+        assert!(line.contains("code=filing-prompt-inputs"));
+        assert!(line.contains("conversation=7"));
+        assert!(line.contains(&error.to_string()));
+        for literal in [
+            "Harborview loft lease",
+            "landlord@harborview.test",
+            "lease terms and deposit for the harborview loft",
+        ] {
+            assert!(
+                !line.contains(literal),
+                "the rendered error line never carries message content: {line}"
+            );
+        }
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The log line is fixed shape: prefix and code, the internal
+    /// conversation id (singleton keys are negative), and the error's
+    /// own Display — nothing message-derived.
+    #[test]
+    fn prompt_input_error_line_carries_code_id_and_error() {
+        let error = rusqlite::Error::InvalidColumnName("messages_fts".to_string());
+        let line = prompt_input_error_line(-5_001, &error);
+        assert!(
+            line.starts_with("[anymatter:filing] prompt inputs unavailable"),
+            "{line}"
+        );
+        assert!(line.contains("code=filing-prompt-inputs"));
+        assert!(line.contains("conversation=-5001"));
+        assert!(line.contains(&error.to_string()));
+    }
+
+    /// The budget trips: a conversation whose defer window ages past
+    /// [`FILING_DEFER_BUDGET`] stamps its claimable members `defer`
+    /// terminal failures, clears the defer-since key, and reports the
+    /// decisive `DeferTerminal` so the drain moves on. The fixture is
+    /// the internal-error flavor (FTS search broken) — a budgeted
+    /// defer; backlog never ages.
+    #[test]
+    fn aged_defer_stamps_terminal_defer_and_frees_the_drain() {
+        let (store, dir) = crafted("tick-defer-budget-trip");
+        conv(
+            &store,
+            7,
+            "Harborview loft lease",
+            "landlord@harborview.test",
+            "lease terms and deposit for the harborview loft",
+            1_000,
+        );
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages_fts", []))
+            .unwrap()
+            .unwrap();
+        plant_defer_since(&store, 7, 5_000 - 6 * 60 * 1_000);
+        let outcome = tick_with(&store, &mut |_| {
+            panic!("an aged defer must never reach the model")
+        });
+        assert_eq!(outcome, FilingOutcome::DeferTerminal);
+        assert_eq!(
+            filing_row(&store, 1_000),
+            (
+                "terminal_failed".to_string(),
+                Some("defer".to_string()),
+                None
+            )
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "the stamp clears the defer-since key"
+        );
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(
+            counts.pending, 0,
+            "the stamped members left the claimable set"
+        );
+        assert_eq!(counts.failed, 1);
+
+        let line = defer_stamp_line(7, 1);
+        assert!(
+            line.starts_with("[anymatter:filing] conversation terminal"),
+            "{line}"
+        );
+        assert!(line.contains("reason=defer"));
+        assert!(line.contains("conversation=7"));
+        assert!(line.contains("messages=1"));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A decisive outcome resets the defer window: the key clears
+    /// when the conversation files — even a backlog-refreshed planted
+    /// window, which the backlog defer moved to now without ever
+    /// stamping — and a later budgeted defer anchors a fresh window
+    /// at its own first defer instead of inheriting an aged one.
+    #[test]
+    fn decisive_outcome_resets_the_defer_window() {
+        let (store, dir) = crafted("tick-defer-reset");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        extraction_undecided(&store, 1_000);
+        plant_defer_since(&store, 7, 4_800);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a backlog defer must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            Some(5_000),
+            "the backlog defer refreshed the planted window to now"
+        );
+        extraction_done(&store, 1_000);
+        assert!(matches!(
+            tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
+            FilingOutcome::Filed { .. }
+        ));
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "the decisive tick cleared the defer-since key"
+        );
+
+        conv(
+            &store,
+            8,
+            "Second thread",
+            "other@vendor.test",
+            "another invoice",
+            1_500,
+        );
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages_fts", []))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a fresh budgeted defer must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(8) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(8)),
+            Some(5_000),
+            "the fresh window starts at its own first defer"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A backlog defer-then-decide never trips: the deferral writes
+    /// no window at all, the decisive tick files normally, and no
+    /// terminal row or leftover key is left behind.
+    #[test]
+    fn backlog_defer_then_decide_leaves_no_stamp() {
+        let (store, dir) = crafted("tick-defer-healthy");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        extraction_undecided(&store, 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a backlog defer must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "the first backlog defer anchors nothing"
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a backlog defer must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) },
+            "the backlog defer repeats without aging anything"
+        );
+        assert_eq!(state_value(&store, &defer_since_key(7)), None);
+        extraction_done(&store, 1_000);
+        assert!(matches!(
+            tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
+            FilingOutcome::Filed { .. }
+        ));
+        let terminals: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE state = 'terminal_failed'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(terminals, 0, "a healthy defer never lands a terminal row");
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "no leftover defer-since key"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// First-sync backlog is never budgeted: a member whose
+    /// extraction row is still pending (not absent) is backlog, not
+    /// undecidable — extraction and filing run as parallel loops in
+    /// the GUI app, so even an aged planted window never stamps; the
+    /// backlog defer refreshes it to now instead.
+    #[test]
+    fn pending_extraction_backlog_refreshes_the_window_never_stamps() {
+        let (store, dir) = crafted("tick-defer-backlog-pending");
+        insert_msg(
+            &store,
+            1_000,
+            1_000,
+            Some(7),
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                         (message_id, state, extraction_version, created_at_unix_ms, updated_at_unix_ms)
+                      VALUES (1000, 'pending', 1, 1, 1)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let planted = 5_000 - 6 * 60 * 1_000;
+        plant_defer_since(&store, 7, planted);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!("backlog defers before the model")),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            Some(5_000),
+            "the backlog defer refreshed the aged window to now"
+        );
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "the conversation stays claimable");
+        assert_eq!(counts.failed, 0, "nothing stamped");
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A pending extraction row on a body-ready member is backlog —
+    /// the first defer writes no window at all, so nothing can age.
+    #[test]
+    fn pending_extraction_row_with_ready_body_never_anchors() {
+        let (store, dir) = crafted("tick-defer-backlog-no-anchor");
+        insert_msg(
+            &store,
+            1_000,
+            1_000,
+            Some(7),
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                         (message_id, state, extraction_version, created_at_unix_ms, updated_at_unix_ms)
+                      VALUES (1000, 'pending', 1, 1, 1)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!("backlog defers before the model")),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "a body-ready undecided member is backlog: no anchor"
+        );
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "nothing stamped");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The first-sync blocker regression: mirror INSERTs stamp
+    /// 'pending' bodies and the body sync drains them in batches, so a
+    /// live filing tick meets conversations whose undecided member's
+    /// body is still pending next to a ready sibling. A pending body
+    /// is settleable — body sync / extraction still own it — so the
+    /// member is backlog: no window is created, and a planted window
+    /// refreshes to now instead of aging to a stamp on the ready
+    /// sibling.
+    #[test]
+    fn pending_body_sibling_is_backlog_and_never_stamps() {
+        let (store, dir) = crafted("tick-defer-backlog-pending-body");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        insert_msg(
+            &store,
+            1_100,
+            1_100,
+            Some(7),
+            "Second receipt",
+            "billing@vendor.test",
+            "another invoice",
+            1_100,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'pending', body_text = NULL
+                      WHERE message_id = 1100",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a pending-body backlog must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "a pending-body member is settleable: no anchor"
+        );
+        plant_defer_since(&store, 7, 5_000 - 6 * 60 * 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "an aged backlog window must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            Some(5_000),
+            "the backlog defer refreshed the planted window to now"
+        );
+        let terminals: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE state = 'terminal_failed'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(terminals, 0, "the ready sibling was never stamped");
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "the ready sibling stays claimable");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The widening is classification-only: a pending body alone never
+    /// enters the claim scan and never counts as filing-pending — with
+    /// no ready member the conversation is unclaimable and
+    /// `filing_counts.pending` stays 0.
+    #[test]
+    fn pending_body_alone_never_claims_and_never_counts_pending() {
+        let (store, dir) = crafted("tick-pending-body-not-claimable");
+        insert_msg(
+            &store,
+            1_000,
+            1_000,
+            Some(7),
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'pending', body_text = NULL
+                      WHERE message_id = 1000",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "nothing is claimable: the tick must be a clean idle"
+            )),
+            FilingOutcome::Idle { deferred: None },
+            "a pending body alone leaves the conversation unclaimable"
+        );
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 0, "the pending count stays ready-only");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The Undecidable wedge is genuinely reachable and bounded: a
+    /// member with no extraction row and an `unavailable` body can
+    /// never be extraction-decided, so it falls through the gate —
+    /// the first defer anchors the window, and an aged window stamps
+    /// the claimable members `defer` while the unavailable one (never
+    /// claimable) stays untouched.
+    #[test]
+    fn unavailable_body_member_without_extraction_row_anchors_then_stamps() {
+        let (store, dir) = crafted("tick-defer-undecidable");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        seed_sender_class(&store, 1_000, "business");
+        insert_msg(
+            &store,
+            1_100,
+            1_100,
+            Some(7),
+            "Second receipt",
+            "billing@vendor.test",
+            "another invoice",
+            1_100,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'unavailable', body_text = NULL
+                      WHERE message_id = 1100",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a gate wedge must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            Some(5_000),
+            "no planted window: the first defer anchors one"
+        );
+        plant_defer_since(&store, 7, 5_000 - 6 * 60 * 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "an aged defer must not reach the model"
+            )),
+            FilingOutcome::DeferTerminal
+        );
+        assert_eq!(
+            filing_row(&store, 1_000),
+            (
+                "terminal_failed".to_string(),
+                Some("defer".to_string()),
+                None
+            )
+        );
+        let unavailable_rows: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE message_id = 1100",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            unavailable_rows, 0,
+            "the stamp covers only claimable (body-ready) members"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The Vanished cause budgets like every non-backlog flavor: a
+    /// claimed id whose snapshot lookup comes back empty classifies
+    /// Vanished, the first defer anchors, and an aged window stamps
+    /// (nothing is claimable, so the stamp only clears the window).
+    #[test]
+    fn vanished_snapshot_defer_anchors_and_ages_to_the_stamp() {
+        let (store, dir) = crafted("tick-defer-vanished-cause");
+        let claimed = ClaimedConversation {
+            conversation_id: 404,
+            message_ids: Vec::new(),
+        };
+        let outcome = store
+            .with_conn(|conn| build_prompt_inputs(conn, &claimed))
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            Ok(PromptOutcome::Defer(DeferCause::Vanished))
+        ));
+        assert_eq!(
+            handle_defer(
+                &store,
+                &claimed,
+                DeferCause::Vanished,
+                FILING_DEFER_BUDGET,
+                5_000
+            )
+            .unwrap(),
+            FilingOutcome::Idle {
+                deferred: Some(404)
+            }
+        );
+        assert_eq!(state_value(&store, &defer_since_key(404)), Some(5_000));
+        plant_defer_since(&store, 404, 5_000 - 6 * 60 * 1_000);
+        assert_eq!(
+            handle_defer(
+                &store,
+                &claimed,
+                DeferCause::Vanished,
+                FILING_DEFER_BUDGET,
+                5_000
+            )
+            .unwrap(),
+            FilingOutcome::DeferTerminal
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(404)),
+            None,
+            "the stamp clears the defer-since key"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A closed store must not surface a backlog defer's conversation
+    /// id: nothing landed, so there is no heartbeat id to name.
+    #[test]
+    fn backlog_defer_on_a_closed_store_names_no_conversation() {
+        let dir = crate::store::testutil::scratch("tick-defer-backlog-closed");
+        let store = Store::new(dir.join("anymatter.db"));
+        let claimed = ClaimedConversation {
+            conversation_id: 7,
+            message_ids: Vec::new(),
+        };
+        assert_eq!(
+            handle_defer(
+                &store,
+                &claimed,
+                DeferCause::Backlog,
+                FILING_DEFER_BUDGET,
+                5_000
+            )
+            .unwrap(),
+            FilingOutcome::Idle { deferred: None }
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Defer anchors of conversations no longer in the claimable set
+    /// are pruned with the scheduler state: a later conversation
+    /// reusing the id must not inherit a stale window as an instant
+    /// stamp.
+    #[test]
+    fn vanished_conversation_defer_anchors_are_pruned() {
+        let (store, dir) = crafted("tick-defer-prune");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        extraction_undecided(&store, 1_000);
+        plant_defer_since(&store, 7, 4_800);
+        plant_defer_since(&store, 99, 4_800);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a backlog defer must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(99)),
+            None,
+            "the vanished conversation's anchor was pruned"
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            Some(5_000),
+            "the claimable conversation keeps its window (refreshed to now)"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Stamped members are decided: the next tick finds nothing
+    /// claimable, so the defer stamp cannot loop.
+    #[test]
+    fn stamped_defer_members_are_never_reclaimed() {
+        let (store, dir) = crafted("tick-defer-stamped-skip");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages_fts", []))
+            .unwrap()
+            .unwrap();
+        plant_defer_since(&store, 7, 5_000 - 6 * 60 * 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| {
+                panic!("an aged defer must never reach the model")
+            }),
+            FilingOutcome::DeferTerminal
+        );
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!("stamped rows are never re-claimed")),
+            FilingOutcome::Idle { deferred: None }
+        );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1499,6 +2567,13 @@ mod tests {
             })
             .unwrap()
             .unwrap()
+    }
+
+    fn plant_defer_since(store: &Store, conversation_id: i64, since_ms: i64) {
+        store
+            .with_conn(|conn| state_set(conn, &defer_since_key(conversation_id), since_ms))
+            .unwrap()
+            .unwrap();
     }
 
     fn picks_counter(store: &Store) -> i64 {
@@ -1960,7 +3035,7 @@ mod tests {
         let outcome = tick_with(&store, &mut |_| {
             panic!("terminal rows are never re-claimed")
         });
-        assert_eq!(outcome, FilingOutcome::Idle);
+        assert_eq!(outcome, FilingOutcome::Idle { deferred: None });
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2014,7 +3089,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("x"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2041,7 +3116,7 @@ mod tests {
             5_000,
         )
         .unwrap();
-        assert_eq!(outcome, FilingOutcome::Idle);
+        assert_eq!(outcome, FilingOutcome::Idle { deferred: None });
         assert_eq!(
             state_value(&store, FILING_ANCHOR_MS_KEY),
             None,
@@ -2151,7 +3226,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("m7"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2230,7 +3305,10 @@ mod tests {
             Some(-501),
             "the singleton files under its negative key"
         );
-        assert_eq!(tick_with(&store, &mut llm), FilingOutcome::Idle);
+        assert_eq!(
+            tick_with(&store, &mut llm),
+            FilingOutcome::Idle { deferred: None }
+        );
 
         let conversations: Vec<i64> = store
             .with_conn(|conn| {
@@ -2461,7 +3539,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("x"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
 
         let snapshot = |store: &Store| {
