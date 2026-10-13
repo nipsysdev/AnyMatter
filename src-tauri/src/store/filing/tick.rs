@@ -50,8 +50,10 @@
 //! contact-name survivorship tiers.
 //!
 //! PRIVACY: this module's outcomes, logs, and errors are fixed codes
-//! and counts only. Sender, subject, and matter names surface only in
-//! the pipeline status payload a local driver pulls.
+//! and counts only; the one storage-error log line adds the
+//! conversation id and the storage error string — schema-level text,
+//! never message-derived content. Sender, subject, and matter names
+//! surface only in the pipeline status payload a local driver pulls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -163,8 +165,18 @@ pub(crate) fn filing_tick(
         Some(Err(e)) => return Err(e),
     };
 
-    let Some(Some(inputs)) = store.with_conn(|conn| build_prompt_inputs(conn, &claimed)) else {
-        return Ok(FilingOutcome::Idle);
+    let inputs = match store.with_conn(|conn| build_prompt_inputs(conn, &claimed)) {
+        Some(Ok(Some(inputs))) => inputs,
+        Some(Ok(None)) | None => return Ok(FilingOutcome::Idle),
+        // An internal error must never read as a clean empty claim:
+        // defer exactly as before, but leave the one-line trace.
+        Some(Err(error)) => {
+            eprintln!(
+                "{}",
+                prompt_input_error_line(claimed.conversation_id, &error)
+            );
+            return Ok(FilingOutcome::Idle);
+        }
     };
 
     match assign_with_retry(&inputs.summary, &inputs.candidates, llm) {
@@ -339,25 +351,43 @@ fn persist_scheduler_state(conn: &Connection, state: &SchedulerState) -> Result<
     Ok(())
 }
 
-fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Option<PromptInputs> {
+/// Build the LLM inputs for the claimed conversation. `Ok(None)`
+/// defers: a snapshot or starter row that vanished, or a gate member
+/// whose extraction is still undecided (the tick reports Idle,
+/// nothing is decided). A storage `Err` is internal-error territory —
+/// the caller logs it once and defers the same way, so an internal
+/// error never reads as a clean empty claim.
+fn build_prompt_inputs(
+    conn: &Connection,
+    claimed: &ClaimedConversation,
+) -> Result<Option<PromptInputs>, SyncError> {
     let conversation_id = claimed.conversation_id;
     let snapshot = if conversation_id >= 0 {
-        candidates::conversation_snapshot(conn, conversation_id).ok()??
+        candidates::conversation_snapshot(conn, conversation_id)?
     } else {
-        singleton_snapshot(conn, -conversation_id).ok()??
+        singleton_snapshot(conn, -conversation_id)?
     };
-    let starter_message_id = *snapshot.message_ids.first()?;
-    let starter = load_starter(conn, starter_message_id).ok()??;
+    let Some(snapshot) = snapshot else {
+        return Ok(None);
+    };
+    let Some(&starter_message_id) = snapshot.message_ids.first() else {
+        return Ok(None);
+    };
+    let Some(starter) = load_starter(conn, starter_message_id)? else {
+        return Ok(None);
+    };
     let (count, first_date, last_date) = if conversation_id >= 0 {
-        thread_stats(conn, conversation_id).ok()?
+        thread_stats(conn, conversation_id)?
     } else {
         (1, starter.date_ms, starter.date_ms)
     };
-    let matter_candidates = candidates::candidates(conn, &snapshot).ok()?;
+    let matter_candidates = candidates::candidates(conn, &snapshot)?;
     // `None` defers the conversation (the tick reports Idle, nothing
     // is decided) until extraction settles its members' facts.
-    let machine = conversation_is_machine(conn, &snapshot.message_ids)?;
-    Some(PromptInputs {
+    let Some(machine) = conversation_is_machine(conn, &snapshot.message_ids) else {
+        return Ok(None);
+    };
+    Ok(Some(PromptInputs {
         summary: ConversationSummary {
             subject: starter.subject,
             from_address: starter.sender,
@@ -383,7 +413,17 @@ fn build_prompt_inputs(conn: &Connection, claimed: &ClaimedConversation) -> Opti
             .collect(),
         starter_message_id,
         starter_date_ms: starter.date_ms,
-    })
+    }))
+}
+
+/// The exact stderr line for one storage error on the prompt-input
+/// path: fixed code, the conversation's internal id, and the storage
+/// error string — never message-derived text. Pure so tests can
+/// assert the text without capturing stderr.
+fn prompt_input_error_line(conversation_id: i64, error: &SyncError) -> String {
+    format!(
+        "[anymatter:filing] prompt inputs unavailable (code=filing-prompt-inputs conversation={conversation_id} error={error})"
+    )
 }
 
 /// The unthreaded singleton's snapshot: one message, keyed by its own
@@ -1361,6 +1401,89 @@ mod tests {
         assert_eq!(counts.filed + counts.tags_only + counts.failed, 0);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A storage error on the prompt-input path (here: the FTS
+    /// surface the candidates search relies on) must not read as a
+    /// clean empty claim: the tick stays Idle with the same outcome
+    /// shape as before — no panic, no model call, no decision rows,
+    /// no terminal marks, nothing stamped — while the error surfaces
+    /// through the log line.
+    #[test]
+    fn fts_search_error_defers_with_the_error_logged() {
+        let (store, dir) = crafted("tick-fts-error");
+        conv(
+            &store,
+            7,
+            "Harborview loft lease",
+            "landlord@harborview.test",
+            "lease terms and deposit for the harborview loft",
+            1_000,
+        );
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE messages_fts", []))
+            .unwrap()
+            .unwrap();
+
+        let mut calls = 0;
+        let outcome = {
+            let mut llm = |_: &FilingRequest| {
+                calls += 1;
+                Ok(create_payload("Harborview lease"))
+            };
+            tick_with(&store, &mut llm)
+        };
+        assert_eq!(
+            outcome,
+            FilingOutcome::Idle,
+            "an internal error defers instead of filing"
+        );
+        assert_eq!(calls, 0, "an internal error never reaches the model");
+
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "the conversation stays claimable");
+        assert_eq!(
+            counts.filed + counts.tags_only + counts.failed,
+            0,
+            "no decision row and no terminal mark landed"
+        );
+        assert!(
+            state_value(&store, RETRY_STREAK_CONV_KEY).is_none(),
+            "the error path stamps nothing in sync_state"
+        );
+
+        let error = store
+            .with_conn(|conn| {
+                let snapshot = candidates::conversation_snapshot(conn, 7).unwrap().unwrap();
+                candidates::candidates(conn, &snapshot).unwrap_err()
+            })
+            .unwrap();
+        let line = prompt_input_error_line(7, &error);
+        assert!(
+            line.starts_with("[anymatter:filing] prompt inputs unavailable"),
+            "the fixed prefix and code identify the swallow site: {line}"
+        );
+        assert!(line.contains("code=filing-prompt-inputs"));
+        assert!(line.contains("conversation=7"));
+        assert!(line.contains(&error.to_string()));
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The log line is fixed shape: prefix and code, the internal
+    /// conversation id (singleton keys are negative), and the error's
+    /// own Display — nothing message-derived.
+    #[test]
+    fn prompt_input_error_line_carries_code_id_and_error() {
+        let error = rusqlite::Error::InvalidColumnName("messages_fts".to_string());
+        let line = prompt_input_error_line(-5_001, &error);
+        assert!(
+            line.starts_with("[anymatter:filing] prompt inputs unavailable"),
+            "{line}"
+        );
+        assert!(line.contains("code=filing-prompt-inputs"));
+        assert!(line.contains("conversation=-5001"));
+        assert!(line.contains(&error.to_string()));
     }
 
     /// Superseded facts are history: the newest live row is the
