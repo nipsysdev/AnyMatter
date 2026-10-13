@@ -2336,6 +2336,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A closed store must not surface a backlog defer's conversation
+    /// id: nothing landed, so there is no heartbeat id to name.
+    #[test]
+    fn backlog_defer_on_a_closed_store_names_no_conversation() {
+        let dir = crate::store::testutil::scratch("tick-defer-backlog-closed");
+        let store = Store::new(dir.join("anymatter.db"));
+        let claimed = ClaimedConversation {
+            conversation_id: 7,
+            message_ids: Vec::new(),
+        };
+        assert_eq!(
+            handle_defer(
+                &store,
+                &claimed,
+                DeferCause::Backlog,
+                FILING_DEFER_BUDGET,
+                5_000
+            )
+            .unwrap(),
+            FilingOutcome::Idle { deferred: None }
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Defer anchors of conversations no longer in the claimable set
     /// are pruned with the scheduler state: a later conversation
     /// reusing the id must not inherit a stale window as an instant
