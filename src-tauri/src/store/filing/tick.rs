@@ -26,15 +26,19 @@
 //! `filing_retry_streak_count`, 3 consecutive retryables on one
 //! conversation stamp `terminal_failed` with fail_reason `transport`
 //! for its claimable messages, and any decisive outcome resets the
-//! streak. Defers budget by cause: a send-back while a body-ready
-//! member's extraction row is still pending or absent is first-sync
-//! backlog and touches nothing, while every other undecided send-back
+//! streak. Defers budget by cause: a send-back while a settleable
+//! member's extraction row is still undecided (its body ready, or
+//! still pending while the first sync's insert batches drain) is
+//! first-sync backlog — it never creates a window and refreshes an
+//! existing one to now, while every other undecided send-back
 //! (a gate wedge extraction can never settle, a vanished row, an
 //! internal error) touches `filing_defer_since:{id}` — a window older
 //! than
 //! [`FILING_DEFER_BUDGET`] stamps `defer` terminal failures for the
 //! claimable members (reported as `DeferTerminal`), and any decisive
-//! outcome clears the key. Keys of conversations no longer in the
+//! outcome clears the key. A member whose body can never settle keeps
+//! its conversation un-filable, so live mail arriving in that thread
+//! ages toward the defer stamp from the last activity. Keys of conversations no longer in the
 //! claimable set are pruned with the scheduler state, so a reused
 //! conversation id never inherits a stale window as an instant stamp.
 //!
@@ -101,8 +105,10 @@ const FILING_MAX_RETRYABLE: i64 = 3;
 /// Wall-clock budget per conversation for ticks that defer without
 /// deciding: once the conversation's defer window ages past this, its
 /// claimable members stamp `terminal_failed`/`defer` and the drain
-/// moves on. Backlog defers — a body-ready member's extraction row
-/// still pending or absent — never touch the window. Ask-pause time
+/// moves on. Backlog defers — a settleable member's extraction row
+/// still undecided — never create the window and refresh an existing
+/// one to now, so the budget ages from the last sign of progress.
+/// Ask-pause time
 /// counts toward
 /// the budget by design — the window is real time, not
 /// pause-adjusted.
@@ -280,9 +286,17 @@ pub(crate) fn filing_tick_with_budget(
 }
 
 /// The readiness predicate every filing query shares: the bodies the
-/// claim scan can take. The backlog check reuses it so filing never
-/// grows a second notion of ready.
+/// claim scan and the pending count can take. Ready-only on purpose —
+/// only the backlog classifier widens, to [`BODY_SETTLEABLE_SQL`].
 const BODY_READY_SQL: &str = "m.deleted = 0 AND m.body_state = 'ready'";
+
+/// The backlog classifier's settleability predicate: the body states
+/// body sync still owns — 'ready', or 'pending' while a first sync's
+/// insert batches are still draining — so an undecided extraction row
+/// on either state may settle any tick. Only 'unavailable',
+/// 'skipped_deleted', and unknown values are non-settleable and age
+/// to the defer stamp.
+const BODY_SETTLEABLE_SQL: &str = "m.deleted = 0 AND m.body_state IN ('ready', 'pending')";
 
 /// The claim transaction: anchor init, claimable-set scan, scheduler
 /// decision, scheduler-state persist — one commit, no LLM.
@@ -457,18 +471,18 @@ fn prune_defer_since_keys(conn: &Connection, claimable: &BTreeSet<i64>) -> Resul
 }
 
 /// Why one tick sends its claimed conversation back undecided. The
-/// flavors budget differently: extraction backlog never touches the
-/// defer window, while a gate decline, an internal error, and a
-/// vanished row age to the defer stamp.
+/// flavors budget differently: extraction backlog never creates the
+/// defer window and refreshes an existing one, while a gate decline,
+/// an internal error, and a vanished row age to the defer stamp.
 enum DeferCause {
-    /// A body-ready member with no sender-class fact whose extraction
-    /// row is still pending or absent — extraction may still claim
-    /// and decide it, so the defer is never budgeted.
+    /// A settleable member with no sender-class fact whose extraction
+    /// row is still pending or absent — body sync / extraction may
+    /// still claim and decide it, so the defer is never budgeted.
     Backlog,
     /// The gate declines because some member has no sender-class
-    /// fact, an undecided extraction row, and a body extraction can
-    /// never claim — the row can never settle, so the defer budget
-    /// bounds the wedge.
+    /// fact, an undecided extraction row, and a body that cannot
+    /// settle ('unavailable', 'skipped_deleted', or unknown) — the
+    /// row can never settle, so the defer budget bounds the wedge.
     Undecidable,
     /// The conversation snapshot or its starter row vanished.
     Vanished,
@@ -485,9 +499,9 @@ enum PromptOutcome {
 
 /// Build the LLM inputs for the claimed conversation. `Defer` covers
 /// the undecided send-backs: a snapshot or starter row that vanished,
-/// backlog — a body-ready member whose extraction row is still
-/// pending or absent — or the gate declining a member whose body
-/// extraction can never claim. A storage `Err` is internal-error
+/// backlog — a settleable member whose extraction row is still
+/// pending or absent — or the gate declining a member whose body can
+/// never settle. A storage `Err` is internal-error
 /// territory — the caller logs it once and defers the same way, so
 /// an internal error never reads as a clean empty claim.
 fn build_prompt_inputs(
@@ -516,11 +530,12 @@ fn build_prompt_inputs(
     };
     let matter_candidates = candidates::candidates(conn, &snapshot)?;
     // The defer split: a member with no sender-class fact whose
-    // extraction row is pending or absent and whose body is ready is
-    // backlog — extraction may settle it any tick, and a real first
+    // extraction row is pending or absent and whose body is settleable
+    // ('ready', or 'pending' while the first sync drains) is backlog —
+    // body sync / extraction may settle it any tick, and a real first
     // sync must not age to terminal stamps. A row-less member with a
-    // non-ready body falls through to the gate: extraction can never
-    // decide it, so the decline ages to the budgeted stamp.
+    // non-settleable body falls through to the gate: extraction can
+    // never decide it, so the decline ages to the budgeted stamp.
     if conversation_has_pending_extraction(conn, &snapshot.message_ids) {
         return Ok(PromptOutcome::Defer(DeferCause::Backlog));
     }
@@ -558,25 +573,26 @@ fn build_prompt_inputs(
 
 /// True when some member still owes extraction a decision it can
 /// make: no sender-class fact, a pending or absent extraction row,
-/// and a body the claim's readiness predicate accepts. A member
-/// whose body is not ready is never extraction-claimable — its
+/// and a settleable body ([`BODY_SETTLEABLE_SQL`]). A member whose
+/// body cannot settle is never extraction-claimable — its
 /// undecided row is the [`DeferCause::Undecidable`] wedge, not
 /// backlog.
 fn conversation_has_pending_extraction(conn: &Connection, message_ids: &[i64]) -> bool {
     message_ids.iter().any(|message_id| {
         sender_class_fact(conn, *message_id).is_none()
             && !extraction_decided(conn, *message_id)
-            && member_body_ready(conn, *message_id)
+            && member_settleable(conn, *message_id)
     })
 }
 
-/// The claim's readiness predicate over one member: the only bodies
-/// extraction can claim, so the only undecided rows backlog may wait
-/// on.
-fn member_body_ready(conn: &Connection, message_id: i64) -> bool {
+/// The settleability predicate over one member: whether body sync /
+/// extraction still own the body. Widens [`BODY_READY_SQL`] to
+/// 'pending' here only — the claim scan and [`filing_counts`] stay
+/// ready-only.
+fn member_settleable(conn: &Connection, message_id: i64) -> bool {
     let sql = format!(
         "SELECT EXISTS(SELECT 1 FROM messages m
-          WHERE m.message_id = ?1 AND {BODY_READY_SQL})"
+          WHERE m.message_id = ?1 AND {BODY_SETTLEABLE_SQL})"
     );
     conn.query_row(&sql, params![message_id], |r| r.get::<_, bool>(0))
         .unwrap_or(false)
@@ -690,10 +706,10 @@ fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i6
 /// person verdict overrides even an automated sniff — list-routed
 /// human replies carry List-Id headers, and a named human writing
 /// from a company address is still human mail. The caller splits the
-/// defer cause before asking: backlog (a body-ready member with no
+/// defer cause before asking: backlog (a settleable member with no
 /// fact whose extraction is still undecided) never reaches the gate,
-/// so a `None` decline means the undecided member's body is not
-/// ready — extraction can never claim it, and the defer budget
+/// so a `None` decline means the undecided member's body cannot
+/// settle — extraction can never claim it, and the defer budget
 /// bounds the wedge. Extraction decided with no fact resolves to the
 /// sniff verdict — the fact is not coming.
 fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<bool> {
@@ -1018,6 +1034,22 @@ fn clear_defer_since(conn: &Connection, conversation_id: i64) -> Result<(), Sync
     Ok(())
 }
 
+/// A backlog defer's only window touch: refresh an existing window to
+/// now when present — progress on the conversation is evidence of
+/// life, and the budget ages from the last activity — and never
+/// create one (the UPDATE no-ops on a missing row).
+fn refresh_defer_since(
+    conn: &Connection,
+    conversation_id: i64,
+    now_ms: i64,
+) -> Result<(), SyncError> {
+    conn.execute(
+        "UPDATE sync_state SET v = ?2 WHERE k = ?1",
+        params![defer_since_key(conversation_id), now_ms],
+    )?;
+    Ok(())
+}
+
 /// The exact stderr line for a defer-budget stamp: fixed code, the
 /// conversation's internal id, and the stamped message count — never
 /// message-derived text. Pure so tests can assert the text without
@@ -1026,10 +1058,12 @@ fn defer_stamp_line(conversation_id: i64, messages: usize) -> String {
     format!("[anymatter:filing] conversation terminal (reason=defer conversation={conversation_id} messages={messages})")
 }
 
-/// The wall-clock defer budget, by cause: a backlog defer returns
-/// untouched — extraction may settle the member any tick, and a real
-/// first sync must not stamp nearly every conversation terminal. Any
-/// other flavor touches `filing_defer_since:{id}` — absent writes the
+/// The wall-clock defer budget, by cause: a backlog defer never
+/// creates the window and refreshes an existing one to now — body /
+/// extraction progress on the conversation is evidence of life, so
+/// the budget ages from the last activity — and a real first sync
+/// must not stamp nearly every conversation terminal. Any other
+/// flavor touches `filing_defer_since:{id}` — absent writes the
 /// window start, present compares age against the injected budget. An
 /// aged window stamps `defer` terminal failures for the claimable
 /// members, clears the key, and reports
@@ -1046,6 +1080,11 @@ fn handle_defer(
     now_unix_ms: u64,
 ) -> Result<FilingOutcome, SyncError> {
     if matches!(cause, DeferCause::Backlog) {
+        store
+            .with_conn(|conn| {
+                refresh_defer_since(conn, claimed.conversation_id, now_unix_ms as i64)
+            })
+            .transpose()?;
         return Ok(FilingOutcome::Idle {
             deferred: Some(claimed.conversation_id),
         });
@@ -1828,10 +1867,10 @@ mod tests {
     }
 
     /// A decisive outcome resets the defer window: the key clears
-    /// when the conversation files — even a backlog-inherited planted
-    /// window, which the backlog defer left untouched — and a later
-    /// budgeted defer anchors a fresh window at its own first defer
-    /// instead of inheriting an aged one.
+    /// when the conversation files — even a backlog-refreshed planted
+    /// window, which the backlog defer moved to now without ever
+    /// stamping — and a later budgeted defer anchors a fresh window
+    /// at its own first defer instead of inheriting an aged one.
     #[test]
     fn decisive_outcome_resets_the_defer_window() {
         let (store, dir) = crafted("tick-defer-reset");
@@ -1853,8 +1892,8 @@ mod tests {
         );
         assert_eq!(
             state_value(&store, &defer_since_key(7)),
-            Some(4_800),
-            "the backlog defer left the planted window untouched"
+            Some(5_000),
+            "the backlog defer refreshed the planted window to now"
         );
         extraction_done(&store, 1_000);
         assert!(matches!(
@@ -1956,10 +1995,10 @@ mod tests {
     /// First-sync backlog is never budgeted: a member whose
     /// extraction row is still pending (not absent) is backlog, not
     /// undecidable — extraction and filing run as parallel loops in
-    /// the GUI app, so even an aged planted window neither stamps nor
-    /// moves while the extraction verdict may land any tick.
+    /// the GUI app, so even an aged planted window never stamps; the
+    /// backlog defer refreshes it to now instead.
     #[test]
-    fn pending_extraction_backlog_never_ages_or_stamps() {
+    fn pending_extraction_backlog_refreshes_the_window_never_stamps() {
         let (store, dir) = crafted("tick-defer-backlog-pending");
         insert_msg(
             &store,
@@ -1990,8 +2029,8 @@ mod tests {
         );
         assert_eq!(
             state_value(&store, &defer_since_key(7)),
-            Some(planted),
-            "the backlog defer left the aged window untouched"
+            Some(5_000),
+            "the backlog defer refreshed the aged window to now"
         );
         let counts = filing_counts(&store).unwrap();
         assert_eq!(counts.pending, 1, "the conversation stays claimable");
@@ -2037,6 +2076,127 @@ mod tests {
         );
         let counts = filing_counts(&store).unwrap();
         assert_eq!(counts.pending, 1, "nothing stamped");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The first-sync blocker regression: mirror INSERTs stamp
+    /// 'pending' bodies and the body sync drains them in batches, so a
+    /// live filing tick meets conversations whose undecided member's
+    /// body is still pending next to a ready sibling. A pending body
+    /// is settleable — body sync / extraction still own it — so the
+    /// member is backlog: no window is created, and a planted window
+    /// refreshes to now instead of aging to a stamp on the ready
+    /// sibling.
+    #[test]
+    fn pending_body_sibling_is_backlog_and_never_stamps() {
+        let (store, dir) = crafted("tick-defer-backlog-pending-body");
+        conv(
+            &store,
+            7,
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        insert_msg(
+            &store,
+            1_100,
+            1_100,
+            Some(7),
+            "Second receipt",
+            "billing@vendor.test",
+            "another invoice",
+            1_100,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'pending', body_text = NULL
+                      WHERE message_id = 1100",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "a pending-body backlog must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            None,
+            "a pending-body member is settleable: no anchor"
+        );
+        plant_defer_since(&store, 7, 5_000 - 6 * 60 * 1_000);
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "an aged backlog window must not reach the model"
+            )),
+            FilingOutcome::Idle { deferred: Some(7) }
+        );
+        assert_eq!(
+            state_value(&store, &defer_since_key(7)),
+            Some(5_000),
+            "the backlog defer refreshed the planted window to now"
+        );
+        let terminals: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM message_filings WHERE state = 'terminal_failed'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(terminals, 0, "the ready sibling was never stamped");
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 1, "the ready sibling stays claimable");
+        assert_eq!(counts.failed, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The widening is classification-only: a pending body alone never
+    /// enters the claim scan and never counts as filing-pending — with
+    /// no ready member the conversation is unclaimable and
+    /// `filing_counts.pending` stays 0.
+    #[test]
+    fn pending_body_alone_never_claims_and_never_counts_pending() {
+        let (store, dir) = crafted("tick-pending-body-not-claimable");
+        insert_msg(
+            &store,
+            1_000,
+            1_000,
+            Some(7),
+            "Receipt-shaped thread",
+            "billing@vendor.test",
+            "an invoice for services rendered",
+            1_000,
+        );
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_state = 'pending', body_text = NULL
+                      WHERE message_id = 1000",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tick_with(&store, &mut |_| panic!(
+                "nothing is claimable: the tick must be a clean idle"
+            )),
+            FilingOutcome::Idle { deferred: None },
+            "a pending body alone leaves the conversation unclaimable"
+        );
+        let counts = filing_counts(&store).unwrap();
+        assert_eq!(counts.pending, 0, "the pending count stays ready-only");
         assert_eq!(counts.failed, 0);
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2208,8 +2368,8 @@ mod tests {
         );
         assert_eq!(
             state_value(&store, &defer_since_key(7)),
-            Some(4_800),
-            "the claimable conversation keeps its window"
+            Some(5_000),
+            "the claimable conversation keeps its window (refreshed to now)"
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
