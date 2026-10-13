@@ -26,13 +26,15 @@ const STDERR_TAIL_LIMIT: usize = 64 * 1024;
 const STDERR_DRAIN: Duration = Duration::from_secs(2);
 
 /// The end-of-run report for a GUI-spawned engine: exit code (None
-/// when the child was signalled), whether a user stop caused it, and
-/// the bounded tail of the engine's human stderr.
+/// when the child was signalled), whether a user stop caused it, the
+/// bounded tail of the engine's human stderr, and the group the run
+/// led (the handle the stop and sweep paths share).
 #[derive(Debug, Clone, Serialize)]
 pub struct RunOutcome {
     pub exit: Option<i32>,
     pub stopped_by_user: bool,
     pub stderr_tail: String,
+    pub pgid: i32,
 }
 
 fn kill_group(pgid: i32, sig: i32) {
@@ -40,6 +42,33 @@ fn kill_group(pgid: i32, sig: i32) {
     unsafe {
         libc::kill(-pgid, sig);
     }
+}
+
+fn group_alive(pgid: i32) -> bool {
+    unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+/// Terminate a process group led by `pid` — the caller has verified
+/// `getpgid(pid) == pid`, so the group is the target's own and never
+/// a terminal's. SIGTERM first, SIGKILL after `grace`; `on_dead` runs
+/// once the group is gone, or after a short final bound so the
+/// caller's cleanup can never hang.
+pub fn stop_group(pid: i32, grace: Duration, on_dead: impl FnOnce() + Send + 'static) {
+    kill_group(pid, libc::SIGTERM);
+    thread::spawn(move || {
+        let term_deadline = std::time::Instant::now() + grace;
+        while group_alive(pid) && std::time::Instant::now() < term_deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        if group_alive(pid) {
+            kill_group(pid, libc::SIGKILL);
+            let kill_deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while group_alive(pid) && std::time::Instant::now() < kill_deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        on_dead();
+    });
 }
 
 /// A live engine invocation: cheap to clone (all state is shared); it
@@ -79,6 +108,25 @@ impl RunHandle {
     pub fn kill_now(&self) {
         self.stopped_by_user.store(true, Ordering::SeqCst);
         kill_group(self.pgid, libc::SIGKILL);
+    }
+}
+
+#[cfg(test)]
+impl RunHandle {
+    /// A handle with no child, for state-machine tests: stop() only
+    /// signals a nonexistent group and flips the flag.
+    pub fn for_tests(pgid: i32) -> Self {
+        Self {
+            child: Arc::new(Mutex::new(None)),
+            pgid,
+            stopped_by_user: Arc::new(AtomicBool::new(false)),
+            finished: Arc::new(AtomicBool::new(false)),
+            stderr_tail: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub fn was_stopped_by_user(&self) -> bool {
+        self.stopped_by_user.load(Ordering::SeqCst)
     }
 }
 
@@ -149,6 +197,7 @@ where
             exit,
             stopped_by_user: stopped_by_user.load(Ordering::SeqCst),
             stderr_tail: tail,
+            pgid,
         });
         finished.store(true, Ordering::SeqCst);
     });

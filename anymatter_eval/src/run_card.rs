@@ -15,12 +15,18 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use crate::client::docs::{FactTailDoc, LastEmailDoc};
 use crate::client::session::POLL_INTERVAL;
 
 pub const RUN_CARD_SCHEMA: &str = "anymatter.eval.runcard";
 pub const RUN_CARD_VERSION: u32 = 1;
 /// The event-log tail the card keeps for a log-tail view.
 pub const EVENT_TAIL_LEN: usize = 8;
+/// The live fact tail the card mirrors from the pipeline poll: the
+/// last completed email's rows.
+pub const EMAIL_FACTS_CAP: usize = 16;
+/// The subjects kept for the matter last filed into.
+pub const MATTER_EMAILS_CAP: usize = 30;
 /// Reader-side staleness contract: a card whose alive_at is older
 /// than this belongs to a dead run.
 pub const ALIVE_STALE_AFTER_MS: u64 = 30_000;
@@ -72,6 +78,14 @@ impl CardOwner {
     }
 }
 
+/// The ask phase's in-flight question: set when a question starts,
+/// cleared when the phase ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunCardAsk {
+    pub qid: String,
+    pub question: String,
+}
+
 /// The card document. Field order in the JSON follows declaration
 /// order; the envelope leads so a reader can identify the file before
 /// reading further.
@@ -82,6 +96,12 @@ pub struct RunCardDoc {
     pub run_id: String,
     pub scenario: String,
     pub owner: CardOwner,
+    /// The writer's process id. A GUI-spawned engine leads its own
+    /// process group, so this doubles as the pgid a later app
+    /// instance needs to stop an orphaned run; other starters only
+    /// ever treat it as informational.
+    #[serde(default)]
+    pub pid: Option<u32>,
     pub started_at_unix_ms: u64,
     pub alive_at_unix_ms: u64,
     pub repeats: usize,
@@ -97,6 +117,30 @@ pub struct RunCardDoc {
     pub elapsed_ms: u64,
     /// The last [`EVENT_TAIL_LEN`] raw --json-events output lines.
     pub events: Vec<String>,
+    /// Live-fact mirrors from the latest pipeline_status poll: the
+    /// lens on the last completed unit plus the run-long counters the
+    /// GUI renders as its count badges.
+    #[serde(default)]
+    pub last_email: Option<LastEmailDoc>,
+    /// The last completed email's facts, oldest to newest; the writer
+    /// enforces the cap.
+    #[serde(default)]
+    pub email_facts: Vec<FactTailDoc>,
+    /// Total facts the pipeline wrote so far this run.
+    #[serde(default)]
+    pub facts_total: u64,
+    /// Total messages filed so far this run.
+    #[serde(default)]
+    pub filings_total: u64,
+    #[serde(default)]
+    pub last_matter: Option<String>,
+    /// The subjects filed into the last matter, in filing order,
+    /// capped at [`MATTER_EMAILS_CAP`]; the writer enforces the cap.
+    #[serde(default)]
+    pub matter_emails: Vec<String>,
+    /// The ask phase's in-flight question, or None outside the phase.
+    #[serde(default)]
+    pub ask: Option<RunCardAsk>,
 }
 
 /// The fields that change while the run lives; shared between the run
@@ -110,17 +154,25 @@ struct Live {
     total: u64,
     rate_per_sec: f64,
     eta_ms: Option<u64>,
+    last_email: Option<LastEmailDoc>,
+    email_facts: Vec<FactTailDoc>,
+    facts_total: u64,
+    filings_total: u64,
+    last_matter: Option<String>,
+    matter_emails: Vec<String>,
+    ask: Option<RunCardAsk>,
     events: VecDeque<String>,
 }
 
 impl Live {
     fn snapshot(&self, identity: &Identity, now_ms: u64) -> RunCardDoc {
-        RunCardDoc {
+        let mut card = RunCardDoc {
             schema: RUN_CARD_SCHEMA.to_string(),
             v: RUN_CARD_VERSION,
             run_id: identity.run_id.clone(),
             scenario: identity.scenario.clone(),
             owner: identity.owner,
+            pid: Some(identity.pid),
             started_at_unix_ms: identity.started_at_unix_ms,
             alive_at_unix_ms: now_ms,
             repeats: identity.repeats,
@@ -135,7 +187,64 @@ impl Live {
             // elapsed, which would freeze the card at 0 for minutes.
             elapsed_ms: now_ms.saturating_sub(identity.started_at_unix_ms),
             events: self.events.iter().cloned().collect(),
-        }
+            last_email: self.last_email.clone(),
+            email_facts: self.email_facts.clone(),
+            facts_total: self.facts_total,
+            filings_total: self.filings_total,
+            last_matter: self.last_matter.clone(),
+            matter_emails: self.matter_emails.clone(),
+            ask: self.ask.clone(),
+        };
+        bound_strings(&mut card);
+        card
+    }
+}
+
+/// Upper bound for any single string a card carries — the writer's
+/// own mirror of the GUI reader's cap. Row counts alone cannot bound
+/// the file: one pathological model value must never push the card
+/// past the reader's 1 MiB file gate and make a live run invisible.
+const MAX_STRING_BYTES: usize = 4 * 1024;
+
+/// Truncate a string to [`MAX_STRING_BYTES`] without splitting a
+/// multi-byte character.
+fn cap_string(value: &mut String) {
+    if value.len() <= MAX_STRING_BYTES {
+        return;
+    }
+    let mut end = MAX_STRING_BYTES;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+}
+
+fn bound_strings(card: &mut RunCardDoc) {
+    cap_string(&mut card.run_id);
+    cap_string(&mut card.scenario);
+    cap_string(&mut card.phase);
+    if let Some(email) = &mut card.last_email {
+        cap_string(&mut email.sender);
+        cap_string(&mut email.subject);
+    }
+    if let Some(matter) = &mut card.last_matter {
+        cap_string(matter);
+    }
+    if let Some(ask) = &mut card.ask {
+        cap_string(&mut ask.qid);
+        cap_string(&mut ask.question);
+    }
+    for event in &mut card.events {
+        cap_string(event);
+    }
+    for fact in &mut card.email_facts {
+        cap_string(&mut fact.kind);
+        cap_string(&mut fact.subject);
+        cap_string(&mut fact.predicate);
+        cap_string(&mut fact.value);
+    }
+    for matter in &mut card.matter_emails {
+        cap_string(matter);
     }
 }
 
@@ -144,6 +253,7 @@ struct Identity {
     run_id: String,
     scenario: String,
     owner: CardOwner,
+    pid: u32,
     repeats: usize,
     started_at_unix_ms: u64,
 }
@@ -189,10 +299,71 @@ impl RunCardHandle {
         live.events.push_back(line.to_string());
     }
 
+    /// One live-facts sample, verbatim from a pipeline_status poll.
+    /// The lens replaces wholesale: the last completed email's facts
+    /// keep at most [`EMAIL_FACTS_CAP`] rows and the last matter's
+    /// subjects at most [`MATTER_EMAILS_CAP`], each oldest to newest.
+    pub fn set_pipeline_facts(
+        &self,
+        last_email: Option<LastEmailDoc>,
+        email_facts: Vec<FactTailDoc>,
+        facts_total: u64,
+        last_matter: Option<String>,
+        matter_emails: Vec<String>,
+        filings_total: u64,
+    ) {
+        let mut live = self.locked();
+        live.last_email = last_email;
+        let mut email_facts = email_facts;
+        if email_facts.len() > EMAIL_FACTS_CAP {
+            email_facts.drain(..email_facts.len() - EMAIL_FACTS_CAP);
+        }
+        live.email_facts = email_facts;
+        live.facts_total = facts_total;
+        live.last_matter = last_matter;
+        let mut matter_emails = matter_emails;
+        if matter_emails.len() > MATTER_EMAILS_CAP {
+            matter_emails.drain(..matter_emails.len() - MATTER_EMAILS_CAP);
+        }
+        live.matter_emails = matter_emails;
+        live.filings_total = filings_total;
+    }
+
+    /// Mark the ask phase's in-flight question.
+    pub fn set_ask(&self, qid: &str, question: &str) {
+        self.locked().ask = Some(RunCardAsk {
+            qid: qid.to_string(),
+            question: question.to_string(),
+        });
+    }
+
+    /// Clear the ask marker at the end of the ask phase.
+    pub fn clear_ask(&self) {
+        self.locked().ask = None;
+    }
+
     fn locked(&self) -> std::sync::MutexGuard<'_, Live> {
         self.live
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Clears the ask marker when dropped — every exit from the ask loop
+/// (error, timeout, panic, completion) leaves the card clean, so a
+/// failed run never keeps "Asking" forever.
+#[derive(Debug, Clone)]
+pub(crate) struct AskGuard(RunCardHandle);
+
+impl AskGuard {
+    pub(crate) fn arm(card: &RunCardHandle) -> Self {
+        Self(card.clone())
+    }
+}
+
+impl Drop for AskGuard {
+    fn drop(&mut self) {
+        self.0.clear_ask();
     }
 }
 
@@ -223,6 +394,7 @@ impl RunCard {
             run_id: run_id.to_string(),
             scenario: scenario.to_string(),
             owner,
+            pid: std::process::id(),
             repeats,
             started_at_unix_ms: now_ms(),
         };
@@ -418,6 +590,7 @@ mod tests {
             run_id: doc.run_id,
             scenario: doc.scenario,
             owner: doc.owner,
+            pid: doc.pid.unwrap_or_else(std::process::id),
             repeats: doc.repeats,
             started_at_unix_ms: doc.started_at_unix_ms,
         }
@@ -447,6 +620,7 @@ mod tests {
             run_id: "northlight-machine-20261011T040000Z-abc1234".to_string(),
             scenario: "northlight-machine".to_string(),
             owner: CardOwner::Gui,
+            pid: Some(4242),
             started_at_unix_ms: 1_760_000_000_000,
             alive_at_unix_ms: 1_760_000_000_500,
             repeats: 3,
@@ -458,6 +632,24 @@ mod tests {
             eta_ms: Some(90_000),
             elapsed_ms: 12_000,
             events: vec![r#"{"event":"run_start"}"#.to_string()],
+            last_email: Some(LastEmailDoc {
+                sender: "sarah@northlightstudio.example".to_string(),
+                subject: "Contract renewal".to_string(),
+            }),
+            email_facts: vec![FactTailDoc {
+                kind: "contact_name".to_string(),
+                subject: "sarah@northlightstudio.example".to_string(),
+                predicate: "display_name".to_string(),
+                value: "Sarah Chen".to_string(),
+            }],
+            facts_total: 218,
+            filings_total: 41,
+            last_matter: Some("Halcyon rebrand".to_string()),
+            matter_emails: vec!["Contract renewal".to_string()],
+            ask: Some(RunCardAsk {
+                qid: "Q05".to_string(),
+                question: "When is the Halcyon deadline?".to_string(),
+            }),
         }
     }
 
@@ -470,12 +662,18 @@ mod tests {
             json,
             "{\"schema\":\"anymatter.eval.runcard\",\"v\":1,\
               \"run_id\":\"northlight-machine-20261011T040000Z-abc1234\",\
-              \"scenario\":\"northlight-machine\",\"owner\":\"gui\",\
+               \"scenario\":\"northlight-machine\",\"owner\":\"gui\",\"pid\":4242,\
               \"started_at_unix_ms\":1760000000000,\
               \"alive_at_unix_ms\":1760000000500,\"repeats\":3,\"repeat\":2,\
               \"phase\":\"extracting\",\"done\":34,\"total\":149,\
               \"rate_per_sec\":2.1,\"eta_ms\":90000,\"elapsed_ms\":12000,\
-              \"events\":[\"{\\\"event\\\":\\\"run_start\\\"}\"]}"
+              \"events\":[\"{\\\"event\\\":\\\"run_start\\\"}\"],\
+              \"last_email\":{\"sender\":\"sarah@northlightstudio.example\",\"subject\":\"Contract renewal\"},\
+              \"email_facts\":[{\"kind\":\"contact_name\",\"subject\":\"sarah@northlightstudio.example\",\"predicate\":\"display_name\",\"value\":\"Sarah Chen\"}],\
+              \"facts_total\":218,\"filings_total\":41,\
+              \"last_matter\":\"Halcyon rebrand\",\
+              \"matter_emails\":[\"Contract renewal\"],\
+              \"ask\":{\"qid\":\"Q05\",\"question\":\"When is the Halcyon deadline?\"}}"
         );
     }
 
@@ -523,6 +721,7 @@ mod tests {
         assert_eq!(initial.run_id, "run-1");
         assert_eq!(initial.scenario, "northlight-machine");
         assert_eq!(initial.owner, CardOwner::Terminal);
+        assert_eq!(initial.pid, Some(std::process::id()));
         assert_eq!(initial.repeats, 2);
         assert_eq!(initial.repeat, 1);
         assert_eq!(initial.phase, "starting");
@@ -569,6 +768,91 @@ mod tests {
         tokio::time::sleep(POLL_INTERVAL * 2).await;
         let after = read_card(&path).unwrap().alive_at_unix_ms;
         assert!(after > before, "alive_at {before} must advance to {after}");
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Pathological string values stay bounded on the writer side:
+    /// one huge model value must not push the card past the reader's
+    /// 1 MiB file gate and make the run invisible.
+    #[tokio::test]
+    async fn oversized_string_values_are_capped_in_the_written_card() {
+        let dir = fresh_dir("string-caps");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-caps", "s", CardOwner::Gui, 1).unwrap();
+        let path = card_path(&runs, "run-caps");
+        let huge = "x".repeat(2 * 1024 * 1024);
+        let handle = card.handle();
+        handle.set_progress(&huge, 1, 2, 1.0, None);
+        handle.set_pipeline_facts(
+            Some(LastEmailDoc {
+                sender: huge.clone(),
+                subject: huge.clone(),
+            }),
+            vec![FactTailDoc {
+                kind: huge.clone(),
+                subject: huge.clone(),
+                predicate: huge.clone(),
+                value: huge.clone(),
+            }],
+            1,
+            Some(huge.clone()),
+            vec![huge.clone()],
+            1,
+        );
+        handle.set_ask("Q05", &huge);
+        handle.push_event_line(&huge);
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+
+        let written = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            written <= 1024 * 1024,
+            "the card stays under the reader's file gate, got {written} bytes"
+        );
+        let parsed = read_card(&path).unwrap();
+        assert_eq!(parsed.phase.len(), MAX_STRING_BYTES);
+        assert_eq!(
+            parsed.last_email.as_ref().unwrap().sender.len(),
+            MAX_STRING_BYTES
+        );
+        assert_eq!(parsed.email_facts[0].value.len(), MAX_STRING_BYTES);
+        assert_eq!(
+            parsed.last_matter.as_deref().unwrap().len(),
+            MAX_STRING_BYTES
+        );
+        assert_eq!(parsed.matter_emails[0].len(), MAX_STRING_BYTES);
+        assert_eq!(
+            parsed.ask.as_ref().unwrap().question.len(),
+            MAX_STRING_BYTES
+        );
+        assert_eq!(parsed.events[0].len(), MAX_STRING_BYTES);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ask guard clears the marker on every exit, including the
+    /// early one: a failed ask must never leave the card asking
+    /// forever.
+    #[tokio::test]
+    async fn the_ask_guard_clears_the_marker_when_the_ask_loop_exits_early() {
+        let dir = fresh_dir("ask-guard");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-guard", "s", CardOwner::Gui, 1).unwrap();
+        let path = card_path(&runs, "run-guard");
+
+        async fn failing_ask_phase(card: &RunCard) -> Result<(), String> {
+            let _guard = AskGuard::arm(&card.handle());
+            card.handle().set_ask("Q05", "why?");
+            Err("ask failed".to_string())
+        }
+        failing_ask_phase(&card).await.unwrap_err();
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+
+        let parsed = read_card(&path).unwrap();
+        assert_eq!(
+            parsed.ask, None,
+            "a failed ask leaves no marker on the card"
+        );
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -695,6 +979,162 @@ mod tests {
         let stored = read_card(&card_path(&runs, "run-5")).unwrap();
         let expected: Vec<String> = (2..10).map(|index| format!("line-{index}")).collect();
         assert_eq!(stored.events, expected);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Cards written before the live-fact fields existed decode with
+    /// the additive defaults, so a reader watching an older card
+    /// never breaks. The pre-lens dual-tail keys drop silently.
+    #[test]
+    fn old_shape_card_decodes_with_default_live_facts() {
+        let old: RunCardDoc = serde_json::from_str(
+            r#"{"schema":"anymatter.eval.runcard","v":1,"run_id":"run-1",
+                "scenario":"s","owner":"gui","started_at_unix_ms":1,
+                "alive_at_unix_ms":2,"repeats":1,"repeat":1,
+                "phase":"extracting","done":0,"total":0,"rate_per_sec":0.0,
+                "eta_ms":null,"elapsed_ms":0,"events":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.last_email, None);
+        assert_eq!(old.last_matter, None);
+        assert!(old.email_facts.is_empty());
+        assert!(old.matter_emails.is_empty());
+        assert_eq!(old.facts_total, 0);
+        assert_eq!(old.filings_total, 0);
+        assert_eq!(old.ask, None);
+
+        let dual_tail: RunCardDoc = serde_json::from_str(
+            r#"{"schema":"anymatter.eval.runcard","v":1,"run_id":"run-1",
+                "scenario":"s","owner":"gui","started_at_unix_ms":1,
+                "alive_at_unix_ms":2,"repeats":1,"repeat":1,
+                "phase":"extracting","done":0,"total":0,"rate_per_sec":0.0,
+                "eta_ms":null,"elapsed_ms":0,"events":[],
+                "current_email":{"sender":"a@b.example","subject":"old"},
+                "current_matter":"Old matter",
+                "facts_tail":[{"kind":"k","subject":"s","predicate":"p","value":"v"}],
+                "matters_tail":["Old matter"]}"#,
+        )
+        .unwrap();
+        assert_eq!(dual_tail.last_email, None);
+        assert_eq!(dual_tail.last_matter, None);
+        assert!(dual_tail.email_facts.is_empty());
+        assert!(dual_tail.matter_emails.is_empty());
+    }
+
+    /// The writer caps the last email's facts at the newest sixteen
+    /// rows, oldest to newest.
+    #[tokio::test]
+    async fn email_facts_cap_at_the_newest_sixteen_rows() {
+        let dir = fresh_dir("email-facts");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-11", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-11");
+        let fact = |kind: String| FactTailDoc {
+            kind,
+            subject: "sarah@northlightstudio.example".to_string(),
+            predicate: "display_name".to_string(),
+            value: "Sarah Chen".to_string(),
+        };
+        card.handle().set_pipeline_facts(
+            None,
+            (0..35).map(|index| fact(format!("k{index}"))).collect(),
+            35,
+            None,
+            vec![],
+            0,
+        );
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.email_facts.len(), EMAIL_FACTS_CAP);
+        assert_eq!(
+            stored.email_facts[0].kind, "k19",
+            "the oldest kept row survives the cap"
+        );
+        assert_eq!(stored.email_facts[15].kind, "k34", "the newest row");
+        assert_eq!(stored.facts_total, 35);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The writer caps the last matter's subjects at the newest
+    /// thirty, in filing order.
+    #[tokio::test]
+    async fn matter_emails_cap_at_the_newest_thirty() {
+        let dir = fresh_dir("matter-emails");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-13", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-13");
+        let subjects: Vec<String> = (0..35).map(|index| format!("m{index}")).collect();
+        card.handle()
+            .set_pipeline_facts(None, vec![], 0, None, subjects, 35);
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.matter_emails.len(), MATTER_EMAILS_CAP);
+        assert_eq!(
+            stored.matter_emails[0], "m5",
+            "the oldest kept subject survives the cap"
+        );
+        assert_eq!(stored.matter_emails[29], "m34", "the newest subject");
+        assert_eq!(stored.filings_total, 35);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The poll mirror and the ask marker ride the card through the
+    /// heartbeat: a sample lands verbatim, and clearing the ask at
+    /// the end of the phase leaves the facts mirrored.
+    #[tokio::test]
+    async fn live_facts_and_the_ask_marker_flow_through_the_card() {
+        let dir = fresh_dir("live-facts");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-12", "s", CardOwner::Terminal, 1).unwrap();
+        let path = card_path(&runs, "run-12");
+        let email = LastEmailDoc {
+            sender: "sarah@northlightstudio.example".to_string(),
+            subject: "Contract renewal".to_string(),
+        };
+        let facts = vec![FactTailDoc {
+            kind: "contact_name".to_string(),
+            subject: "sarah@northlightstudio.example".to_string(),
+            predicate: "display_name".to_string(),
+            value: "Sarah Chen".to_string(),
+        }];
+        card.handle().set_pipeline_facts(
+            Some(email.clone()),
+            facts,
+            12,
+            Some("Halcyon rebrand".to_string()),
+            vec!["Contract renewal".to_string()],
+            3,
+        );
+        card.handle()
+            .set_ask("Q05", "When is the Halcyon deadline?");
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.last_email, Some(email));
+        assert_eq!(stored.last_matter.as_deref(), Some("Halcyon rebrand"));
+        assert_eq!(stored.facts_total, 12);
+        assert_eq!(stored.filings_total, 3);
+        assert_eq!(stored.email_facts.len(), 1);
+        assert_eq!(stored.matter_emails, vec!["Contract renewal"]);
+        assert_eq!(
+            stored.ask,
+            Some(RunCardAsk {
+                qid: "Q05".to_string(),
+                question: "When is the Halcyon deadline?".to_string(),
+            })
+        );
+
+        card.handle().clear_ask();
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+        let stored = read_card(&path).unwrap();
+        assert_eq!(stored.ask, None, "the ask marker clears");
+        assert_eq!(
+            stored.last_matter.as_deref(),
+            Some("Halcyon rebrand"),
+            "the mirrored facts survive the ask clear"
+        );
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }

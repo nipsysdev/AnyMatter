@@ -36,6 +36,14 @@ const MAX_CARD_FILE_BYTES: u64 = 1024 * 1024;
 /// Event-tail entries kept per card, matching the engine's own tail.
 const EVENT_TAIL_LEN: usize = 8;
 
+/// Rows kept for the last completed email's facts, matching the
+/// engine's own cap.
+const EMAIL_FACTS_CAP: usize = 16;
+
+/// Subjects kept for the matter last filed into, matching the
+/// engine's own cap.
+const MATTER_EMAILS_CAP: usize = 30;
+
 /// Upper bound for any single string a card carries.
 const MAX_STRING_BYTES: usize = 4 * 1024;
 
@@ -52,6 +60,29 @@ pub const OWNED_ENDED_EVENT: &str = "runs://owned-ended";
 const STALE_AFTER_MS: u64 = STALE_AFTER.as_millis() as u64;
 const SWEEP_AFTER_MS: u64 = SWEEP_AFTER.as_millis() as u64;
 
+/// The last email whose extraction completed.
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+pub struct CardEmail {
+    pub sender: String,
+    pub subject: String,
+}
+
+/// One extracted fact row of the bounded facts tail.
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+pub struct CardFact {
+    pub kind: String,
+    pub subject: String,
+    pub predicate: String,
+    pub value: String,
+}
+
+/// The question the run is currently answering.
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+pub struct CardAsk {
+    pub qid: String,
+    pub question: String,
+}
+
 /// One live run card, exactly the engine's envelope plus the derived
 /// `dead` verdict (never read from the file).
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +93,10 @@ pub struct RunCard {
     pub run_id: String,
     pub scenario: String,
     pub owner: String,
+    /// The engine's process id (the process-group id of a GUI-spawned
+    /// run); the only handle a later app instance has to an orphaned
+    /// run. Absent on cards written before this field existed.
+    pub pid: Option<u32>,
     pub started_at_unix_ms: u64,
     pub alive_at_unix_ms: u64,
     pub repeats: u64,
@@ -73,6 +108,17 @@ pub struct RunCard {
     pub eta_ms: Option<u64>,
     pub elapsed_ms: u64,
     pub events: Vec<String>,
+    /// The last completed email and its facts, the matter last filed
+    /// into and the subjects it received, plus the run-long counters
+    /// the webview renders as its count badges. Absent on cards
+    /// written before the fields existed.
+    pub last_email: Option<CardEmail>,
+    pub email_facts: Vec<CardFact>,
+    pub facts_total: u64,
+    pub filings_total: u64,
+    pub last_matter: Option<String>,
+    pub matter_emails: Vec<String>,
+    pub ask: Option<CardAsk>,
     #[serde(skip_deserializing)]
     pub dead: bool,
 }
@@ -96,6 +142,12 @@ pub fn state_dir() -> PathBuf {
 
 pub fn runs_dir() -> PathBuf {
     state_dir().join("runs")
+}
+
+/// Where a run's card lives: `<runs_dir>/<run_id>.json`, matching the
+/// engine's own layout.
+pub fn card_path(dir: &Path, run_id: &str) -> PathBuf {
+    dir.join(format!("{run_id}.json"))
 }
 
 /// Milliseconds since the Unix epoch.
@@ -136,12 +188,40 @@ fn bound_card_size(mut card: RunCard) -> RunCard {
     ] {
         cap_string(field);
     }
+    if let Some(email) = &mut card.last_email {
+        cap_string(&mut email.sender);
+        cap_string(&mut email.subject);
+    }
+    if let Some(matter) = &mut card.last_matter {
+        cap_string(matter);
+    }
+    if let Some(ask) = &mut card.ask {
+        cap_string(&mut ask.qid);
+        cap_string(&mut ask.question);
+    }
     if card.events.len() > EVENT_TAIL_LEN {
         let excess = card.events.len() - EVENT_TAIL_LEN;
         card.events.drain(..excess);
     }
     for event in &mut card.events {
         cap_string(event);
+    }
+    if card.email_facts.len() > EMAIL_FACTS_CAP {
+        let excess = card.email_facts.len() - EMAIL_FACTS_CAP;
+        card.email_facts.drain(..excess);
+    }
+    for fact in &mut card.email_facts {
+        cap_string(&mut fact.kind);
+        cap_string(&mut fact.subject);
+        cap_string(&mut fact.predicate);
+        cap_string(&mut fact.value);
+    }
+    if card.matter_emails.len() > MATTER_EMAILS_CAP {
+        let excess = card.matter_emails.len() - MATTER_EMAILS_CAP;
+        card.matter_emails.drain(..excess);
+    }
+    for matter in &mut card.matter_emails {
+        cap_string(matter);
     }
     card
 }

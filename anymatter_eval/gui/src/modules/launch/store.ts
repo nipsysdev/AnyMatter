@@ -16,7 +16,6 @@ export type LaunchState =
 export const $launchData = atom<LaunchState>({ status: "loading" });
 
 export async function loadLaunch() {
-  $launchData.set({ status: "loading" });
   try {
     const [scenarios, runs] = await Promise.all([readScenarios(), readRuns()]);
     $launchData.set({ status: "ready", scenarios, runs });

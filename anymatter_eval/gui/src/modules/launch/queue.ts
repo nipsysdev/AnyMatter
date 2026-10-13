@@ -34,7 +34,10 @@ export function startQueue(scenarios: string[]) {
 export function stopQueue() {
   const { done } = $launchQueue.get();
   $launchQueue.set({ remaining: [], done });
-  void stopRun();
+  // Fire-and-forget by design: an IPC failure here must not reject
+  // unhandled (it would crash the webview) — the stop outcome the
+  // user sees comes from the stop button's own backend call.
+  stopRun().catch(() => undefined);
 }
 
 // One scenario at a time: pop it, wait for the engine's terminal

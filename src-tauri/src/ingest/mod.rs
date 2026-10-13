@@ -395,7 +395,7 @@ where
     L: FnMut(&ExtractionInput, Option<&str>) -> Result<LlmOk, LlmCallError>,
 {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        extraction_tick(store, model, &mut llm, telemetry, now_unix_ms)
+        extraction_tick(store, model, &mut llm, telemetry, now_unix_ms, &mut ())
     })) {
         Ok(Ok(outcome)) => Ok(outcome),
         Ok(Err(_)) => Err(ExtractionTickFailure::Store),

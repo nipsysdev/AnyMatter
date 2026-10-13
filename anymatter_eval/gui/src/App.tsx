@@ -45,6 +45,7 @@ import {
   $liveRun,
   type LiveRunState,
 } from "./modules/runs/live";
+import { nowLine } from "./modules/runs/nowLine";
 import { $refreshing, refreshAllData } from "./modules/data/refresh";
 
 const NAV: { label: string; icon: typeof LayoutDashboard; page: Page }[] = [
@@ -76,6 +77,35 @@ export default function App() {
 
   const [closeAsk, setCloseAsk] = useState(false);
   const [stopAsk, setStopAsk] = useState(false);
+  // A stop that reports nothing stopped or fails outright must not
+  // vanish silently — the message stands by the Stop button until the
+  // next attempt or a short timeout.
+  const [stopFailure, setStopFailure] = useState<string | null>(null);
+
+  const requestStop = () => {
+    stopQueue();
+    // Backend-direct: after a webview reload the store reads idle
+    // while the engine still runs — the store must not gate the stop.
+    void invoke<boolean>("run_stop")
+      .then((stopped) => {
+        setStopFailure(
+          stopped ? null : "Nothing was stopped — the run may have just ended.",
+        );
+      })
+      .catch(() => {
+        setStopFailure("Stop failed — try again.");
+      });
+  };
+
+  useEffect(() => {
+    if (stopFailure === null) return;
+    const timer = setTimeout(() => {
+      setStopFailure(null);
+    }, 5000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [stopFailure]);
 
   // Rust blocks a window close while a run is live and pings this
   // event instead; the user decides between stopping or staying open.
@@ -169,13 +199,14 @@ export default function App() {
             <RunControl
               live={live}
               queueActive={queueActive}
+              stopFailure={stopFailure}
               onStop={() => {
                 setStopAsk(true);
               }}
             />
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-6">
+        <main className="flex flex-1 flex-col overflow-auto p-6">
           {page.kind === "dashboard" && <Dashboard />}
           {page.kind === "runs" && <RunsList />}
           {page.kind === "run" && <RunDetail />}
@@ -211,11 +242,7 @@ export default function App() {
             <AlertDialogAction
               onClick={() => {
                 setStopAsk(false);
-                stopQueue();
-                // Backend-direct: after a webview reload the store
-                // reads idle while the engine still runs — the store
-                // must not gate the stop.
-                void invoke("run_stop").catch(() => undefined);
+                requestStop();
               }}
             >
               Stop run
@@ -248,8 +275,7 @@ export default function App() {
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                stopQueue();
-                void invoke("run_stop").catch(() => undefined);
+                requestStop();
               }}
             >
               Stop and close
@@ -264,19 +290,31 @@ export default function App() {
 /// The always-visible run section: quiet when idle (a start shortcut
 /// into the launch page), live card status while any run is going —
 /// this app's own run first, otherwise an externally started one,
-/// which is watch-only. A pending spawn shows as starting.
+/// which is watch-only. A pending spawn shows as starting. On the
+/// Launch page the full live card is on screen, so the strip stands
+/// down rather than print every one of its facts twice.
 function RunControl({
   live,
   queueActive,
+  stopFailure,
   onStop,
 }: {
   readonly live: LiveRunState;
   readonly queueActive: boolean;
+  readonly stopFailure: string | null;
   readonly onStop: () => void;
 }) {
+  const page = useStore($page);
   const shown = displayCard(live);
+  if (
+    page.kind === "launch" &&
+    (shown !== null || live.pendingStart !== null || queueActive)
+  ) {
+    return null;
+  }
   if (shown !== null) {
     const { kind, card } = shown;
+    const line = nowLine(card);
     return (
       <div className="flex items-center gap-3 text-xs text-neutral-500">
         <span className="max-w-52 truncate font-medium text-neutral-700 dark:text-neutral-300">
@@ -288,7 +326,17 @@ function RunControl({
           {card.phase}
           {card.total > 0 && ` · ${String(card.done)}/${String(card.total)}`}
         </span>
+        {line !== null && (
+          <span className="max-w-56 truncate">
+            {`${line.verb} · ${line.text}`}
+          </span>
+        )}
         <OwnerPill card={card} />
+        {stopFailure !== null && (
+          <span role="status" className="text-red-600 dark:text-red-400">
+            {stopFailure}
+          </span>
+        )}
         {kind === "owned" && (
           <Button size="sm" variant="destructive" onClick={onStop}>
             Stop run
@@ -301,6 +349,11 @@ function RunControl({
     return (
       <div className="flex items-center gap-3 text-xs text-neutral-500">
         <span>Starting {live.pendingStart ?? "queue"}…</span>
+        {stopFailure !== null && (
+          <span role="status" className="text-red-600 dark:text-red-400">
+            {stopFailure}
+          </span>
+        )}
         <Button size="sm" variant="destructive" onClick={onStop}>
           Stop run
         </Button>

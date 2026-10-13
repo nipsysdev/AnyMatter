@@ -15,7 +15,6 @@ export type CompareRunsState =
 export const $compareRuns = atom<CompareRunsState>({ status: "loading" });
 
 export async function loadCompareRuns() {
-  $compareRuns.set({ status: "loading" });
   try {
     const runs = await readRuns();
     $compareRuns.set({ status: "ready", runs });

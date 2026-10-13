@@ -28,7 +28,6 @@ export type FlakyState =
 export const $flaky = atom<FlakyState>({ status: "loading" });
 
 export async function loadFlaky() {
-  $flaky.set({ status: "loading" });
   try {
     const runs = await readRuns();
     const newest = runs.runs[0];
