@@ -819,13 +819,44 @@ describe("Launch", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("marks a dead card as an abrupt end once nothing is live", async () => {
+  it("never announces a ghost card that was already dead at first sight", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    const ghostAt = new Date(1_760_123_456_789);
+    const ghost = foreignCard({
+      run_id: "ghost-1",
+      dead: true,
+      alive_at_unix_ms: ghostAt.getTime(),
+    });
+    act(() => {
+      ingestCards([foreignCard(), ghost]);
+    });
+
+    // The healthy run finishes cleanly and deletes its own card; the
+    // ghost the watcher never saw alive must not step in as its end.
+    act(() => {
+      ingestCards([ghost]);
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText(/ended abruptly/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/heartbeats lost/)).not.toBeInTheDocument();
+  });
+
+  it("marks a card the watcher saw alive as an abrupt end once nothing is live", async () => {
     mockEngine();
     render(<Launch />);
     await screen.findByText("Northlight Machine");
 
     const at = new Date(1_760_123_456_789);
     const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    act(() => {
+      ingestCards([foreignCard({ alive_at_unix_ms: at.getTime() })]);
+    });
     act(() => {
       ingestCards([foreignCard({ dead: true, alive_at_unix_ms: at.getTime() })]);
     });
@@ -849,6 +880,9 @@ describe("Launch", () => {
     await screen.findByText("Northlight Machine");
 
     act(() => {
+      ingestCards([card()]);
+    });
+    act(() => {
       ingestCards([card({ dead: true })]);
     });
 
@@ -867,6 +901,9 @@ describe("Launch", () => {
     render(<Launch />);
     await screen.findByText("Northlight Machine");
 
+    act(() => {
+      ingestCards([card()]);
+    });
     act(() => {
       ingestCards([card({ dead: true })]);
     });
