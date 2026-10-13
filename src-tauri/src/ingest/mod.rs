@@ -563,7 +563,7 @@ fn spawn_filing_backfill(app: AppHandle) {
                     FilingOutcome::TransportTerminal | FilingOutcome::Retryable => {
                         transport_streak + 1
                     }
-                    FilingOutcome::Idle => transport_streak,
+                    FilingOutcome::Idle { .. } => transport_streak,
                 };
                 if filing_backfill_should_halt(transport_streak) {
                     eprintln!("[anymatter:filing] backfill halted (reason=transport-streak)");

@@ -69,6 +69,10 @@ const JOIN_GRACE: Duration = Duration::from_secs(5);
 /// interval also bounds what a downstream 64KiB stderr ring buffer
 /// must absorb.
 const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
+/// How often the filing drain may repeat the stall heartbeat while
+/// a tick idles with claimable work left — a wedge becomes visible
+/// within one interval instead of staying silent.
+const FILING_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 /// Completed items before an ETA is shown: the rate over the first
 /// few items is noise, and a wrong ETA is worse than none.
 const ETA_WARMUP_DONE: u64 = 5;
@@ -461,6 +465,17 @@ fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
     }
 }
 
+/// The exact stderr line for one filing-stall heartbeat: counts,
+/// elapsed clock digits, and the wedged conversation's internal id —
+/// never message-derived text. Pure so tests can assert the text
+/// without capturing stderr.
+fn stall_line_text(pending: u64, idle_for: Duration, conversation: i64) -> String {
+    format!(
+        "[anymatter:cli] pipeline filing stalled: pending={pending} idle={} conversation={conversation}",
+        clock_elapsed(idle_for.as_millis() as u64)
+    )
+}
+
 /// Per-phase stderr progress lines plus the shared run state
 /// snapshots read: at most one line per [`PROGRESS_LINE_INTERVAL`],
 /// counts first, then rate, elapsed, and warm-up-gated ETA. Nothing
@@ -473,6 +488,10 @@ type LineSink = Box<dyn FnMut(&str) + Send>;
 struct PhaseReporter {
     run: Arc<Mutex<Option<PhaseRun>>>,
     last_line: Option<Instant>,
+    /// Throttle window for the filing-stall heartbeat; defaults to
+    /// [`FILING_HEARTBEAT_INTERVAL`], shortened by tests.
+    stall_interval: Duration,
+    last_stall_line: Option<Instant>,
     sink: LineSink,
 }
 
@@ -481,6 +500,8 @@ impl PhaseReporter {
         Self {
             run,
             last_line: None,
+            stall_interval: FILING_HEARTBEAT_INTERVAL,
+            last_stall_line: None,
             sink: Box::new(|line| eprintln!("{line}")),
         }
     }
@@ -497,6 +518,7 @@ impl PhaseReporter {
             excluded: Duration::ZERO,
         });
         self.last_line = None;
+        self.last_stall_line = None;
     }
 
     /// One settled extraction item: bump the per-run counter and
@@ -563,6 +585,21 @@ impl PhaseReporter {
         }
         self.last_line = Some(now);
         true
+    }
+
+    /// A filing tick idled with claimable work left: maybe print the
+    /// stall heartbeat naming the wedged conversation. The throttle
+    /// is its own clock, separate from the progress lines.
+    fn stalled(&mut self, pending: u64, idle_for: Duration, conversation: i64) {
+        let now = Instant::now();
+        if self
+            .last_stall_line
+            .is_some_and(|last| now.duration_since(last) < self.stall_interval)
+        {
+            return;
+        }
+        self.last_stall_line = Some(now);
+        (self.sink)(&stall_line_text(pending, idle_for, conversation));
     }
 }
 
@@ -1072,6 +1109,10 @@ fn drain_filing(
     // Filing rows written at or after this instant are this run's
     // filings; older rows belong to earlier runs over the same store.
     let run_started_ms = now_unix_ms();
+    // When the wedge clock started: the first deferred tick with
+    // claimable work left, cleared by any tick that decides or
+    // progresses.
+    let mut idle_since: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         if ask_priority_blocks(ask_door) {
             report.paused();
@@ -1145,13 +1186,20 @@ fn drain_filing(
             | FilingOutcome::TerminalLength
             | FilingOutcome::TerminalParse => transport_streak = 0,
             FilingOutcome::TransportTerminal | FilingOutcome::Retryable => transport_streak += 1,
-            FilingOutcome::Idle => {
+            FilingOutcome::Idle { deferred } => {
                 // Idle covers "nothing claimable" AND "claimable but
                 // deferred": the drain is done only when no claimable
                 // work remains. A deferred conversation sleeps here
                 // and is re-claimed once extraction settles it.
                 if let Some(counts) = filing_counts(store) {
                     if counts.pending > 0 {
+                        // The wedged conversation names itself in the
+                        // throttled heartbeat; the clock keeps running
+                        // through ask pauses by design.
+                        if let Some(conversation) = deferred {
+                            let since = idle_since.get_or_insert_with(Instant::now);
+                            report.stalled(counts.pending, since.elapsed(), conversation);
+                        }
                         thread::sleep(FILING_DEFER_PAUSE);
                         continue;
                     }
@@ -1179,6 +1227,9 @@ fn drain_filing(
                 return true;
             }
         }
+        // Any non-defer tick ended the wedge: the next defer starts
+        // its clock fresh.
+        idle_since = None;
         refresh_filing_counts(store, state);
         if transport_streak >= TRANSPORT_STREAK_LIMIT {
             let mut g = state.lock().unwrap();
@@ -2834,6 +2885,276 @@ mod tests {
             "a due line against a failed read emits nothing"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Spawns the filing drain over a one-message store whose
+    /// extraction stays undecided: every tick defers, pending stays
+    /// 1, and the drain wedges until stopped — the filing model must
+    /// never be reached. Returns the stop flag, the collected sink
+    /// lines, and the worker handle.
+    fn spawn_stalling_drain(
+        store: &Arc<Store>,
+        door: Option<FrontDoor>,
+        stall_interval: Duration,
+    ) -> (
+        Arc<AtomicBool>,
+        Arc<Mutex<Vec<String>>>,
+        thread::JoinHandle<()>,
+    ) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let state = Arc::new(Mutex::new(PipelineState {
+            running: true,
+            ..PipelineState::default()
+        }));
+        let mut report = PhaseReporter::new(Arc::new(Mutex::new(None)));
+        report.stall_interval = stall_interval;
+        let recording = Arc::clone(&lines);
+        report.sink = Box::new(move |line| recording.lock().unwrap().push(line.to_string()));
+        let mut filing_llm: Box<PipelineFilingLlm> =
+            Box::new(|_: &FilingRequest| -> Result<String, LlmCallError> {
+                panic!("a deferred conversation must never reach the model")
+            });
+        let embedder = injected_fake();
+        let stop_flag = Arc::clone(&stop);
+        let store = Arc::clone(store);
+        let worker = thread::spawn(move || {
+            drain_filing(
+                &store,
+                &state,
+                &stop_flag,
+                Some("test-model"),
+                &mut filing_llm,
+                embedder,
+                door.as_ref(),
+                &mut report,
+            );
+        });
+        (stop, lines, worker)
+    }
+
+    /// A conversation whose extraction stays undecidable wedges the
+    /// drain on Idle-with-pending ticks: the heartbeat names the
+    /// wedged conversation on the first such tick, and the throttle
+    /// hides the per-tick repeats behind the interval.
+    #[test]
+    fn filing_wedge_heartbeat_names_the_conversation_and_throttles() {
+        let (store, dir) = crafted_arc("pipeline-filing-stall-wedge");
+        ready_row(
+            &store,
+            1,
+            101,
+            "Hello,\n\nA body extraction has not decided.",
+        );
+        let (stop, lines, worker) = spawn_stalling_drain(&store, None, Duration::from_secs(2));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lines.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "no stall heartbeat within 5s of the wedge"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let first = lines.lock().unwrap()[0].clone();
+        assert!(first.contains("pipeline filing stalled"), "{first}");
+        assert!(first.contains("pending=1"), "{first}");
+        assert!(first.contains("conversation=-101"), "{first}");
+        assert!(first.contains("idle=0:00"), "{first}");
+        // Ticks keep repeating every FILING_DEFER_PAUSE; the 2s
+        // throttle must swallow them all.
+        thread::sleep(Duration::from_millis(1_200));
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            1,
+            "the throttle must hide the per-tick repeats: {:?}",
+            *lines.lock().unwrap()
+        );
+        stop.store(true, Ordering::Release);
+        worker.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// While a cross-process ask holds the lock the drain sits in
+    /// the ask-pause branch — no tick runs and the heartbeat stays
+    /// silent; releasing the ask lets the wedge tick and speak.
+    #[test]
+    fn ask_pause_holds_the_filing_stall_heartbeat() {
+        use crate::mlx::priority::AskPriorityGuard;
+
+        let (store, dir) = crafted_arc("pipeline-filing-stall-ask-pause");
+        ready_row(
+            &store,
+            1,
+            101,
+            "Hello,\n\nA body extraction has not decided.",
+        );
+        let door_dir = crate::store::testutil::scratch("pipeline-filing-stall-ask-door");
+        let door = FrontDoor {
+            port: 0,
+            state_dir: door_dir.clone(),
+        };
+        let guard = AskPriorityGuard::acquire_responsive(&door, None).expect("ask lock acquired");
+        let (stop, lines, worker) =
+            spawn_stalling_drain(&store, Some(door.clone()), Duration::ZERO);
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 3);
+        assert!(
+            lines.lock().unwrap().is_empty(),
+            "no stall line while the ask holds the lock: {:?}",
+            *lines.lock().unwrap()
+        );
+        drop(guard);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lines.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "no stall heartbeat after the ask released"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Release);
+        worker.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&door_dir).unwrap();
+    }
+
+    /// While another background call holds the busy lock the drain
+    /// takes the busy-claim skip branch — no tick runs and the
+    /// heartbeat stays silent; releasing the claim lets the wedge
+    /// tick and speak.
+    #[test]
+    fn busy_claim_skip_holds_the_filing_stall_heartbeat() {
+        let (store, dir) = crafted_arc("pipeline-filing-stall-busy");
+        ready_row(
+            &store,
+            1,
+            101,
+            "Hello,\n\nA body extraction has not decided.",
+        );
+        let door_dir = crate::store::testutil::scratch("pipeline-filing-stall-busy-door");
+        let door = FrontDoor {
+            port: 0,
+            state_dir: door_dir.clone(),
+        };
+        let claim = BusyClaim::try_claim(&door).expect("busy lock claimed");
+        let (stop, lines, worker) =
+            spawn_stalling_drain(&store, Some(door.clone()), Duration::ZERO);
+        thread::sleep(ASK_PRIORITY_SKIP_PAUSE * 3);
+        assert_eq!(
+            crate::mlx::priority::busy_probe_degrades(&door),
+            0,
+            "the test's busy hold must be a real lock, not a degrade"
+        );
+        assert!(
+            lines.lock().unwrap().is_empty(),
+            "no stall line while the busy claim is held: {:?}",
+            *lines.lock().unwrap()
+        );
+        drop(claim);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lines.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "no stall heartbeat after the busy claim released"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Release);
+        worker.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&door_dir).unwrap();
+    }
+
+    /// A drain that files to completion never prints a stall line,
+    /// even with the heartbeat interval shortened to zero.
+    #[test]
+    fn healthy_filing_drain_never_prints_a_stall_line() {
+        let (store, dir) = crafted_arc("pipeline-filing-stall-healthy");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        // Extraction settled before filing claims, matching the real
+        // drain order.
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO message_extractions
+                         (message_id, state, extraction_version, created_at_unix_ms, updated_at_unix_ms)
+                     VALUES (101, 'extracted', 1, 1, 1)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let state = Arc::new(Mutex::new(PipelineState {
+            running: true,
+            ..PipelineState::default()
+        }));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recording = Arc::clone(&lines);
+        let mut report = PhaseReporter::new(Arc::new(Mutex::new(None)));
+        report.stall_interval = Duration::ZERO;
+        report.sink = Box::new(move |line| recording.lock().unwrap().push(line.to_string()));
+        let mut filing_llm = filing_fake();
+        let ok = drain_filing(
+            &store,
+            &state,
+            &AtomicBool::new(false),
+            Some("test-model"),
+            &mut filing_llm,
+            injected_fake(),
+            None,
+            &mut report,
+        );
+        assert!(ok, "a healthy drain reports idle");
+        assert_eq!(filing_counts(&store).unwrap().pending, 0);
+        assert!(
+            !lines
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("pipeline filing stalled")),
+            "a healthy drain never stalls: {:?}",
+            *lines.lock().unwrap()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn stall_line_text_renders_pending_idle_and_conversation() {
+        assert_eq!(
+            stall_line_text(3, Duration::from_millis(65_000), -501),
+            "[anymatter:cli] pipeline filing stalled: pending=3 idle=1:05 conversation=-501"
+        );
+        assert_eq!(
+            stall_line_text(1, Duration::from_millis(999), 7),
+            "[anymatter:cli] pipeline filing stalled: pending=1 idle=0:00 conversation=7"
+        );
+    }
+
+    /// The heartbeat's throttle is its own clock: inside the
+    /// interval it is silent, a zero interval is always due, and the
+    /// line carries the pending count and the conversation id.
+    #[test]
+    fn stall_heartbeat_throttles_to_one_per_interval() {
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recording = Arc::clone(&lines);
+        let mut report = PhaseReporter::new(Arc::new(Mutex::new(None)));
+        report.stall_interval = Duration::from_secs(3_600);
+        report.sink = Box::new(move |line| recording.lock().unwrap().push(line.to_string()));
+        report.stalled(2, Duration::from_secs(5), 42);
+        report.stalled(2, Duration::from_secs(6), 42);
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            1,
+            "inside the interval the heartbeat is silent"
+        );
+        report.stall_interval = Duration::ZERO;
+        report.stalled(2, Duration::from_secs(7), 42);
+        assert_eq!(
+            lines.lock().unwrap().len(),
+            2,
+            "a zero interval is always due"
+        );
+        assert!(lines.lock().unwrap()[0].contains("pending=2"));
+        assert!(lines.lock().unwrap()[0].contains("conversation=42"));
     }
 
     /// The serde names and the stderr-line names are the same

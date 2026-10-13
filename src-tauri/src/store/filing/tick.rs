@@ -124,7 +124,12 @@ pub(crate) enum FilingOutcome {
     TerminalParse,
     TransportTerminal,
     Retryable,
-    Idle,
+    Idle {
+        /// The conversation this tick deferred, when the idle is a
+        /// deferral; every other idle source carries none. The
+        /// drain's stall heartbeat names it.
+        deferred: Option<i64>,
+    },
 }
 
 /// The conversation the claim picked: its scheduler key plus the
@@ -167,14 +172,14 @@ pub(crate) fn filing_tick(
     now_unix_ms: u64,
 ) -> Result<FilingOutcome, SyncError> {
     if store.ensure_open(now_unix_ms).is_err() {
-        return Ok(FilingOutcome::Idle);
+        return Ok(FilingOutcome::Idle { deferred: None });
     }
     if yield_flag() {
-        return Ok(FilingOutcome::Idle);
+        return Ok(FilingOutcome::Idle { deferred: None });
     }
     let claimed = match store.with_conn(claim) {
         Some(Ok(Some(claimed))) => claimed,
-        Some(Ok(None)) | None => return Ok(FilingOutcome::Idle),
+        Some(Ok(None)) | None => return Ok(FilingOutcome::Idle { deferred: None }),
         Some(Err(e)) => return Err(e),
     };
 
@@ -702,7 +707,7 @@ fn write_filed(
     }) {
         // The store closed mid-tick: the closure never ran, nothing
         // landed, and the conversation stays claimable.
-        None => return Ok(FilingOutcome::Idle),
+        None => return Ok(FilingOutcome::Idle { deferred: None }),
         Some(result) => result?,
     };
 
@@ -922,7 +927,9 @@ fn handle_defer(
         eprintln!("{}", defer_stamp_line(claimed.message_ids.len()));
         Ok(FilingOutcome::TransportTerminal)
     } else {
-        Ok(FilingOutcome::Idle)
+        Ok(FilingOutcome::Idle {
+            deferred: Some(claimed.conversation_id),
+        })
     }
 }
 
@@ -1219,7 +1226,7 @@ mod tests {
         assert_eq!(matter_rows(&store), 0, "no matter was minted");
         assert_eq!(
             tick_with(&store, &mut |_| Ok(none_payload())),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: None },
             "a tags_only decision is decided, never re-claimed"
         );
         drop(store);
@@ -1402,7 +1409,7 @@ mod tests {
         extraction_undecided(&store, 1_000);
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: Some(7) },
             "undecided extraction defers instead of leaning human"
         );
         let rows: i64 = store
@@ -1448,7 +1455,7 @@ mod tests {
         extraction_undecided(&store, 1_000);
         assert_eq!(
             tick_with(&store, &mut |_| Ok(none_payload())),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: Some(7) },
             "the sniff-machine direction defers as well"
         );
         seed_sender_class(&store, 1_000, "person");
@@ -1487,7 +1494,7 @@ mod tests {
         extraction_undecided(&store, 1_000);
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("Vendor invoice"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: Some(7) }
         );
         let counts = filing_counts(&store).unwrap();
         assert_eq!(counts.pending, 1, "the deferral stays claimable");
@@ -1528,7 +1535,7 @@ mod tests {
         };
         assert_eq!(
             outcome,
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: Some(7) },
             "an internal error defers instead of filing"
         );
         assert_eq!(calls, 0, "an internal error never reaches the model");
@@ -1651,7 +1658,7 @@ mod tests {
             tick_with(&store, &mut |_| panic!(
                 "a young defer must not reach the model"
             )),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: Some(7) }
         );
         extraction_done(&store, 1_000);
         assert!(matches!(
@@ -1677,7 +1684,7 @@ mod tests {
             tick_with(&store, &mut |_| panic!(
                 "a fresh defer must not reach the model"
             )),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: Some(8) }
         );
         assert_eq!(
             state_value(&store, &defer_since_key(8)),
@@ -1707,7 +1714,7 @@ mod tests {
             tick_with(&store, &mut |_| panic!(
                 "a fresh defer must not reach the model"
             )),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: Some(7) }
         );
         assert_eq!(
             state_value(&store, &defer_since_key(7)),
@@ -1718,7 +1725,7 @@ mod tests {
             tick_with(&store, &mut |_| panic!(
                 "a young defer must not reach the model"
             )),
-            FilingOutcome::Idle,
+            FilingOutcome::Idle { deferred: Some(7) },
             "a defer inside the budget defers again, no stamp"
         );
         assert_eq!(state_value(&store, &defer_since_key(7)), Some(5_000));
@@ -1805,7 +1812,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| panic!("stamped rows are never re-claimed")),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2415,7 +2422,7 @@ mod tests {
         let outcome = tick_with(&store, &mut |_| {
             panic!("terminal rows are never re-claimed")
         });
-        assert_eq!(outcome, FilingOutcome::Idle);
+        assert_eq!(outcome, FilingOutcome::Idle { deferred: None });
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2469,7 +2476,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("x"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2496,7 +2503,7 @@ mod tests {
             5_000,
         )
         .unwrap();
-        assert_eq!(outcome, FilingOutcome::Idle);
+        assert_eq!(outcome, FilingOutcome::Idle { deferred: None });
         assert_eq!(
             state_value(&store, FILING_ANCHOR_MS_KEY),
             None,
@@ -2606,7 +2613,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("m7"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2685,7 +2692,10 @@ mod tests {
             Some(-501),
             "the singleton files under its negative key"
         );
-        assert_eq!(tick_with(&store, &mut llm), FilingOutcome::Idle);
+        assert_eq!(
+            tick_with(&store, &mut llm),
+            FilingOutcome::Idle { deferred: None }
+        );
 
         let conversations: Vec<i64> = store
             .with_conn(|conn| {
@@ -2916,7 +2926,7 @@ mod tests {
         );
         assert_eq!(
             tick_with(&store, &mut |_| Ok(create_payload("x"))),
-            FilingOutcome::Idle
+            FilingOutcome::Idle { deferred: None }
         );
 
         let snapshot = |store: &Store| {
