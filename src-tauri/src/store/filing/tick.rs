@@ -291,11 +291,10 @@ pub(crate) fn filing_tick_with_budget(
 const BODY_READY_SQL: &str = "m.deleted = 0 AND m.body_state = 'ready'";
 
 /// The backlog classifier's settleability predicate: the body states
-/// body sync still owns — 'ready', or 'pending' while a first sync's
-/// insert batches are still draining — so an undecided extraction row
-/// on either state may settle any tick. Only 'unavailable',
-/// 'skipped_deleted', and unknown values are non-settleable and age
-/// to the defer stamp.
+/// body sync still owns — 'ready' once synced, 'pending' until sync
+/// settles the row — so an undecided extraction row on either state
+/// may settle any tick. Only 'unavailable', 'skipped_deleted', and
+/// unknown values are non-settleable and age to the defer stamp.
 const BODY_SETTLEABLE_SQL: &str = "m.deleted = 0 AND m.body_state IN ('ready', 'pending')";
 
 /// The claim transaction: anchor init, claimable-set scan, scheduler
@@ -1080,13 +1079,13 @@ fn handle_defer(
     now_unix_ms: u64,
 ) -> Result<FilingOutcome, SyncError> {
     if matches!(cause, DeferCause::Backlog) {
-        store
+        let refreshed = store
             .with_conn(|conn| {
                 refresh_defer_since(conn, claimed.conversation_id, now_unix_ms as i64)
             })
             .transpose()?;
         return Ok(FilingOutcome::Idle {
-            deferred: Some(claimed.conversation_id),
+            deferred: refreshed.map(|_| claimed.conversation_id),
         });
     }
     let now_ms = now_unix_ms as i64;
