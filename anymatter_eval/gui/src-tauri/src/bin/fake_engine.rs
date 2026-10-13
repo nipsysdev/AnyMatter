@@ -33,13 +33,26 @@ fn emit_forever() -> ! {
 }
 
 fn main() {
-    let mode = std::env::args().nth(1).unwrap_or_default();
+    // "own-group" prefixes any mode: the fake adopts a fresh process
+    // group (the shape spawn_run gives the real engine) before
+    // running the requested mode.
+    let mut args = std::env::args().skip(1);
+    let first = args.next().unwrap_or_default();
+    let (own_group, mode) = if first == "own-group" {
+        (true, args.next().unwrap_or_default())
+    } else {
+        (false, first)
+    };
+    let rest: Vec<String> = args.collect();
+    if own_group {
+        // SAFETY: moves this process into a fresh process group it
+        // leads; no other group is touched.
+        unsafe { libc::setpgid(0, 0) };
+    }
+    let arg1 = || rest.first().cloned().unwrap_or_default();
     match mode.as_str() {
         "emit" => {
-            let count: usize = std::env::args()
-                .nth(2)
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(1);
+            let count: usize = arg1().parse().unwrap_or(1);
             for _ in 0..count {
                 emit(
                     "{\"event\":\"progress\",\"schema_version\":1,\"repeat\":0,\"repeats\":3,\
@@ -58,7 +71,7 @@ fn main() {
             std::process::exit(1);
         }
         "echo" => {
-            let payload = std::env::args().nth(2).unwrap_or_default();
+            let payload = arg1();
             emit(&payload);
         }
         "tree" => {
@@ -75,7 +88,7 @@ fn main() {
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("fake child spawns");
-            if let Some(path) = std::env::args().nth(2) {
+            if let Some(path) = rest.first() {
                 let _ = std::fs::write(path, child.id().to_string());
             }
             drop(child);

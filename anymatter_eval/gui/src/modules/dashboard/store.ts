@@ -22,7 +22,6 @@ export type DashboardState =
 export const $dashboard = atom<DashboardState>({ status: "loading" });
 
 export async function loadDashboard() {
-  $dashboard.set({ status: "loading" });
   try {
     const runs = await readRuns();
     const newest = runs.runs.find((run) => run.graded);

@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunCard } from "../engine/types";
+import { $runsList } from "./list-store";
 import {
   $liveRun,
   deadCard,
@@ -29,6 +30,13 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
     eta_ms: 125_000,
     elapsed_ms: 900_000,
     events: ["generate 40/151"],
+    last_email: null,
+    email_facts: [],
+    facts_total: 0,
+    filings_total: 0,
+    last_matter: null,
+    matter_emails: [],
+    ask: null,
     dead: false,
     ...overrides,
   };
@@ -188,6 +196,26 @@ describe("ingestOwnedEnded", () => {
       runId: null,
     });
     expect(engineCmds).toBeGreaterThan(0);
+  });
+
+  it("refreshes history in place instead of resetting it", () => {
+    mockIPC((cmd) => {
+      if (cmd === "engine_cmd") {
+        return { exit: 0, stdout: "", stderr: "" };
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    // The headless proxy for "the whole thing reloads" on stop: the
+    // end-of-run refresh must never drop a page's ready data back to
+    // its cold-start loading state.
+    const runs = { schema_version: 2, runs: [], unreadable: [] };
+    $runsList.set({ status: "ready", runs });
+
+    ingestOwnedEnded({ exit: null, stopped_by_user: true, stderr_tail: "" });
+    const state = $runsList.get();
+    expect(state.status).toBe("ready");
+    expect(state.status === "ready" && state.runs).toBe(runs);
   });
 });
 

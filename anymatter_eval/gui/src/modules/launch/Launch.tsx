@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import type {
+  CardFact,
   OwnedEndedOutcome,
   RunCard,
   RunSummaryDoc,
@@ -29,6 +31,7 @@ import type {
 import { go } from "../nav/store";
 import { readRuns } from "../engine/client";
 import { $liveRun, deadCard, displayCard } from "../runs/live";
+import { stepLine, type StepLine, type StepMeasure } from "../runs/nowLine";
 import { OwnerPill } from "../runs/OwnerPill";
 import { $launchQueue, queueBusy, startQueue, stopQueue, type QueueDone } from "./queue";
 import { $launchData, loadLaunch } from "./store";
@@ -100,7 +103,7 @@ export default function Launch() {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4">
+    <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-4">
       <Card>
         <CardHeader>
           <CardTitle className="text-sm font-medium">Scenarios</CardTitle>
@@ -174,7 +177,7 @@ export default function Launch() {
           </CardContent>
         </Card>
       ) : (
-        <Card>
+        <Card className="flex min-h-0 flex-1 flex-col">
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-sm font-medium">Live</CardTitle>
             {(shown?.kind === "owned" || live.pendingStart !== null) && (
@@ -188,7 +191,7 @@ export default function Launch() {
               </Button>
             )}
           </CardHeader>
-          <CardContent className="flex flex-col gap-2">
+          <CardContent className="flex min-h-0 flex-1 flex-col gap-2">
             {shown && <RunningCardView card={shown.card} />}
             {live.pendingStart !== null && !shown && (
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
@@ -254,13 +257,11 @@ function RunningCardView({
 }: {
   readonly card: RunCard;
 }) {
-  const pct = card.total > 0 ? (card.done / card.total) * 100 : null;
   const whole = wholeRunProgress(card);
-  const rate = friendlyRate(card.rate_per_sec);
-  const eta = card.eta_ms !== null && card.eta_ms > 0 ? card.eta_ms : null;
+  const step = stepLine(card);
   const failedRepeats = failedRepeatIndices(card.events);
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-3 text-sm">
         <span className="font-medium">{card.scenario}</span>
         <span className="text-neutral-500">{headerLine(card)}</span>
@@ -274,20 +275,268 @@ function RunningCardView({
         </p>
       )}
       <Progress value={whole} aria-label="whole run" />
-      {pct !== null && (
+      {step !== null && (
         <div className="flex flex-col gap-1">
-          <Progress value={pct} aria-label={`${card.phase} phase`} />
-          <p className="text-xs text-neutral-500">
-            {stepCaption(card.phase, pct, rate, eta)}
-          </p>
+          <Progress
+            value={(card.done / card.total) * 100}
+            aria-label={`${card.phase} phase`}
+          />
+          <StepLineView step={step} />
         </div>
       )}
-      <div className="rounded-md bg-neutral-50 p-2 font-mono text-xs leading-5 dark:bg-neutral-900">
-        {card.events.slice(-8).map((line, index) => (
-          <p key={index}>{eventLogLine(line)}</p>
-        ))}
-      </div>
+      <PhaseDetail card={card} />
     </div>
+  );
+}
+
+/// The step line as grouped label·value pairs: the phase noun and the
+/// unit labels muted, the counted values in tabular numerals.
+function StepLineView({ step }: { readonly step: StepLine }) {
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+      <span className="font-medium text-muted-foreground">{step.phase}</span>
+      <span aria-hidden className="text-muted-foreground">·</span>
+      <Measure measure={step.counts} />
+      {step.percent !== null && (
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <span className="tabular-nums">{step.percent}</span>
+        </>
+      )}
+      {step.rate !== null && (
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <Measure measure={step.rate} />
+        </>
+      )}
+      {step.eta !== null && (
+        <>
+          <span aria-hidden className="text-muted-foreground">·</span>
+          <Measure measure={step.eta} />
+        </>
+      )}
+    </p>
+  );
+}
+
+function Measure({ measure }: { readonly measure: StepMeasure }) {
+  return (
+    <span className="flex items-baseline gap-1 text-muted-foreground">
+      <span className="tabular-nums text-foreground">{measure.value}</span>
+      <span>{measure.label}</span>
+    </span>
+  );
+}
+
+/// The active phase's own detail, wiped clean on every phase change:
+/// each phase renders only its fields, so a lens still carrying the
+/// previous phase's email or matter can never linger into the next.
+/// Both phases read like a lens on the last completed unit: the
+/// header names it, the rows under it belong to it, and the count
+/// badge is the run-long total.
+function PhaseDetail({ card }: { readonly card: RunCard }) {
+  if (card.ask !== null) {
+    return (
+      <p className="line-clamp-3 text-sm text-neutral-700 dark:text-neutral-300">
+        {card.ask.question}
+      </p>
+    );
+  }
+  if (card.phase === "extracting") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {card.last_email !== null && <LastEmailHeader email={card.last_email} />}
+        <TailSection
+          label="Facts"
+          badge={`${String(card.facts_total)} extracted`}
+          hasRows={card.email_facts.length > 0}
+          empty="No facts yet — they appear as emails are read."
+        >
+          <ul className="divide-y divide-border">
+            {card.email_facts.map((fact, index) => (
+              <FactRow key={index} fact={fact} />
+            ))}
+          </ul>
+        </TailSection>
+      </div>
+    );
+  }
+  if (card.phase === "filing") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {card.last_matter !== null && <MatterHeader matter={card.last_matter} />}
+        <TailSection
+          label="Filed here"
+          badge={`${String(card.filings_total)} filed`}
+          hasRows={card.matter_emails.length > 0}
+          empty="No emails filed yet — they appear as mail is filed."
+        >
+          <ul className="divide-y divide-border">
+            {card.matter_emails.map((subject, index) => (
+              <li
+                key={`${subject}-${String(index)}`}
+                className="truncate py-2 text-sm first:pt-0 last:pb-0"
+              >
+                {subject}
+              </li>
+            ))}
+          </ul>
+        </TailSection>
+      </div>
+    );
+  }
+  return null;
+}
+
+/// The last completed email, presented like one entry in a mail
+/// client: an avatar circle with the sender's initial, the sender in
+/// bold beside it, the subject below — a distinct block, not text
+/// lines blending into the facts list. Replaced when the next email
+/// completes.
+function LastEmailHeader({
+  email,
+}: {
+  readonly email: { sender: string; subject: string };
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+      <span
+        aria-hidden
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-sm font-semibold text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200"
+      >
+        {leadingInitial(email.sender)}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          {email.sender}
+        </span>
+        <span className="truncate text-sm text-neutral-500 dark:text-neutral-400">
+          {email.subject}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/// The matter of the last filing, in the same header-block shape.
+function MatterHeader({ matter }: { readonly matter: string }) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+      <span
+        aria-hidden
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-sm font-semibold text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200"
+      >
+        {leadingInitial(matter)}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          {matter}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function leadingInitial(text: string): string {
+  // Array.from iterates whole code points: an emoji-led sender must
+  // show the whole character, never one half of its surrogate pair.
+  return Array.from(text.trim())[0]?.toUpperCase() ?? "";
+}
+
+/// A tail area that describes itself: a small muted caption with a
+/// count badge above, then the rows in a following scroll box — or a
+/// one-line empty state so the area never sits blank.
+function TailSection({
+  label,
+  badge,
+  hasRows,
+  empty,
+  children,
+}: {
+  readonly label: string;
+  readonly badge: string;
+  readonly hasRows: boolean;
+  readonly empty: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">
+          {label}
+        </span>
+        <Badge variant="secondary">{badge}</Badge>
+      </div>
+      {hasRows ? (
+        <FollowTail>{children}</FollowTail>
+      ) : (
+        <Empty className="flex-1 justify-center rounded-lg py-6">
+          <EmptyHeader>
+            <EmptyDescription>{empty}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+    </div>
+  );
+}
+
+/// The bounded tail box: rows oldest first, newest pinned to the
+/// bottom. The view follows the newest row only while the reader
+/// sits at the bottom; scrolled up, rows accumulate silently. The
+/// box fills the card's remaining height and scrolls internally only
+/// when the rows overflow it.
+function FollowTail({ children }: { readonly children: ReactNode }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const followRef = useRef(true);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box === null || !followRef.current) return;
+    box.scrollTop = box.scrollHeight;
+  });
+
+  return (
+    <div
+      ref={boxRef}
+      onScroll={() => {
+        const box = boxRef.current;
+        if (box === null) return;
+        followRef.current =
+          box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+      }}
+      className="min-h-0 flex-1 overflow-y-auto rounded-md bg-muted/40 p-2 leading-5"
+    >
+      {children}
+    </div>
+  );
+}
+
+/// A bare integer subject is the store's message-id key on
+/// message-scoped facts — negative for imported mail — never a
+/// displayable entity, so it renders as nothing and no internal id
+/// (let alone a negative number) can reach the screen.
+function displaySubject(subject: string): string | null {
+  return /^[+-]?\d+$/.test(subject.trim()) ? null : subject;
+}
+
+function FactRow({ fact }: { readonly fact: CardFact }) {
+  const subject = displaySubject(fact.subject);
+  return (
+    <li className="flex items-start gap-2 py-2 first:pt-0 last:pb-0">
+      <Badge variant="secondary" className="mt-0.5 shrink-0">
+        {fact.kind}
+      </Badge>
+      <span className="min-w-0 text-sm">
+        {subject !== null && (
+          <>
+            <span className="font-medium">{subject}</span>
+            <span className="text-muted-foreground"> — </span>
+          </>
+        )}
+        <span className="text-muted-foreground">{fact.predicate}</span>{" "}
+        <span>{fact.value}</span>
+      </span>
+    </li>
   );
 }
 
@@ -407,9 +656,8 @@ function DeadCardEnd({ card }: { readonly card: RunCard }) {
 
 type RunOutcome = "ok" | "skipped" | "failed";
 
-/// One decoded engine `--json-events` line, the shared shape behind
-/// both readers of the card's event tail — the failed-repeat verdict
-/// and the log box's display text. Field sets mirror
+/// One decoded engine `--json-events` line, the shape behind the
+/// card's failed-repeat verdict. Field sets mirror
 /// anymatter_eval/src/run_events.rs; additive fields are ignored and
 /// absent ones decode to safe defaults.
 type RunEventLine =
@@ -478,34 +726,6 @@ function parseRunEvent(line: string): RunEventLine | null {
     }
     default:
       return null;
-  }
-}
-
-/// The log box's display text for one event line: known events read
-/// as short human sentences, anything unparseable or foreign stays
-/// the raw line.
-function eventLogLine(line: string): string {
-  const parsed = parseRunEvent(line);
-  if (parsed === null) return line;
-  switch (parsed.kind) {
-    case "run_start":
-      return parsed.scenario === null
-        ? "run started"
-        : `run started — ${parsed.scenario}`;
-    case "progress": {
-      const rate = friendlyRate(parsed.ratePerSec);
-      return `${parsed.phase} ${String(parsed.done)}/${String(parsed.total)}${
-        rate === null ? "" : ` · ${rate}`
-      }`;
-    }
-    case "repeat_done":
-      // Event repeats are zero-based; the display counts from one.
-      return `repeat ${String(parsed.repeat + 1)} ${parsed.status}`;
-    case "run_end": {
-      if (parsed.score !== "") return `run ended — ${parsed.score}`;
-      if (parsed.exit !== null) return `run ended — exit ${String(parsed.exit)}`;
-      return "run ended";
-    }
   }
 }
 
@@ -646,15 +866,6 @@ function selectionLabel(
   return `${String(selected.length)} ${unit} · ${cost}${note}`;
 }
 
-/// Speeds read as whole numbers with the unit carrying the scale:
-/// below one per second, the per-minute form holds the signal. A
-/// zero rate (the ask phase reports none) renders nothing.
-function friendlyRate(perSec: number): string | null {
-  if (perSec <= 0) return null;
-  if (perSec >= 1) return `${String(Math.round(perSec))}/s`;
-  return `${String(Math.max(1, Math.round(perSec * 60)))}/min`;
-}
-
 /// The run's progress-emitting steps in engine emission order: the
 /// pipeline drain's extracting → filing → embedding, then the ask
 /// loop's counter. This is the card's real phase vocabulary — the
@@ -683,49 +894,17 @@ function wholeRunProgress(card: RunCard): number {
   return Math.min(1, Math.max(0, overall)) * 100;
 }
 
-/// The header line beside the scenario id: the run's step position
-/// and live elapsed time, with the repeat position when the run has
-/// more than one repeat. A phase outside [`RUN_STEPS`] claims no
-/// step, leaving just the elapsed time.
+/// The header line beside the scenario id: the repeat position when
+/// the run has more than one repeat, plus the live elapsed time. The
+/// phase itself is named once — in the step line — so the header
+/// claims no step of its own.
 function headerLine(card: RunCard): string {
   const parts: string[] = [];
   if (card.repeats > 1) {
     parts.push(`repeat ${String(card.repeat)} of ${String(card.repeats)}`);
   }
-  const stepIndex = RUN_STEPS.indexOf(card.phase);
-  if (stepIndex >= 0) {
-    parts.push(
-      `step ${String(stepIndex + 1)} of ${String(RUN_STEPS.length)}`,
-    );
-  }
   parts.push(`running for ${elapsedLabel(card.elapsed_ms)}`);
   return parts.join(" · ");
-}
-
-/// The caption under the step bar: phase, the step bar's own
-/// percent, then the live rate and ETA when the card carries them.
-function stepCaption(
-  phase: string,
-  stepPercent: number,
-  rate: string | null,
-  etaMs: number | null,
-): string {
-  const parts = [`${phase} · ${String(Math.round(stepPercent))}%`];
-  if (rate !== null) parts.push(rate);
-  if (etaMs !== null) parts.push(`ETA ${formatEta(etaMs)}`);
-  return parts.join(" · ");
-}
-
-/// ETA reads as m:ss below an hour and h:mm:ss from an hour up, so
-/// the hour form keeps its seconds.
-function formatEta(etaMs: number): string {
-  const totalSeconds = Math.round(etaMs / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  return hours > 0
-    ? `${String(hours)}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
-    : `${String(minutes)}:${String(seconds).padStart(2, "0")}`;
 }
 
 /// Elapsed time reads compactly: `25min` below an hour, `1h 05min`

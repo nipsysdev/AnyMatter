@@ -19,6 +19,13 @@ export const singleRepeatCardFixture: RunCard = {
   eta_ms: 125_000,
   elapsed_ms: 900_000,
   events: [],
+  last_email: null,
+  email_facts: [],
+  facts_total: 0,
+  filings_total: 0,
+  last_matter: null,
+  matter_emails: [],
+  ask: null,
   dead: false,
 };
 
