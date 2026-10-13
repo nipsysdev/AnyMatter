@@ -277,6 +277,28 @@ describe("Launch", () => {
     expect(screen.getByText("left")).toBeInTheDocument();
   });
 
+  /// An emoji-led sender's avatar shows the emoji whole — a lone
+  /// half of the surrogate pair would render as a broken glyph.
+  it("uses the whole first character of the sender for the avatar, emoji included", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          last_email: {
+            sender: "🦊 fox@example.test",
+            subject: "Re: den survey",
+          },
+          email_facts: [],
+        }),
+      ]);
+    });
+
+    expect(screen.getByText("🦊", { exact: true })).toBeInTheDocument();
+  });
+
   it("swaps the extraction header and facts wholesale when the next email completes", async () => {
     mockEngine();
     render(<Launch />);

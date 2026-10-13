@@ -52,6 +52,22 @@ fn proc_alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
+fn parent_pid(pid: i32) -> Option<i32> {
+    let info = libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0).ok()?;
+    Some(info.pbi_ppid as i32)
+}
+
+/// Wait until the kernel has reparented the pid to launchd — a parent
+/// that exits leaves a short window where the child still names it.
+fn wait_reparented(pid: i32) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while parent_pid(pid) != Some(1) {
+        assert!(proc_alive(pid), "the fake engine died before reparenting");
+        assert!(std::time::Instant::now() < deadline, "never reparented");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn wait_until_gone(pids: &[i32]) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while pids.iter().any(|pid| proc_alive(*pid)) && std::time::Instant::now() < deadline {
@@ -254,13 +270,85 @@ fn write_owned_card(dir: &Path, run_id: &str, owner: &str, pid: i32) {
     std::fs::write(runcards::card_path(dir, run_id), card.to_string()).expect("card written");
 }
 
+/// Spawn the fake engine via a shell that exits immediately: the
+/// engine outlives its spawner and reparents to launchd — the true
+/// orphan shape a startup sweep exists for. Returns the engine pid.
+fn spawn_reparented_fake(args: &[&str], pid_out: &Path) -> i32 {
+    let script = format!(
+        "\"{}\" \"$@\" & echo $! > \"{}\"",
+        fake_engine_bin().display(),
+        pid_out.display()
+    );
+    let mut shell = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&script)
+        .arg("sh")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("shell spawns");
+    let _ = shell.wait();
+    let mut pid = None;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while pid.is_none() && std::time::Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(pid_out) {
+            pid = text.trim().parse::<i32>().ok();
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let pid = pid.expect("the shell wrote the engine pid");
+    wait_reparented(pid);
+    pid
+}
+
+#[test]
+fn a_user_stopped_run_loses_its_card() {
+    use anymatter_eval_gui_lib::own_outcome_housekeeping;
+
+    let runs_dir = unique_temp("stop-card", "dir");
+    let child_pid_file = unique_temp("stop-child-pid", "txt");
+    let (handle, receiver) = spawn_fake(&["tree", child_pid_file.to_str().expect("utf8 pid path")]);
+    let child_pid = read_child_pid(&child_pid_file);
+    write_owned_card(&runs_dir, "stopped-run", "gui", handle.pgid);
+
+    handle.stop(GRACE);
+    let outcome = wait_outcome(&receiver);
+    assert!(outcome.stopped_by_user);
+    assert_eq!(outcome.pgid, handle.pgid, "the outcome names the group");
+    wait_until_gone(&[handle.pgid, child_pid]);
+
+    // The engine died signalled — it cannot run its own finish(); the
+    // housekeeping takes the card the sweep takes an orphan's.
+    own_outcome_housekeeping(&runs_dir, &outcome);
+    assert!(
+        !runcards::card_path(&runs_dir, "stopped-run").exists(),
+        "a user-stopped run's card is deleted"
+    );
+
+    let _ = std::fs::remove_file(&child_pid_file);
+    let _ = std::fs::remove_dir_all(&runs_dir);
+}
+
 #[test]
 fn a_startup_sweep_kills_an_orphaned_gui_run_group() {
     let runs_dir = unique_temp("sweep-kills", "dir");
     let child_pid_file = unique_temp("child-pid", "txt");
-    let (fake_pid, reaper) =
-        spawn_detached_fake(&["tree", child_pid_file.to_str().expect("utf8 pid path")]);
+    let pid_out = unique_temp("engine-pid", "txt");
+    let fake_pid = spawn_reparented_fake(
+        &[
+            "own-group",
+            "tree",
+            child_pid_file.to_str().expect("utf8 pid path"),
+        ],
+        &pid_out,
+    );
     let child_pid = read_child_pid(&child_pid_file);
+    assert_eq!(
+        unsafe { libc::getpgid(fake_pid) },
+        fake_pid,
+        "the own-group fake leads its group, as a GUI spawn does"
+    );
     assert!(proc_alive(fake_pid), "fake engine is running");
     assert!(proc_alive(child_pid), "fake child is running");
 
@@ -276,6 +364,45 @@ fn a_startup_sweep_kills_an_orphaned_gui_run_group() {
     );
     wait_card_gone(&runs_dir, "orphan-run");
 
+    let _ = std::fs::remove_file(&child_pid_file);
+    let _ = std::fs::remove_file(&pid_out);
+    let _ = std::fs::remove_dir_all(&runs_dir);
+}
+
+/// A gui-owned engine whose spawner is STILL ALIVE belongs to another
+/// app instance: the sweep must leave it running and keep its card.
+#[test]
+fn a_startup_sweep_spares_an_engine_whose_parent_is_alive() {
+    let runs_dir = unique_temp("sweep-spare-live-parent", "dir");
+    let child_pid_file = unique_temp("live-parent-child-pid", "txt");
+    // spawn_detached_fake's spawner is THIS test process — alive.
+    let (fake_pid, reaper) =
+        spawn_detached_fake(&["tree", child_pid_file.to_str().expect("utf8 pid path")]);
+    let child_pid = read_child_pid(&child_pid_file);
+    assert_eq!(
+        parent_pid(fake_pid),
+        Some(std::process::id() as i32),
+        "the fake's parent is this live test process"
+    );
+    write_owned_card(&runs_dir, "another-apps-run", "gui", fake_pid);
+
+    sweep_orphaned_gui_runs(&runs_dir, runcards::now_ms());
+
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        proc_alive(fake_pid),
+        "an engine with a live parent is another app's run, not an orphan"
+    );
+    assert!(proc_alive(child_pid), "its child is untouched");
+    assert!(
+        runcards::card_path(&runs_dir, "another-apps-run").exists(),
+        "the live run keeps its card"
+    );
+
+    unsafe {
+        libc::kill(-fake_pid, libc::SIGKILL);
+    }
+    wait_until_gone(&[fake_pid, child_pid]);
     reaper.join().expect("reaper");
     let _ = std::fs::remove_file(&child_pid_file);
     let _ = std::fs::remove_dir_all(&runs_dir);

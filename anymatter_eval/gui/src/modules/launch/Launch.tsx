@@ -337,7 +337,7 @@ function Measure({ measure }: { readonly measure: StepMeasure }) {
 function PhaseDetail({ card }: { readonly card: RunCard }) {
   if (card.ask !== null) {
     return (
-      <p className="text-sm text-neutral-700 dark:text-neutral-300">
+      <p className="line-clamp-3 text-sm text-neutral-700 dark:text-neutral-300">
         {card.ask.question}
       </p>
     );
@@ -438,7 +438,9 @@ function MatterHeader({ matter }: { readonly matter: string }) {
 }
 
 function leadingInitial(text: string): string {
-  return text.trim().charAt(0).toUpperCase();
+  // Array.from iterates whole code points: an emoji-led sender must
+  // show the whole character, never one half of its surrogate pair.
+  return Array.from(text.trim())[0]?.toUpperCase() ?? "";
 }
 
 /// A tail area that describes itself: a small muted caption with a

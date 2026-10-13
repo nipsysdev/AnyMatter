@@ -382,6 +382,10 @@ async fn phases<W: Write>(
     }
 
     let started = tokio::time::Instant::now();
+    // The ask marker clears on every exit from the loop — error,
+    // timeout, or completion — so a failed run's card never keeps
+    // "Asking" forever.
+    let _ask_guard = spec.card.as_ref().map(crate::run_card::AskGuard::arm);
     for query in &spec.queries {
         let ask_started = tokio::time::Instant::now();
         if let Some(card) = &spec.card {
@@ -419,9 +423,6 @@ async fn phases<W: Write>(
                 None,
             );
         }
-    }
-    if let Some(card) = &spec.card {
-        card.clear_ask();
     }
     record.phases_ms.insert("asks".into(), elapsed_ms(started));
 
@@ -475,6 +476,19 @@ async fn pipeline_phase<W: Write>(
             )
             .await
             .map_err(|err| err.to_string())?;
+        // Every sample mirrors, the terminal one included: the card's
+        // lens must hold the drain's last state, not the poll before
+        // it.
+        if let Some(card) = card {
+            card.set_pipeline_facts(
+                status.last_email.clone(),
+                status.email_facts.clone(),
+                status.facts_total,
+                status.last_matter.clone(),
+                status.matter_emails.clone(),
+                status.filings_total,
+            );
+        }
         if !status.running {
             record.pipeline_status = Some(status.clone());
             if status.succeeded() {
@@ -485,16 +499,6 @@ async fn pipeline_phase<W: Write>(
                 .last_error
                 .unwrap_or_else(|| "pipeline finished without idle_done".to_string());
             return Err(format!("pipeline failed: {code}"));
-        }
-        if let Some(card) = card {
-            card.set_pipeline_facts(
-                status.last_email.clone(),
-                status.email_facts.clone(),
-                status.facts_total,
-                status.last_matter.clone(),
-                status.matter_emails.clone(),
-                status.filings_total,
-            );
         }
         if let (Some(phase), Some(pipeline_progress)) = (&status.phase, &status.progress) {
             progress.pipeline_progress(phase, pipeline_progress);

@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use libproc::bsd_info::BSDInfo;
+use libproc::proc_pid::pidinfo;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use crate::engine::CmdOutcome;
@@ -64,6 +66,43 @@ impl RunnerState {
 
     fn has_live_run(&self) -> bool {
         self.starting.load(Ordering::SeqCst) || self.live_run().is_some()
+    }
+
+    /// The stop command's body: stop the active run, register the
+    /// intent against an in-flight spawn, or report that nothing was
+    /// stoppable. True only when a stop will reach a run.
+    fn request_stop(&self) -> bool {
+        if let Some(handle) = self.live_run() {
+            handle.stop(STOP_GRACE);
+            return true;
+        }
+        // Nothing stoppable yet, but a spawn is in flight — register
+        // the intent so the handle is stopped the instant it exists.
+        if self.starting.load(Ordering::SeqCst) {
+            self.stop_pending.store(true, Ordering::SeqCst);
+            return true;
+        }
+        // Nothing active to stop: disarm any stale intent so it can
+        // never kill a future run.
+        self.stop_pending.store(false, Ordering::SeqCst);
+        false
+    }
+
+    /// The spawn-completion body: store the handle, apply any stop
+    /// that raced the spawn window, clear the starting claim.
+    fn complete_start(&self, handle: RunHandle) {
+        *self.active.lock().expect("runner state lock") = Some(handle.clone());
+        // Clear the claim only once the handle is stored: no window
+        // where neither `starting` nor `active` reports the run.
+        self.starting.store(false, Ordering::SeqCst);
+        // A stop that arrived mid-start applies now — and only here:
+        // with the handle stored and the claim cleared, this swap is
+        // the last moment a mid-start stop can reach this run (any
+        // later stop finds the handle directly), so consuming the flag
+        // here can never arm against the next run.
+        if self.stop_pending.swap(false, Ordering::SeqCst) {
+            handle.stop(STOP_GRACE);
+        }
     }
 }
 
@@ -142,9 +181,8 @@ async fn run_start(
             // into the card regardless.
             &["run", &scenario, "--owner", "gui", "--json-events"],
             move |outcome| {
-                // The GUI-owned run's end story: exit outcome + stderr
-                // tail, straight from the process plumbing.
-                let _ = app.emit(runcards::OWNED_ENDED_EVENT, outcome);
+                let _ = app.emit(runcards::OWNED_ENDED_EVENT, &outcome);
+                own_outcome_housekeeping(&runcards::runs_dir(), &outcome);
             },
         )
         .map_err(|e| format!("failed to spawn the engine: {e}"))
@@ -162,16 +200,30 @@ async fn run_start(
             return Err(e);
         }
     };
-
-    // A stop that arrived mid-start applies now.
-    if state.stop_pending.swap(false, Ordering::SeqCst) {
-        handle.stop(STOP_GRACE);
-    }
-    *state.active.lock().expect("runner state lock") = Some(handle);
-    // Clear the claim only once the handle is stored: no window where
-    // neither `starting` nor `active` reports the run.
-    state.starting.store(false, Ordering::SeqCst);
+    state.complete_start(handle);
     Ok(())
+}
+
+/// The only card file in `dir` whose engine pid is this group's
+/// leader. A stopped group's card is the one to remove — the group
+/// identity is exactly what a spawn and its stop share.
+fn remove_card_for_group(dir: &Path, pgid: i32) -> bool {
+    let cards = runcards::read_cards(dir, runcards::now_ms());
+    let Some(card) = cards.iter().find(|card| card.pid == Some(pgid as u32)) else {
+        return false;
+    };
+    std::fs::remove_file(runcards::card_path(dir, &card.run_id)).is_ok()
+}
+
+/// One owned run's end-of-run housekeeping. A SIGTERM'd engine cannot
+/// run its own finish(), so a user-stopped run's card is deleted
+/// here — the same lifecycle the startup sweep gives an orphan's
+/// card. A clean or crashed exit leaves the card to the engine (clean
+/// deletes it itself) and the staleness rules.
+pub fn own_outcome_housekeeping(dir: &Path, outcome: &runner::RunOutcome) {
+    if outcome.stopped_by_user {
+        remove_card_for_group(dir, outcome.pgid);
+    }
 }
 
 /// The startup sweep's kill targets: live gui-owned cards that carry
@@ -185,20 +237,34 @@ fn orphan_kill_targets(cards: &[runcards::RunCard], now_ms: u64) -> Vec<(String,
         .collect()
 }
 
+/// The process's parent pid; None when the pid is gone or unreadable.
+fn parent_pid(pid: i32) -> Option<i32> {
+    // SAFETY: pidinfo only reads kernel bookkeeping for `pid`.
+    let info = pidinfo::<BSDInfo>(pid, 0).ok()?;
+    Some(info.pbi_ppid as i32)
+}
+
 /// Startup sweep: an owned card with a fresh heartbeat names an engine
-/// this process never spawned — the orphan of a prior app instance (a
-/// rebuild kills the app, the engine's own process group survives). A
-/// GUI-spawned engine leads its own process group, so only a pid that
-/// is its own group's leader is killed: a pid sharing a terminal's
-/// group is never signalled, and its card falls to the staleness
-/// rules. A dead pid skips the kill outright — its card is a
-/// staleness-rule matter too.
+/// this process never spawned. Only a REPARENTED engine is the orphan
+/// of a prior app instance (a rebuild kills the app, the engine's own
+/// process group survives) — its parent reads as launchd (ppid 1). A
+/// GUI-spawned engine leads its own process group, so a kill needs
+/// the group-leader gate too: a pid sharing a terminal's group is
+/// never signalled, and its card falls to the staleness rules. A
+/// second app instance's engine still has its live spawner for a
+/// parent and is never touched. A dead pid skips the kill outright —
+/// its card is a staleness-rule matter too.
 pub fn sweep_orphaned_gui_runs(dir: &Path, now_ms: u64) {
     for (run_id, pid) in orphan_kill_targets(&runcards::read_cards(dir, now_ms), now_ms) {
         // getpgid fails on a dead pid and differs on a group member,
         // so this one check is both the liveness probe and the
         // leader gate.
         if unsafe { libc::getpgid(pid) } != pid {
+            continue;
+        }
+        // A live parent means another app instance owns this run;
+        // only a launchd-reparented engine is this process's orphan.
+        if parent_pid(pid) != Some(1) {
             continue;
         }
         let dir = dir.to_path_buf();
@@ -214,17 +280,7 @@ fn run_stop(state: tauri::State<RunnerState>) -> Result<bool, String> {
     // adopted from the shared front door (another app owns it), the
     // group kill cannot reach it — it idles out via the door's reap
     // window instead. Door-spawned sidecars die with the engine.
-    if let Some(handle) = state.live_run() {
-        handle.stop(STOP_GRACE);
-        return Ok(true);
-    }
-    // Nothing stoppable yet, but a spawn is in flight — register the
-    // intent so the handle is stopped the instant it exists.
-    if state.starting.load(Ordering::SeqCst) {
-        state.stop_pending.store(true, Ordering::SeqCst);
-        return Ok(true);
-    }
-    Ok(false)
+    Ok(state.request_stop())
 }
 
 #[tauri::command]
@@ -422,5 +478,79 @@ mod tests {
 
         write_card_as(&dir.0, "live-own", "gui", now - 1_000, Some(4242));
         assert_eq!(targets(), vec![("live-own".into(), 4242)]);
+    }
+
+    /// A stop when nothing is active reports not-stoppable honestly
+    /// and DISARMS any stale intent — an armed flag here would kill
+    /// the next run the instant it spawns.
+    #[test]
+    fn a_stop_with_nothing_active_disarms_the_intent_instead_of_arming_it() {
+        let state = RunnerState::new();
+        state
+            .stop_pending
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(!state.request_stop(), "nothing is stoppable");
+        assert!(
+            !state.stop_pending.load(std::sync::atomic::Ordering::SeqCst),
+            "a stale intent must not survive to kill the next run"
+        );
+    }
+
+    /// A stop registered during a spawn applies to THAT run once its
+    /// handle exists, and is consumed — never carried to the next run.
+    #[test]
+    fn a_stop_in_the_spawn_window_stops_that_run_not_the_next_one() {
+        let state = RunnerState::new();
+        state
+            .starting
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(state.request_stop(), "a stop mid-start is registered");
+        let handle = RunHandle::for_tests(4711);
+        state.complete_start(handle.clone());
+        assert!(
+            handle.was_stopped_by_user(),
+            "the mid-start stop reached the spawned run"
+        );
+        assert!(
+            !state.stop_pending.load(std::sync::atomic::Ordering::SeqCst),
+            "the intent is consumed, not carried"
+        );
+        assert!(!state.starting.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(state.live_run().is_some(), "the run is the active one");
+    }
+
+    /// The stopped group's card is the one deleted, and only it: the
+    /// group identity picks the file, and a foreign card survives.
+    #[test]
+    fn removing_a_card_for_a_group_takes_only_that_groups_card() {
+        let dir = TempRunsDir::new("stop-card");
+        write_card_as(
+            &dir.0,
+            "stopped-run",
+            "gui",
+            runcards::now_ms() - 1_000,
+            Some(4242),
+        );
+        write_card_as(
+            &dir.0,
+            "other-run",
+            "gui",
+            runcards::now_ms() - 1_000,
+            Some(9999),
+        );
+
+        assert!(remove_card_for_group(&dir.0, 4242));
+        assert!(
+            !runcards::card_path(&dir.0, "stopped-run").exists(),
+            "the stopped group's card is gone"
+        );
+        assert!(
+            runcards::card_path(&dir.0, "other-run").exists(),
+            "a foreign group's card survives"
+        );
+        assert!(
+            !remove_card_for_group(&dir.0, 4242),
+            "a group with no card removes nothing"
+        );
     }
 }

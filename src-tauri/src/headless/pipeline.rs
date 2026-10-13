@@ -224,15 +224,16 @@ pub struct PipelineState {
     /// saturating. JSON from builds before the stage decodes with 0.
     #[serde(default)]
     pub facts_total: u64,
-    /// Additive (live facts): the matter name resolved from the
-    /// latest Filed outcome, replaced per filing. JSON from builds
-    /// before the stage decodes with null.
+    /// Additive (live facts): the matter name resolved from the last
+    /// Filed outcome whose matter still resolves, replaced per
+    /// filing. JSON from builds before the stage decodes with null.
     #[serde(default)]
     pub last_matter: Option<String>,
     /// Additive (live facts): the subjects filed into the last
     /// matter, in filing order, cleared when the next filing lands in
-    /// a different matter, capped at [`MATTER_EMAILS_CAP`]. JSON from
-    /// builds before the stage decodes with an empty list.
+    /// a different matter (identity by matter id, not by name),
+    /// capped at [`MATTER_EMAILS_CAP`]. JSON from builds before the
+    /// stage decodes with an empty list.
     #[serde(default)]
     pub matter_emails: Vec<String>,
     /// Additive (live facts): total messages filed so far this run,
@@ -702,9 +703,10 @@ impl PipelineRunner {
 /// completion can name the email it belongs to — the header only ever
 /// names a completed email, never the one still in flight — and each
 /// write replaces the lens: that email's identity and its facts,
-/// wholesale. A write whose claim missing a sender or subject leaves
-/// the previous lens standing: the payload names only fully
-/// identified work.
+/// wholesale. A claim missing its sender or subject replaces the
+/// buffer with nothing, so a write can never stamp the previous
+/// email's identity beside another email's facts; a blank string is
+/// as good as missing.
 struct LiveFacts<'a> {
     state: &'a Mutex<PipelineState>,
     claimed: Option<PipelineLastEmail>,
@@ -712,13 +714,17 @@ struct LiveFacts<'a> {
 
 impl TickEvents for LiveFacts<'_> {
     fn claimed(&mut self, input: &ExtractionInput) {
-        let (Some(sender), Some(subject)) = (&input.sender, &input.subject) else {
-            return;
+        self.claimed = match (&input.sender, &input.subject) {
+            (Some(sender), Some(subject))
+                if !sender.trim().is_empty() && !subject.trim().is_empty() =>
+            {
+                Some(PipelineLastEmail {
+                    sender: sender.clone(),
+                    subject: subject.clone(),
+                })
+            }
+            _ => None,
         };
-        self.claimed = Some(PipelineLastEmail {
-            sender: sender.clone(),
-            subject: subject.clone(),
-        });
     }
 
     fn written(&mut self, facts: &[Fact]) {
@@ -1060,6 +1066,12 @@ fn drain_filing(
         PhaseRemaining::Filing { baseline_decided },
     );
     let mut transport_streak = 0u32;
+    // The lens's matter identity for this drain run: the Filed
+    // outcome's matter id, so same-titled matters stay distinct.
+    let mut lens_matter: Option<i64> = None;
+    // Filing rows written at or after this instant are this run's
+    // filings; older rows belong to earlier runs over the same store.
+    let run_started_ms = now_unix_ms();
     while !stop.load(Ordering::Acquire) {
         if ask_priority_blocks(ask_door) {
             report.paused();
@@ -1115,21 +1127,17 @@ fn drain_filing(
                 .with_conn(|conn| matter_name(conn, matter_id))
                 .and_then(Result::ok)
                 .flatten();
-            let landed =
-                store.with_conn(|conn| filed_conversation(conn, matter_id, conversation_id));
+            let landed = store.with_conn(|conn| {
+                filed_conversation(conn, matter_id, conversation_id, run_started_ms)
+            });
             let mut g = state.lock().unwrap();
-            if let Some(name) = &name {
-                if g.last_matter.as_deref() != Some(name.as_str()) {
-                    g.matter_emails.clear();
-                }
-                g.last_matter = Some(name.clone());
-            }
-            if let Some(Ok((filed, subjects))) = landed {
-                g.filings_total = g.filings_total.saturating_add(filed);
-                for subject in subjects {
-                    push_matter_email(&mut g, subject);
-                }
-            }
+            apply_filed_outcome(
+                &mut g,
+                &mut lens_matter,
+                matter_id,
+                name,
+                landed.and_then(|landed| landed.ok()),
+            );
         }
         match outcome {
             FilingOutcome::Filed { .. }
@@ -1318,30 +1326,65 @@ fn push_matter_email(state: &mut PipelineState, subject: String) {
     state.matter_emails.drain(..overflow);
 }
 
-/// The subjects — and filed-row count — of the conversation a Filed
-/// tick just landed in the matter: exactly this conversation's
-/// members whose filing row reads filed for exactly this matter.
-/// Subject order follows the message ids the claim collected, the
-/// conversation's read order. The conversation key mirrors the
-/// filing claim's own key, so singleton (unthreaded) messages match
-/// their synthetic negative id.
+/// One Filed outcome's lens update. The lens is one MATTER wide —
+/// its identity is the Filed outcome's matter id and the name is
+/// display only, so two matters that share a title still swap the
+/// list. A filing whose matter name fails to resolve still counts its
+/// rows but never contributes subjects: they would land beside the
+/// previous matter's list.
+fn apply_filed_outcome(
+    state: &mut PipelineState,
+    lens_matter: &mut Option<i64>,
+    matter_id: i64,
+    name: Option<String>,
+    landed: Option<(u64, Vec<String>)>,
+) {
+    let resolved = name.is_some();
+    if resolved {
+        if *lens_matter != Some(matter_id) {
+            state.matter_emails.clear();
+        }
+        *lens_matter = Some(matter_id);
+        state.last_matter = name;
+    }
+    if let Some((filed, subjects)) = landed {
+        state.filings_total = state.filings_total.saturating_add(filed);
+        if resolved {
+            for subject in subjects {
+                push_matter_email(state, subject);
+            }
+        }
+    }
+}
+
+/// The subjects — and filed-row count, this run's rows only — of the
+/// conversation a Filed tick just landed in the matter: exactly this
+/// conversation's members whose filing row reads filed for exactly
+/// this matter at or after `run_started_ms`. Subject order follows
+/// the message ids the claim collected, the conversation's read
+/// order. The conversation key mirrors the filing claim's own key,
+/// so singleton (unthreaded) messages match their synthetic negative
+/// id.
 fn filed_conversation(
     conn: &rusqlite::Connection,
     matter_id: i64,
     conversation_id: i64,
+    run_started_ms: u64,
 ) -> rusqlite::Result<(u64, Vec<String>)> {
     let sql = "SELECT m.subject \
-                 FROM messages m \
-                 JOIN message_filings f ON f.message_id = m.message_id \
-                WHERE f.state = 'filed' \
-                  AND f.matter_id = ?1 \
-                  AND CASE WHEN m.conversation_id IS NULL OR m.conversation_id <= 0 \
-                           THEN -ABS(m.message_id) ELSE m.conversation_id END = ?2 \
-                ORDER BY m.message_id";
+                  FROM messages m \
+                  JOIN message_filings f ON f.message_id = m.message_id \
+                 WHERE f.state = 'filed' \
+                   AND f.matter_id = ?1 \
+                   AND f.updated_ms >= ?3 \
+                   AND CASE WHEN m.conversation_id IS NULL OR m.conversation_id <= 0 \
+                            THEN -ABS(m.message_id) ELSE m.conversation_id END = ?2 \
+                 ORDER BY m.message_id";
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map(rusqlite::params![matter_id, conversation_id], |row| {
-        row.get::<_, Option<String>>(0)
-    })?;
+    let rows = stmt.query_map(
+        rusqlite::params![matter_id, conversation_id, run_started_ms as i64],
+        |row| row.get::<_, Option<String>>(0),
+    )?;
     let mut filed = 0u64;
     let mut subjects = Vec::new();
     for row in rows {
@@ -1424,6 +1467,14 @@ mod tests {
 
     fn filing_fake() -> Box<PipelineFilingLlm> {
         Box::new(|_| Ok(FILING_CREATE.to_string()))
+    }
+
+    fn file_into_matter(matter_id: i64) -> Box<PipelineFilingLlm> {
+        Box::new(move |_| {
+            Ok(format!(
+                r#"{{"action":"file","matter_id":{matter_id},"observations":[]}}"#
+            ))
+        })
     }
 
     /// The drain reprojections the entity book at sweep start, so
@@ -1725,6 +1776,70 @@ mod tests {
         );
     }
 
+    fn extraction_input(sender: Option<&str>, subject: Option<&str>) -> ExtractionInput {
+        ExtractionInput {
+            message_id: 1,
+            sender: sender.map(str::to_string),
+            recipients: None,
+            subject: subject.map(str::to_string),
+            body_text: String::new(),
+            attachment_count: 0,
+        }
+    }
+
+    fn one_fact(subject: &str) -> Vec<Fact> {
+        vec![Fact {
+            kind: "kind".to_string(),
+            subject: subject.to_string(),
+            predicate: "predicate".to_string(),
+            value: "v".to_string(),
+            status: crate::store::facts::FactStatus::Candidate,
+            evidence: Vec::new(),
+        }]
+    }
+
+    /// The identity buffer holds the CURRENT claim, never the last
+    /// completion's: a claim whose sender or subject is missing
+    /// replaces the buffer with nothing, so the next write can never
+    /// stamp the previous email's header beside this email's facts.
+    #[test]
+    fn a_claim_without_identity_never_carries_the_previous_email_over() {
+        let state = Mutex::new(PipelineState::default());
+        let mut events = LiveFacts {
+            state: &state,
+            claimed: None,
+        };
+        events.claimed(&extraction_input(Some("a@example.test"), Some("A subject")));
+        // Email A's extraction never completes a write (an error ate
+        // it), so its identity is still in the buffer when B claims.
+        events.claimed(&extraction_input(Some("b@example.test"), None));
+        events.written(&one_fact("sB"));
+        let g = state.lock().unwrap();
+        assert_eq!(
+            g.last_email, None,
+            "email B's write has no identity of its own, so no header may stand"
+        );
+    }
+
+    /// A blank sender or subject names nobody — blank strings count
+    /// as missing, and the write that follows stamps nothing.
+    #[test]
+    fn a_blank_identity_counts_as_missing() {
+        let state = Mutex::new(PipelineState::default());
+        let mut events = LiveFacts {
+            state: &state,
+            claimed: None,
+        };
+        events.claimed(&extraction_input(Some("   "), Some("Subject")));
+        events.written(&one_fact("s"));
+        events.claimed(&extraction_input(Some("b@example.test"), Some("  ")));
+        events.written(&one_fact("s2"));
+        let g = state.lock().unwrap();
+        assert_eq!(g.last_email, None, "no blank identity ever stands up");
+        assert!(g.email_facts.is_empty());
+        assert_eq!(g.facts_total, 2, "the run-long counter still counts");
+    }
+
     /// A Filed outcome names the matter and lists the subjects it
     /// just received. The next filing into a DIFFERENT matter clears
     /// the subject list — the lens is one matter wide.
@@ -1784,14 +1899,141 @@ mod tests {
     }
 
     /// Filings into the SAME matter accumulate their subjects in
-    /// filing order; both singleton conversations land in one created
-    /// matter when the filing model repeats one decision.
+    /// filing order: the first conversation is pre-filed into a
+    /// matter, and later conversations with shared content reach the
+    /// same matter as an FTS candidate, so two lens events land on
+    /// one matter id.
     #[test]
     fn filings_into_one_matter_accumulate_their_subjects() {
         let (store, dir) = crafted_arc("pipeline-matter-accumulate");
+        ready_row(&store, 1, 101, "Zephyr project kickoff.\n\nOne.");
+        ready_row(&store, 2, 102, "Zephyr project follow-up.\n\nTwo.");
+        ready_row(&store, 3, 103, "Zephyr project wrap-up.\n\nThree.");
+        let matter_id = store
+            .with_conn(|conn| {
+                let matter = crate::store::kb::matters::create_matter(
+                    conn,
+                    "Filed matter",
+                    "",
+                    0,
+                    crate::store::kb::matters::KbSource::Model,
+                )?;
+                // The first conversation is already filed into the
+                // matter; the drain's conversations reach it through
+                // the FTS candidates their shared content produces.
+                conn.execute(
+                    "INSERT INTO message_filings
+                         (message_id, state, filing_version, matter_id, updated_ms)
+                     VALUES (101, 'filed', ?1, ?2, ?3)",
+                    rusqlite::params![
+                        crate::store::schema::FILING_VERSION as i64,
+                        matter,
+                        now_unix_ms() as i64,
+                    ],
+                )?;
+                Ok::<_, rusqlite::Error>(matter)
+            })
+            .unwrap()
+            .unwrap();
+        let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
+                file_into_matter(matter_id),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.last_matter.as_deref(), Some("Filed matter"));
+        assert_eq!(
+            state.matter_emails,
+            vec!["A subject".to_string(), "A subject".to_string()],
+            "two filings into one matter accumulate"
+        );
+        assert_eq!(state.filings_total, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The matter lens is one MATTER wide, not one name wide: two
+    /// created matters that happen to share a title are distinct
+    /// matters, and the second filing swaps the lens — the first
+    /// matter's subjects never linger under the second's identical
+    /// name.
+    #[test]
+    fn same_name_different_id_matters_swap_their_email_lists() {
+        let (store, dir) = crafted_arc("pipeline-matter-twin-names");
         ready_row(&store, 1, 101, "Hello,\n\nOne.");
         ready_row(&store, 2, 102, "Hello,\n\nTwo.");
         let runner = PipelineRunner::new(store);
+        runner
+            .start(
+                Some("test-model".to_string()),
+                Box::new(|_, _| Ok(llm_ok(GOOD_JSON))),
+                typed_idle_fake(),
+                Box::new(|_| {
+                    Ok(
+                        r#"{"action":"create","title":"Twin matter","observations":[]}"#
+                            .to_string(),
+                    )
+                }),
+                injected_fake(),
+                None,
+            )
+            .unwrap();
+        let state = wait_until_done(&runner);
+        assert!(state.idle_done);
+        assert_eq!(state.last_matter.as_deref(), Some("Twin matter"));
+        assert_eq!(
+            state.matter_emails,
+            vec!["A subject".to_string()],
+            "the twin-named first matter's list is gone with the lens swap"
+        );
+        assert_eq!(state.filings_total, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A filing whose matter name fails to resolve counts its rows
+    /// but contributes no subjects — they would land beside the
+    /// previous matter's list.
+    #[test]
+    fn an_unresolved_matter_name_counts_rows_but_never_pushes_subjects() {
+        let mut state = PipelineState {
+            last_matter: Some("Earlier matter".to_string()),
+            matter_emails: vec!["Earlier subject".to_string()],
+            ..PipelineState::default()
+        };
+        let mut lens_matter = Some(7);
+        apply_filed_outcome(
+            &mut state,
+            &mut lens_matter,
+            9,
+            None,
+            Some((3, vec!["s".into()])),
+        );
+        assert_eq!(state.filings_total, 3, "the rows still count");
+        assert_eq!(
+            state.matter_emails,
+            vec!["Earlier subject".to_string()],
+            "the subjects never land on another matter's list"
+        );
+        assert_eq!(state.last_matter.as_deref(), Some("Earlier matter"));
+        assert_eq!(lens_matter, Some(7), "an unresolved name swaps nothing");
+    }
+
+    /// The filed-conversation lens reads this run's rows only: a row
+    /// an earlier run filed into the same matter and conversation
+    /// (older updated_ms) stays out of the count and the subjects.
+    #[test]
+    fn filed_conversation_counts_only_this_runs_rows() {
+        let (store, dir) = crafted_arc("pipeline-filed-conversation-run-scope");
+        ready_row(&store, 1, 101, "Hello,\n\nOne.");
+        ready_row(&store, 2, 102, "Hello,\n\nTwo.");
+        let run_started_ms = now_unix_ms();
+        let runner = PipelineRunner::new(store.clone());
         runner
             .start(
                 Some("test-model".to_string()),
@@ -1802,14 +2044,42 @@ mod tests {
                 None,
             )
             .unwrap();
-        let state = wait_until_done(&runner);
-        assert!(state.idle_done);
-        assert_eq!(state.last_matter.as_deref(), Some("Filed matter"));
+        let _ = wait_until_done(&runner);
+        let matter_id = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT matter_id FROM message_filings WHERE message_id = 102",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .unwrap()
+            .unwrap();
+        // Backdate one row into a previous run.
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE message_filings SET updated_ms = ?1 WHERE message_id = 101",
+                    rusqlite::params![run_started_ms as i64 - 1_000],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        let (backdated_count, backdated_subjects) = store
+            .with_conn(|conn| filed_conversation(conn, matter_id, -101, run_started_ms))
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            state.matter_emails,
-            vec!["A subject".to_string(), "A subject".to_string()]
+            (backdated_count, backdated_subjects.as_slice()),
+            (0, [].as_slice()),
+            "a previous run's row is not this run's filing"
         );
-        assert_eq!(state.filings_total, 2);
+        let (fresh_count, fresh_subjects) = store
+            .with_conn(|conn| filed_conversation(conn, matter_id, -102, run_started_ms))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fresh_count, 1);
+        assert_eq!(fresh_subjects, vec!["A subject".to_string()]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

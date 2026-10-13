@@ -77,6 +77,35 @@ export default function App() {
 
   const [closeAsk, setCloseAsk] = useState(false);
   const [stopAsk, setStopAsk] = useState(false);
+  // A stop that reports nothing stopped or fails outright must not
+  // vanish silently — the message stands by the Stop button until the
+  // next attempt or a short timeout.
+  const [stopFailure, setStopFailure] = useState<string | null>(null);
+
+  const requestStop = () => {
+    stopQueue();
+    // Backend-direct: after a webview reload the store reads idle
+    // while the engine still runs — the store must not gate the stop.
+    void invoke<boolean>("run_stop")
+      .then((stopped) => {
+        setStopFailure(
+          stopped ? null : "Nothing was stopped — the run may have just ended.",
+        );
+      })
+      .catch(() => {
+        setStopFailure("Stop failed — try again.");
+      });
+  };
+
+  useEffect(() => {
+    if (stopFailure === null) return;
+    const timer = setTimeout(() => {
+      setStopFailure(null);
+    }, 5000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [stopFailure]);
 
   // Rust blocks a window close while a run is live and pings this
   // event instead; the user decides between stopping or staying open.
@@ -170,6 +199,7 @@ export default function App() {
             <RunControl
               live={live}
               queueActive={queueActive}
+              stopFailure={stopFailure}
               onStop={() => {
                 setStopAsk(true);
               }}
@@ -212,11 +242,7 @@ export default function App() {
             <AlertDialogAction
               onClick={() => {
                 setStopAsk(false);
-                stopQueue();
-                // Backend-direct: after a webview reload the store
-                // reads idle while the engine still runs — the store
-                // must not gate the stop.
-                void invoke("run_stop").catch(() => undefined);
+                requestStop();
               }}
             >
               Stop run
@@ -249,8 +275,7 @@ export default function App() {
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                stopQueue();
-                void invoke("run_stop").catch(() => undefined);
+                requestStop();
               }}
             >
               Stop and close
@@ -271,10 +296,12 @@ export default function App() {
 function RunControl({
   live,
   queueActive,
+  stopFailure,
   onStop,
 }: {
   readonly live: LiveRunState;
   readonly queueActive: boolean;
+  readonly stopFailure: string | null;
   readonly onStop: () => void;
 }) {
   const page = useStore($page);
@@ -305,6 +332,11 @@ function RunControl({
           </span>
         )}
         <OwnerPill card={card} />
+        {stopFailure !== null && (
+          <span role="status" className="text-red-600 dark:text-red-400">
+            {stopFailure}
+          </span>
+        )}
         {kind === "owned" && (
           <Button size="sm" variant="destructive" onClick={onStop}>
             Stop run
@@ -317,6 +349,11 @@ function RunControl({
     return (
       <div className="flex items-center gap-3 text-xs text-neutral-500">
         <span>Starting {live.pendingStart ?? "queue"}…</span>
+        {stopFailure !== null && (
+          <span role="status" className="text-red-600 dark:text-red-400">
+            {stopFailure}
+          </span>
+        )}
         <Button size="sm" variant="destructive" onClick={onStop}>
           Stop run
         </Button>

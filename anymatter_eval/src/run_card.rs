@@ -166,7 +166,7 @@ struct Live {
 
 impl Live {
     fn snapshot(&self, identity: &Identity, now_ms: u64) -> RunCardDoc {
-        RunCardDoc {
+        let mut card = RunCardDoc {
             schema: RUN_CARD_SCHEMA.to_string(),
             v: RUN_CARD_VERSION,
             run_id: identity.run_id.clone(),
@@ -194,7 +194,57 @@ impl Live {
             last_matter: self.last_matter.clone(),
             matter_emails: self.matter_emails.clone(),
             ask: self.ask.clone(),
-        }
+        };
+        bound_strings(&mut card);
+        card
+    }
+}
+
+/// Upper bound for any single string a card carries — the writer's
+/// own mirror of the GUI reader's cap. Row counts alone cannot bound
+/// the file: one pathological model value must never push the card
+/// past the reader's 1 MiB file gate and make a live run invisible.
+const MAX_STRING_BYTES: usize = 4 * 1024;
+
+/// Truncate a string to [`MAX_STRING_BYTES`] without splitting a
+/// multi-byte character.
+fn cap_string(value: &mut String) {
+    if value.len() <= MAX_STRING_BYTES {
+        return;
+    }
+    let mut end = MAX_STRING_BYTES;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value.truncate(end);
+}
+
+fn bound_strings(card: &mut RunCardDoc) {
+    cap_string(&mut card.run_id);
+    cap_string(&mut card.scenario);
+    cap_string(&mut card.phase);
+    if let Some(email) = &mut card.last_email {
+        cap_string(&mut email.sender);
+        cap_string(&mut email.subject);
+    }
+    if let Some(matter) = &mut card.last_matter {
+        cap_string(matter);
+    }
+    if let Some(ask) = &mut card.ask {
+        cap_string(&mut ask.qid);
+        cap_string(&mut ask.question);
+    }
+    for event in &mut card.events {
+        cap_string(event);
+    }
+    for fact in &mut card.email_facts {
+        cap_string(&mut fact.kind);
+        cap_string(&mut fact.subject);
+        cap_string(&mut fact.predicate);
+        cap_string(&mut fact.value);
+    }
+    for matter in &mut card.matter_emails {
+        cap_string(matter);
     }
 }
 
@@ -296,6 +346,24 @@ impl RunCardHandle {
         self.live
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Clears the ask marker when dropped — every exit from the ask loop
+/// (error, timeout, panic, completion) leaves the card clean, so a
+/// failed run never keeps "Asking" forever.
+#[derive(Debug, Clone)]
+pub(crate) struct AskGuard(RunCardHandle);
+
+impl AskGuard {
+    pub(crate) fn arm(card: &RunCardHandle) -> Self {
+        Self(card.clone())
+    }
+}
+
+impl Drop for AskGuard {
+    fn drop(&mut self) {
+        self.0.clear_ask();
     }
 }
 
@@ -700,6 +768,91 @@ mod tests {
         tokio::time::sleep(POLL_INTERVAL * 2).await;
         let after = read_card(&path).unwrap().alive_at_unix_ms;
         assert!(after > before, "alive_at {before} must advance to {after}");
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Pathological string values stay bounded on the writer side:
+    /// one huge model value must not push the card past the reader's
+    /// 1 MiB file gate and make the run invisible.
+    #[tokio::test]
+    async fn oversized_string_values_are_capped_in_the_written_card() {
+        let dir = fresh_dir("string-caps");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-caps", "s", CardOwner::Gui, 1).unwrap();
+        let path = card_path(&runs, "run-caps");
+        let huge = "x".repeat(2 * 1024 * 1024);
+        let handle = card.handle();
+        handle.set_progress(&huge, 1, 2, 1.0, None);
+        handle.set_pipeline_facts(
+            Some(LastEmailDoc {
+                sender: huge.clone(),
+                subject: huge.clone(),
+            }),
+            vec![FactTailDoc {
+                kind: huge.clone(),
+                subject: huge.clone(),
+                predicate: huge.clone(),
+                value: huge.clone(),
+            }],
+            1,
+            Some(huge.clone()),
+            vec![huge.clone()],
+            1,
+        );
+        handle.set_ask("Q05", &huge);
+        handle.push_event_line(&huge);
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+
+        let written = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            written <= 1024 * 1024,
+            "the card stays under the reader's file gate, got {written} bytes"
+        );
+        let parsed = read_card(&path).unwrap();
+        assert_eq!(parsed.phase.len(), MAX_STRING_BYTES);
+        assert_eq!(
+            parsed.last_email.as_ref().unwrap().sender.len(),
+            MAX_STRING_BYTES
+        );
+        assert_eq!(parsed.email_facts[0].value.len(), MAX_STRING_BYTES);
+        assert_eq!(
+            parsed.last_matter.as_deref().unwrap().len(),
+            MAX_STRING_BYTES
+        );
+        assert_eq!(parsed.matter_emails[0].len(), MAX_STRING_BYTES);
+        assert_eq!(
+            parsed.ask.as_ref().unwrap().question.len(),
+            MAX_STRING_BYTES
+        );
+        assert_eq!(parsed.events[0].len(), MAX_STRING_BYTES);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ask guard clears the marker on every exit, including the
+    /// early one: a failed ask must never leave the card asking
+    /// forever.
+    #[tokio::test]
+    async fn the_ask_guard_clears_the_marker_when_the_ask_loop_exits_early() {
+        let dir = fresh_dir("ask-guard");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-guard", "s", CardOwner::Gui, 1).unwrap();
+        let path = card_path(&runs, "run-guard");
+
+        async fn failing_ask_phase(card: &RunCard) -> Result<(), String> {
+            let _guard = AskGuard::arm(&card.handle());
+            card.handle().set_ask("Q05", "why?");
+            Err("ask failed".to_string())
+        }
+        failing_ask_phase(&card).await.unwrap_err();
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+
+        let parsed = read_card(&path).unwrap();
+        assert_eq!(
+            parsed.ask, None,
+            "a failed ask leaves no marker on the card"
+        );
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }

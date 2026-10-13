@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "./App";
@@ -350,5 +350,50 @@ describe("close while a run is live", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(invoked).toContain("run_status");
     expect(invoked).not.toContain("plugin:window|close");
+  });
+});
+
+describe("stop failures", () => {
+  // The mock returns different shapes per command, so the handler
+  // declares `unknown` rather than mixing inferred return types.
+  const stopFailureCommands = (cmd: string): unknown => {
+    if (cmd === "live_run_cards") return [ownedCard()];
+    if (cmd === "run_stop") return false;
+    return null;
+  };
+  const stopErrorCommands = (cmd: string): unknown => {
+    if (cmd === "live_run_cards") return [ownedCard()];
+    if (cmd === "run_stop") return Promise.reject(new Error("backend gone"));
+    return null;
+  };
+
+  it("surfaces a transient failure when the backend has nothing to stop", async () => {
+    mockCommands(stopFailureCommands);
+
+    render(<App />);
+    await screen.findByText("north");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByText("Stop run"));
+
+    expect(
+      await screen.findByRole("status"),
+    ).toHaveTextContent("Nothing was stopped");
+  });
+
+  it("surfaces a transient failure when the stop command errors", async () => {
+    mockCommands(stopErrorCommands);
+
+    render(<App />);
+    await screen.findByText("north");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByText("Stop run"));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Stop failed",
+    );
   });
 });

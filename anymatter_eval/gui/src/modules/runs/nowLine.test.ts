@@ -142,14 +142,16 @@ describe("stepLine", () => {
     });
   });
 
-  it("holds the asking line once the ask marker opens, before ask progress lands", () => {
+  it("keeps the pipeline's step line while the ask marker opens before ask progress lands", () => {
+    // The marker promotes nothing: until ask-scoped progress lands,
+    // the pipeline phase's own step line stands.
     expect(
       stepLine(
         card({
           ask: { qid: "Q01", question: "who approved?" },
         }),
-      ),
-    ).toBeNull();
+      )?.phase,
+    ).toBe("extracting");
   });
 
   it("clamps the current item at the total when a phase sits completed", () => {

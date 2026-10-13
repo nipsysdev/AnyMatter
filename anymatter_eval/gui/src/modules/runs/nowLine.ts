@@ -20,12 +20,6 @@ export interface StepLine {
   eta: StepMeasure | null;
 }
 
-/// The card's step vocabulary: an open ask marker promotes the phase
-/// even in the poll window before ask-scoped progress lands.
-function stepPhase(card: RunCard): string {
-  return card.ask !== null ? "ask" : card.phase;
-}
-
 /// The last completed unit, phase-scoped: the extraction lens during
 /// extraction, the matter lens during filing — only the active
 /// phase's own field renders, so the other lens can never pose as
@@ -57,7 +51,7 @@ export function stepLine(card: RunCard): StepLine | null {
     label: "",
     value: `${String(Math.min(card.done + 1, total))} of ${String(total)}`,
   };
-  switch (stepPhase(card)) {
+  switch (card.phase) {
     case "extracting":
       return stepMeasures("extracting", "email", counts, card);
     case "filing":
@@ -65,9 +59,16 @@ export function stepLine(card: RunCard): StepLine | null {
     case "embedding":
       return stepMeasures("embedding", "message", counts, card);
     case "ask":
-      return card.phase === "ask"
-        ? { phase: "asking", counts: { ...counts, label: "question" }, percent: null, rate: null, eta: null }
-        : null;
+      // The ask phase reports counts only — its counter stands still
+      // while a question is being answered, so a percent, rate, or
+      // ETA would freeze mid-phase.
+      return {
+        phase: "asking",
+        counts: { ...counts, label: "question" },
+        percent: null,
+        rate: null,
+        eta: null,
+      };
     default:
       return null;
   }
