@@ -9,8 +9,19 @@ tick_seconds="${HOST_GATE_TICK_SECONDS:-30}"
 max_ticks="${HOST_GATE_MAX_TICKS:-120}"
 min_free_mb="${HOST_GATE_MIN_FREE_MB:-4096}"
 engine_processes="${HOST_GATE_ENGINE_PROCESSES:-swiftlm anymatter_eval anymatter-cli}"
-case "$max_ticks" in
-  ''|*[!0-9]*|0) echo "host gate: HOST_GATE_MAX_TICKS must be a positive integer" >&2; exit 1 ;;
+require_positive_int() {
+  case "$1" in
+    ''|*[!0-9]*) echo "host gate: $2 must be a positive integer" >&2; exit 1 ;;
+  esac
+  if [ "$1" -eq 0 ]; then
+    echo "host gate: $2 must be a positive integer" >&2
+    exit 1
+  fi
+}
+require_positive_int "$tick_seconds" "HOST_GATE_TICK_SECONDS"
+require_positive_int "$max_ticks" "HOST_GATE_MAX_TICKS"
+case "$min_free_mb" in
+  ''|*[!0-9]*) echo "host gate: HOST_GATE_MIN_FREE_MB must be a non-negative integer" >&2; exit 1 ;;
 esac
 page_size=$(sysctl -n hw.pagesize)
 command -v jq >/dev/null 2>&1 || { echo "host gate: jq not found on PATH — run-card liveness check unavailable" >&2; exit 1; }

@@ -4,7 +4,7 @@
 //! future-skewed cards must not.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn gate_script() -> PathBuf {
@@ -89,7 +89,7 @@ fn stdout_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-struct ChildGuard(std::process::Child);
+struct ChildGuard(Child);
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
@@ -108,6 +108,25 @@ fn proceeds_when_host_is_idle() {
     assert!(
         output.status.success(),
         "gate should proceed on an idle host\nstdout:\n{stdout}"
+    );
+}
+
+#[test]
+fn rejects_invalid_max_ticks() {
+    let state_dir = scratch_state_dir("invalid-max-ticks");
+    let _guard = StateDirGuard(state_dir.clone());
+    let mut cmd = gate_command(&state_dir);
+    cmd.env("HOST_GATE_MAX_TICKS", "abc");
+    let output = run_gate(&mut cmd);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "gate should reject a non-numeric max tick count\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("must be a positive integer"),
+        "rejection should name the invalid setting\nstderr:\n{stderr}"
     );
 }
 
