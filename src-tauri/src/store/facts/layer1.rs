@@ -21,7 +21,7 @@ use crate::mlx::json::{parse_model_json, strip_markdown_fences, strip_think_span
 use crate::store::facts::{EvidenceSpan, Fact, FactStatus};
 use crate::store::ledger::{GESTURE_CATEGORIES, TYPE_CATEGORIES};
 
-pub(crate) const EXTRACTION_VERSION: u64 = 3;
+pub(crate) const EXTRACTION_VERSION: u64 = 4;
 
 const EXTRACTION_BODY_CAP: usize = 8_000;
 const MAX_QUOTED_NAME_WORDS: usize = 10;
@@ -36,6 +36,12 @@ const PREDICATE_MENTION: &str = "mention";
 pub(crate) const PREDICATE_SENDER_CLASS: &str = "sender_class";
 
 pub(crate) const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "newsletter"];
+
+/// Near-menu sender_class answers the model really emits for machine
+/// senders, each mapping onto one legal class. Exact strings only —
+/// a value with no menu slot and no alias still fails the menu check.
+const SENDER_CLASS_ALIASES: [(&str, &str); 2] =
+    [("mailing-list", "system"), ("auto-reply", "system")];
 
 const SYSTEM_PROMPT: &str = "\
 You extract structured facts from one email message. Reply with a single JSON object of exactly this shape:
@@ -239,13 +245,15 @@ impl fmt::Display for LlmCallError {
 
 /// A successful extraction: canonicalized output, the ladder rung that
 /// won, whether the retry call produced it, how many fabricated name
-/// fields were dropped, and the raw winning output (store-only).
+/// fields were dropped, how many sender_class aliases were applied,
+/// and the raw winning output (store-only).
 #[derive(Debug, PartialEq)]
 pub(crate) struct ExtractionProduct {
     pub(crate) output: ExtractionOutput,
     pub(crate) rung: LadderRung,
     pub(crate) retried: bool,
     pub(crate) fabrication_attempts: u32,
+    pub(crate) sender_class_aliases: u32,
     pub(crate) raw: String,
 }
 
@@ -255,7 +263,7 @@ pub(crate) struct ExtractionProduct {
 /// class (retryable writes nothing — the message stays claimable).
 #[derive(Debug, PartialEq)]
 pub(crate) enum ExtractionResult {
-    Extracted(ExtractionProduct),
+    Extracted(Box<ExtractionProduct>),
     ParseTerminal { raw: String },
     Fatal(LlmCallError),
 }
@@ -333,7 +341,7 @@ pub(crate) fn extract_with_retry(
     input: &ExtractionInput,
     llm: &mut dyn FnMut(Option<&str>) -> Result<String, LlmCallError>,
 ) -> ExtractionResult {
-    let mut fabrication_attempts = 0u32;
+    let mut counts = CanonicalizeCounts::default();
     let mut last_raw = String::new();
     for attempt in 0..2u8 {
         let retry_notice = (attempt == 1).then_some(RETRY_NOTICE);
@@ -342,24 +350,32 @@ pub(crate) fn extract_with_retry(
             Err(e) => return ExtractionResult::Fatal(e),
         };
         last_raw = raw;
-        if let Some((output, rung)) =
-            parse_and_canonicalize(&last_raw, input, &mut fabrication_attempts)
-        {
-            return ExtractionResult::Extracted(ExtractionProduct {
+        if let Some((output, rung)) = parse_and_canonicalize(&last_raw, input, &mut counts) {
+            return ExtractionResult::Extracted(Box::new(ExtractionProduct {
                 output,
                 rung,
                 retried: attempt == 1,
-                fabrication_attempts,
+                fabrication_attempts: counts.fabrication_attempts,
+                sender_class_aliases: counts.sender_class_aliases,
                 raw: last_raw,
-            });
+            }));
         }
     }
     ExtractionResult::ParseTerminal { raw: last_raw }
 }
 
-/// Ladder parse plus every hard guarantee: a sender_class outside the
-/// four classes makes the whole output schema-invalid (drives the
-/// retry → terminal path), scalar fields are trimmed, topics clamped,
+/// Canonicalization counters summed across both attempts.
+#[derive(Default)]
+struct CanonicalizeCounts {
+    fabrication_attempts: u32,
+    sender_class_aliases: u32,
+}
+
+/// Ladder parse plus every hard guarantee: a sender_class value is
+/// first mapped through [`SENDER_CLASS_ALIASES`] (each application
+/// counted), and anything still outside the four classes makes the
+/// whole output schema-invalid (drives the retry → terminal path),
+/// scalar fields are trimmed, topics clamped,
 /// `type`/`gesture` filtered to their closed menus (off-menu answers
 /// drop to None — the rest of the output still lands), and quoted
 /// names span-verified against the body. `None` = the attempt does
@@ -367,9 +383,17 @@ pub(crate) fn extract_with_retry(
 fn parse_and_canonicalize(
     raw: &str,
     input: &ExtractionInput,
-    fabrication_attempts: &mut u32,
+    counts: &mut CanonicalizeCounts,
 ) -> Option<(ExtractionOutput, LadderRung)> {
     let (mut output, rung) = parse_model_json::<ExtractionOutput>(raw)?;
+    output.sender_class = output.sender_class.trim().to_lowercase();
+    if let Some((_, to)) = SENDER_CLASS_ALIASES
+        .iter()
+        .find(|(from, _)| output.sender_class.as_str() == *from)
+    {
+        output.sender_class = to.to_string();
+        counts.sender_class_aliases += 1;
+    }
     if !SENDER_CLASSES.contains(&output.sender_class.as_str()) {
         return None;
     }
@@ -404,12 +428,12 @@ fn parse_and_canonicalize(
     verify_quoted_name(
         &mut output.salutation_name,
         &greeting_region(&input.body_text),
-        fabrication_attempts,
+        &mut counts.fabrication_attempts,
     );
     verify_quoted_name(
         &mut output.signature_name,
         &signoff_region(&input.body_text),
-        fabrication_attempts,
+        &mut counts.fabrication_attempts,
     );
     Some((output, rung))
 }
@@ -660,6 +684,7 @@ pub(crate) struct ExtractionTelemetry {
     pub(crate) parse_repaired: u64,
     pub(crate) retries: u64,
     pub(crate) fabrication_attempts: u64,
+    pub(crate) sender_class_aliases: u64,
     pub(crate) terminal_parse: u64,
     pub(crate) terminal_length: u64,
     pub(crate) transport_terminal: u64,
@@ -679,13 +704,14 @@ impl ExtractionTelemetry {
 
     pub(crate) fn line(&self) -> String {
         format!(
-            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} terminal=parse:{} length:{} transport_terminal={} finish=absent:{} unrecognized:{}",
+            "extraction: extracted={} parse=strict:{} lenient:{} repaired:{} retries={} fabrication_attempts={} sender_class_aliases={} terminal=parse:{} length:{} transport_terminal={} finish=absent:{} unrecognized:{}",
             self.extracted,
             self.parse_strict,
             self.parse_lenient,
             self.parse_repaired,
             self.retries,
             self.fabrication_attempts,
+            self.sender_class_aliases,
             self.terminal_parse,
             self.terminal_length,
             self.transport_terminal,
@@ -982,6 +1008,8 @@ fn canonicalize_typed_candidates(candidates: Vec<TypedCandidate>) -> Vec<TypedCa
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn input(body: &str) -> ExtractionInput {
@@ -1660,6 +1688,7 @@ mod tests {
             parse_repaired: 1,
             retries: 4,
             fabrication_attempts: 2,
+            sender_class_aliases: 5,
             terminal_parse: 1,
             terminal_length: 1,
             transport_terminal: 2,
@@ -1669,7 +1698,96 @@ mod tests {
         let line = t.line();
         assert_eq!(
             line,
-            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 terminal=parse:1 length:1 transport_terminal=2 finish=absent:1 unrecognized:3"
+            "extraction: extracted=12 parse=strict:8 lenient:3 repaired:1 retries=4 fabrication_attempts=2 sender_class_aliases=5 terminal=parse:1 length:1 transport_terminal=2 finish=absent:1 unrecognized:3"
         );
+    }
+
+    // ---- sender_class vocabulary ----
+
+    /// The captured real-model replies frozen in
+    /// layer1-fixtures/extraction-off-vocabulary-replies.json: valid
+    /// JSON, full key set, dead only on sender_class vocabulary
+    /// ("mailing-list" / "auto-reply" against the four-class menu).
+    /// Each must extract, with the sender_class landed on "system"
+    /// and the `type` field kept verbatim (its own closed menu
+    /// already carries those values).
+    #[test]
+    fn captured_off_vocabulary_replies_extract_with_system_class() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/store/facts/layer1-fixtures/extraction-off-vocabulary-replies.json");
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for row in doc["rows"].as_array().unwrap() {
+            let raw_output = row["raw_output"].as_str().unwrap();
+            let result = extract_with_retry(&input(&body_with_names()), &mut |_| {
+                Ok(raw_output.to_string())
+            });
+            let ExtractionResult::Extracted(product) = result else {
+                panic!(
+                    "expected Extracted for captured reply {}",
+                    row["message_id"]
+                );
+            };
+            assert_eq!(
+                product.output.sender_class, "system",
+                "off-menu machine sender lands on the machine class"
+            );
+            assert_eq!(
+                product.output.message_type.as_deref(),
+                row["sender_class"].as_str(),
+                "type keeps its own legal menu value"
+            );
+            assert_eq!(product.sender_class_aliases, 1);
+            assert!(!product.retried, "the first reply is already valid");
+        }
+    }
+
+    /// Case and surrounding whitespace fold to the language
+    /// precedent before validation, so " Mailing-List " hits the
+    /// alias table like its lowercase twin.
+    #[test]
+    fn sender_class_trim_and_case_folds_before_aliasing() {
+        let raw = r#"{"language":"en","sender_class":"  Mailing-List  ","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"mailing-list"}"#;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.sender_class, "system");
+        assert_eq!(product.sender_class_aliases, 1);
+        assert!(!product.retried);
+    }
+
+    /// The menu keeps meaning: an in-vocabulary value passes through
+    /// untouched — aliasing never rewrites a legal answer.
+    #[test]
+    fn in_vocabulary_sender_class_passes_through_unaliased() {
+        let raw = r#"{"language":"en","sender_class":"system","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"notification"}"#;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| Ok(raw.to_string()));
+        let ExtractionResult::Extracted(product) = result else {
+            panic!("expected Extracted");
+        };
+        assert_eq!(product.output.sender_class, "system");
+        assert_eq!(product.output.message_type.as_deref(), Some("notification"));
+        assert!(!product.retried);
+    }
+
+    /// The menu keeps meaning: a value with no alias and no menu slot
+    /// still rejects through retry -> terminal.
+    #[test]
+    fn unmappable_sender_class_still_rejects() {
+        let raw = r#"{"language":"en","sender_class":"banana","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
+        let mut calls = 0;
+        let result = extract_with_retry(&input(&body_with_names()), &mut |_| {
+            calls += 1;
+            Ok(raw.to_string())
+        });
+        assert_eq!(
+            result,
+            ExtractionResult::ParseTerminal {
+                raw: raw.to_string()
+            },
+            "unmappable sender_class drives the retry -> terminal path"
+        );
+        assert_eq!(calls, 2);
     }
 }

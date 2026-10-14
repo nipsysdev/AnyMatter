@@ -1,0 +1,81 @@
+{
+  "captured_at_unix": 1791948890.490305,
+  "rows": [
+    {
+      "message_id": -75,
+      "rfc_message_id": "a54f41629f36860c4833c1749579056b.3282230@designmtl.example",
+      "fail_reason": "parse",
+      "raw_output": "{\"language\": \"en\", \"sender_class\": \"mailing-list\", \"salutation_name\": null, \"signature_name\": null, \"topics\": [\"mailing list\", \"subscription\", \"confirmation\"], \"transaction_kind\": null, \"type\": \"mailing-list\", \"gesture\": null}",
+      "syntactic_json": true,
+      "sender_class": "mailing-list",
+      "language": "en",
+      "top_level_keys": [
+        "gesture",
+        "language",
+        "salutation_name",
+        "sender_class",
+        "signature_name",
+        "topics",
+        "transaction_kind",
+        "type"
+      ]
+    },
+    {
+      "message_id": -73,
+      "rfc_message_id": "CAz6i6DxsYG0MKLk.B8mZfuk7zZ.87C6I@northlightstudio.example",
+      "fail_reason": "parse",
+      "raw_output": "{\"language\": \"en\", \"sender_class\": \"auto-reply\", \"salutation_name\": null, \"signature_name\": null, \"topics\": [\"out of office\", \"unavailable\", \"staging link\"], \"transaction_kind\": null, \"type\": \"auto-reply\", \"gesture\": null}",
+      "syntactic_json": true,
+      "sender_class": "auto-reply",
+      "language": "en",
+      "top_level_keys": [
+        "gesture",
+        "language",
+        "salutation_name",
+        "sender_class",
+        "signature_name",
+        "topics",
+        "transaction_kind",
+        "type"
+      ]
+    },
+    {
+      "message_id": -72,
+      "rfc_message_id": "84E4A8DC-6DEE-498E-913C-9B847AF2B3C9@northlightstudio.example",
+      "fail_reason": "parse",
+      "raw_output": "{\"language\": \"en\", \"sender_class\": \"auto-reply\", \"salutation_name\": null, \"signature_name\": null, \"topics\": [\"out of office\", \"return date\", \"coverage\"], \"transaction_kind\": null, \"type\": \"auto-reply\", \"gesture\": null}",
+      "syntactic_json": true,
+      "sender_class": "auto-reply",
+      "language": "en",
+      "top_level_keys": [
+        "gesture",
+        "language",
+        "salutation_name",
+        "sender_class",
+        "signature_name",
+        "topics",
+        "transaction_kind",
+        "type"
+      ]
+    },
+    {
+      "message_id": -71,
+      "rfc_message_id": "5aa21b6a879fd46063465e7434bb762f.1941914@designmtl.example",
+      "fail_reason": "parse",
+      "raw_output": "{\"language\": \"en\", \"sender_class\": \"mailing-list\", \"salutation_name\": null, \"signature_name\": null, \"topics\": [\"mailing list\", \"subscription\", \"design\"], \"transaction_kind\": null, \"type\": \"mailing-list\", \"gesture\": null}",
+      "syntactic_json": true,
+      "sender_class": "mailing-list",
+      "language": "en",
+      "top_level_keys": [
+        "gesture",
+        "language",
+        "salutation_name",
+        "sender_class",
+        "signature_name",
+        "topics",
+        "transaction_kind",
+        "type"
+      ]
+    }
+  ]
+}

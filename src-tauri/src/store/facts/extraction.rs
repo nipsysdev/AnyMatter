@@ -221,6 +221,7 @@ pub(crate) fn extraction_tick<S: TickEvents>(
                 telemetry.retries += 1;
             }
             telemetry.fabrication_attempts += product.fabrication_attempts as u64;
+            telemetry.sender_class_aliases += product.sender_class_aliases as u64;
             Ok(TickOutcome::Extracted)
         }
     }
