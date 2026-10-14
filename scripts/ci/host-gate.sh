@@ -9,7 +9,11 @@ tick_seconds="${HOST_GATE_TICK_SECONDS:-30}"
 max_ticks="${HOST_GATE_MAX_TICKS:-120}"
 min_free_mb="${HOST_GATE_MIN_FREE_MB:-4096}"
 engine_processes="${HOST_GATE_ENGINE_PROCESSES:-swiftlm anymatter_eval anymatter-cli}"
+case "$max_ticks" in
+  ''|*[!0-9]*|0) echo "host gate: HOST_GATE_MAX_TICKS must be a positive integer" >&2; exit 1 ;;
+esac
 page_size=$(sysctl -n hw.pagesize)
+command -v jq >/dev/null 2>&1 || { echo "host gate: jq not found on PATH — run-card liveness check unavailable" >&2; exit 1; }
 
 host_busy_reason() {
   local now_ms card alive_ms card_id name free_mb
@@ -20,10 +24,10 @@ host_busy_reason() {
     case "$alive_ms" in ''|*[!0-9]*) continue ;; esac
     # A card is fresh while its heartbeat is at most 30s old and at
     # most 60s in the future (clock-skew guard) — same rule the GUI
-    # uses in gui/src-tauri/src/runcards.rs.
+    # uses in anymatter_eval/gui/src-tauri/src/runcards.rs.
     if (( now_ms - alive_ms <= 30000 && alive_ms <= now_ms + 60000 )); then
       card_id=$(jq -r '.run_id // empty' "$card" 2>/dev/null)
-      echo "host busy: fresh run card ${card_id:-$card}"
+      echo "host busy: fresh run card ${card_id:-$(basename "$card")}"
       return 0
     fi
   done
@@ -46,6 +50,7 @@ host_busy_reason() {
   return 1
 }
 
+reason=""
 for ((tick = 1; tick <= max_ticks; tick++)); do
   if ! reason=$(host_busy_reason); then
     echo "host free — proceeding"

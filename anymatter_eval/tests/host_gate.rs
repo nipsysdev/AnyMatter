@@ -89,6 +89,15 @@ fn stdout_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+struct ChildGuard(std::process::Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn proceeds_when_host_is_idle() {
     let state_dir = scratch_state_dir("idle");
@@ -124,6 +133,60 @@ fn parks_on_fresh_run_card() {
     assert!(
         stdout.contains("gate-test-fresh"),
         "park output should name the blocking run card\nstdout:\n{stdout}"
+    );
+}
+
+#[test]
+fn parks_on_engine_process() {
+    let _sleeper = ChildGuard(
+        Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep"),
+    );
+    let state_dir = scratch_state_dir("engine-proc");
+    let _guard = StateDirGuard(state_dir.clone());
+    let mut cmd = gate_command(&state_dir);
+    cmd.env("HOST_GATE_ENGINE_PROCESSES", "sleep")
+        .env("HOST_GATE_TICK_SECONDS", "1")
+        .env("HOST_GATE_MAX_TICKS", "2");
+    let output = run_gate(&mut cmd);
+    let stdout = stdout_of(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "gate should exit red on a live engine process\nstdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("engine process"),
+        "park output should name the engine-process signal\nstdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("sleep"),
+        "park output should name the blocking process\nstdout:\n{stdout}"
+    );
+}
+
+#[test]
+fn parks_on_low_memory() {
+    let state_dir = scratch_state_dir("low-mem");
+    let _guard = StateDirGuard(state_dir.clone());
+    let mut cmd = gate_command(&state_dir);
+    cmd.env("HOST_GATE_MIN_FREE_MB", "999999")
+        .env("HOST_GATE_TICK_SECONDS", "1")
+        .env("HOST_GATE_MAX_TICKS", "2");
+    let output = run_gate(&mut cmd);
+    let stdout = stdout_of(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "gate should exit red under the memory floor\nstdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("low disposable memory"),
+        "park output should name the memory signal\nstdout:\n{stdout}"
     );
 }
 
