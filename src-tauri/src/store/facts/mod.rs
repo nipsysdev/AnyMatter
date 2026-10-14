@@ -249,6 +249,7 @@ pub(crate) fn record_model_facts_tx(
            extraction_version = excluded.extraction_version,
            model = excluded.model,
            raw_output = excluded.raw_output,
+           fail_reason = NULL,
            updated_at_unix_ms = excluded.updated_at_unix_ms",
         params![
             message_id,
@@ -1448,6 +1449,38 @@ mod tests {
             )
             .unwrap();
         assert_eq!(raw, None, "the upsert overwrites with the new value");
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn record_model_facts_upsert_clears_stale_fail_reason() {
+        let (conn, dir) = opened("extracted-clears-fail-reason");
+        mark_extraction_terminal(&conn, 1001, 3, "parse", Some("not json"), 1_000).unwrap();
+        record_model_facts(
+            &conn,
+            1001,
+            Some(1001),
+            4,
+            Some("gemma-x"),
+            None,
+            &[fact("topic", "1001", "topic", "fixture-topic")],
+            2_000,
+        )
+        .unwrap();
+        let row: (String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT state, extraction_version, fail_reason
+                   FROM message_extractions WHERE message_id = 1001",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            ("extracted".to_string(), 4, None),
+            "the re-extracted row drops the terminal row's stale fail_reason"
+        );
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
     }
