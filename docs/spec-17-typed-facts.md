@@ -37,10 +37,8 @@ ALTER TABLE messages ADD COLUMN typed_facts_version INTEGER;
 `typed_facts_version` is the per-pass stamp for the typed-facts sweep (same shape
 as `messages.body_version`): a message is claimable when
 `typed_facts_version IS NULL OR typed_facts_version < TYPED_FACTS_VERSION`.
-`EXTRACTION_VERSION` (3) is NOT bumped — layers already done never re-run. This
-also keeps story #55's sequencing trigger (template-economy work before a full
-re-extraction pass) un-fired; the typed pass is new work, not a re-run, and #55's
-future content-addressed cache can wrap this pass cleanly.
+`EXTRACTION_VERSION` (4) is bumped by the sender-class alias change, so messages
+whose v3 decisions predate it re-open for re-extraction.
 
 ## Write path
 

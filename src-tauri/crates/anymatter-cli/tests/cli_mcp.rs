@@ -519,7 +519,7 @@ async fn lists_exactly_the_seven_tools_and_reports_health() {
     assert_eq!(health["store"]["messages"], json!(0));
     assert_eq!(health["model"]["configured"], json!(false));
     assert_eq!(health["model"]["healthy"], json!(false));
-    assert_eq!(health["versions"]["extraction_version"], json!(3));
+    assert_eq!(health["versions"]["extraction_version"], json!(4));
 
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
