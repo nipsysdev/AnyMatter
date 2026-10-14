@@ -455,6 +455,7 @@ pub(crate) mod fixture {
                 model_mode: "base-url".to_string(),
                 model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::new(),
+                stall_window_secs: 900,
                 git_short_hash: "abc1234".to_string(),
                 dirty: false,
             },

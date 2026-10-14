@@ -14,6 +14,7 @@ use super::docs::{
     IngestDoc, LabelsDoc, PipelineProgressDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
 };
 use super::session::{CliSession, SessionError, SharedTail, StderrTail, POLL_INTERVAL};
+use super::stall::{StallDetector, StallOutcome};
 use super::RepeatSpec;
 
 const PIPELINE_CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -332,6 +333,7 @@ async fn phases<W: Write>(
     pipeline_phase(
         session,
         spec.timeouts.pipeline,
+        spec.stall_window,
         record,
         progress,
         spec.card.as_ref(),
@@ -432,10 +434,14 @@ async fn phases<W: Write>(
 /// Start the pipeline (retrying the CLI's retryable "model warming"
 /// error within the budget) and poll status until the terminal state;
 /// success requires idle_done with a null last_error. The terminal
-/// status doc is recorded on both the success and failure paths.
+/// status doc is recorded on both the success and failure paths, and
+/// the stall path too — the frozen sample is the evidence. The stall
+/// detector watches (phase, done) and kills a frozen drain at the
+/// stall window; the budget behind it is the total-cap backstop.
 async fn pipeline_phase<W: Write>(
     session: &CliSession,
     budget: Duration,
+    stall_window: Duration,
     record: &mut RepeatRecord,
     progress: &mut RepeatProgress<W>,
     card: Option<&crate::run_card::RunCardHandle>,
@@ -465,6 +471,7 @@ async fn pipeline_phase<W: Write>(
     }
     // The done line measures the drain itself; the warming window
     // before it can run for minutes without any pipeline work.
+    let mut stall = StallDetector::new(stall_window);
     let drain_started = tokio::time::Instant::now();
     loop {
         let status = session
@@ -512,7 +519,32 @@ async fn pipeline_phase<W: Write>(
                 );
             }
         }
+        match stall.observe(
+            status.phase.as_deref(),
+            status.progress.as_ref().map(|p| p.done),
+            std::time::Instant::now(),
+        ) {
+            StallOutcome::Stalled => {
+                record.pipeline_status = Some(status.clone());
+                let phase = status.phase.as_deref().unwrap_or("unknown");
+                let done = status.progress.as_ref().map_or(0, |p| p.done);
+                return Err(format!(
+                    "pipeline stalled: no progress for {}s (phase {}, done {})",
+                    stall_window.as_secs(),
+                    phase,
+                    done
+                ));
+            }
+            StallOutcome::Suspected => {
+                progress.warn(&format!(
+                    "stall suspected: no pipeline progress for over {}s",
+                    (stall_window / 2).as_secs()
+                ));
+            }
+            StallOutcome::Progress => {}
+        }
         if tokio::time::Instant::now() >= deadline {
+            record.pipeline_status = Some(status.clone());
             return Err("pipeline did not reach a terminal state within the budget".to_string());
         }
         tokio::time::sleep(POLL_INTERVAL).await;
@@ -818,6 +850,14 @@ impl<W: Write> RepeatProgress<W> {
             pipeline_elapsed_ms,
             run_left,
         ));
+    }
+
+    /// Audit warning line (stall suspicion): a real newline line in
+    /// both modes, never throttled — a warning must not hide behind
+    /// the progress cadence. The detector fires it at most once per
+    /// freeze, so no extra dedup lives here.
+    fn warn(&mut self, text: &str) {
+        self.out.line(text);
     }
 
     /// The asks counter is a transient sample of the same phase:
