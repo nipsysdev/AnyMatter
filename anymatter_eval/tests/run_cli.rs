@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use common::fake_swiftlm::{spawn_fake_swiftlm, spawn_fake_swiftlm_with_read_timeout};
+use common::fake_swiftlm::{
+    spawn_fake_swiftlm, spawn_fake_swiftlm_freezing_after, spawn_fake_swiftlm_slow_start,
+    spawn_fake_swiftlm_with_read_timeout,
+};
 use serde_json::{json, Value};
 
 use anymatter_door::runtime::CLAIMS_LOCK;
@@ -1008,6 +1011,173 @@ fn dead_external_endpoint_times_out_at_readiness() {
     assert!(
         tail.contains("[anymatter:cli]"),
         "fixed-code CLI stderr captured in the tail: {tail}"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A model endpoint that goes silent mid-drain wedges the pipeline
+/// with a frozen (phase, done) pair: the stall detector must kill the
+/// repeat at the (tiny, test) stall window — seconds — while the
+/// pipeline budget behind it is far higher (600s), and the failed
+/// record carries the frozen status sample, no labels, and no asks.
+#[test]
+fn stalled_pipeline_fails_at_the_stall_window_not_the_total_cap() {
+    let dir = scratch_dir("stallkill");
+    let runs = dir.join("runs");
+    let state = dir.join("state");
+    let port = spawn_fake_swiftlm_freezing_after(3);
+    let started = Instant::now();
+    let outcome = finish_eval(
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args([
+            "--repeats",
+            "1",
+            "--stall-window-secs",
+            "5",
+            "--timeout-pipeline-secs",
+            "600",
+        ]),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(outcome.output.status.code(), Some(1));
+    assert!(
+        elapsed < Duration::from_secs(120),
+        "the stall kill must end the run in seconds, took {elapsed:?} — \
+         that is the total-cap shape, not the stall shape"
+    );
+
+    let (record_path, record) = single_record(&runs);
+    let repeat = &record["repeats"].as_array().unwrap()[0];
+    assert_eq!(repeat["status"], json!("failed"));
+    let error = repeat["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("pipeline stalled"),
+        "error names the stall: {error}"
+    );
+    assert!(
+        !error.contains("budget"),
+        "the total cap must not be the binding limit: {error}"
+    );
+    assert!(
+        repeat["pipeline_status"].is_object(),
+        "the frozen status sample is recorded as evidence: {}",
+        repeat["pipeline_status"]
+    );
+    assert!(
+        repeat["labels"].is_null(),
+        "no labels on a failed repeat: {}",
+        repeat["labels"]
+    );
+    assert!(
+        repeat["asks"].as_array().is_some_and(Vec::is_empty),
+        "no asks ran past the stall"
+    );
+    assert!(
+        !record_path.with_extension("report.txt").exists(),
+        "a failed repeat is not scored"
+    );
+    let stderr = String::from_utf8_lossy(&outcome.output.stderr);
+    assert!(
+        stderr.contains("no scoreable repeats"),
+        "scoring skips an all-failed run: {stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&outcome.output.stdout);
+    assert!(
+        stdout.contains("stall suspected"),
+        "the half-window warning reaches the run's stdout: {stdout}"
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The budget cap stays behind the stall detector as the total backstop:
+/// a slow-but-progressing drain never trips the stall (default window),
+/// yet the tiny pipeline budget still fails the repeat with the
+/// budget message.
+#[test]
+fn budget_cap_still_trips_despite_progress() {
+    let dir = scratch_dir("budgetcap");
+    let runs = dir.join("runs");
+    let state = dir.join("state");
+    // Every completion answered after 1s: done keeps advancing, the
+    // default 900s stall window can never fire, the 5s budget does.
+    let port = spawn_fake_swiftlm_slow_start(1_000, Duration::from_secs(1));
+    let started = Instant::now();
+    let outcome = finish_eval(
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1", "--timeout-pipeline-secs", "5"]),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(outcome.output.status.code(), Some(1));
+    assert!(
+        elapsed < Duration::from_secs(120),
+        "the budget kill must end the run quickly, took {elapsed:?}"
+    );
+
+    let (_, record) = single_record(&runs);
+    let repeat = &record["repeats"].as_array().unwrap()[0];
+    assert_eq!(repeat["status"], json!("failed"));
+    let error = repeat["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("did not reach a terminal state within the budget"),
+        "error names the budget: {error}"
+    );
+    assert!(
+        !error.contains("pipeline stalled"),
+        "progressing work must never read as a stall: {error}"
+    );
+    assert!(
+        repeat["labels"].is_null(),
+        "no labels on a failed repeat: {}",
+        repeat["labels"]
+    );
+    assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A drain that advances on a slow cadence (a completion every ~2s,
+/// stall window 5s) resets the freeze clock on every sample: the run
+/// completes and the record never carries a stall failure.
+#[test]
+fn advancing_progress_never_trips_stall() {
+    let dir = scratch_dir("advancing");
+    let runs = dir.join("runs");
+    let state = dir.join("state");
+    let port = spawn_fake_swiftlm_slow_start(6, Duration::from_secs(2));
+    let started = Instant::now();
+    let outcome = finish_eval(
+        eval_run(
+            &cli_bin(),
+            &runs,
+            &state,
+            Some(&format!("http://127.0.0.1:{port}")),
+        )
+        .args(["--repeats", "1", "--stall-window-secs", "5"]),
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(300),
+        "a slow-start run must still finish promptly, took {elapsed:?}"
+    );
+    assert_success(&outcome);
+
+    let (_, record) = single_record(&runs);
+    assert_eq!(record["repeats"][0]["status"], json!("ok"));
+    let record_text = serde_json::to_string(&record).unwrap();
+    assert!(
+        !record_text.contains("pipeline stalled"),
+        "advancing progress must never produce a stall failure:\n{record_text}"
     );
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();

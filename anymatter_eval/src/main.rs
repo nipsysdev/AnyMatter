@@ -9,6 +9,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 const GENERATE_USAGE: &str =
     "anymatter_eval generate <world.yaml> [--dry-run] [--out <dir>] [--concurrency N] [--max-attempts K] [--temperature T]";
@@ -202,6 +203,7 @@ const RUN_USAGE: &str = "run [<inbox>] [--cli <PATH>] [--manifest <PATH>] [--cor
                           [--repeats N (default 1)] [--no-score] [--json-events] [--with-drawer] \
                           [--owner <terminal|gui>] \
                           [--timeout-<phase>-secs N] \
+                          [--stall-window-secs N (default 900)] \
                           (phases: handshake, readiness, ingest, pipeline, labels, ask, repeat) \
                           (inbox: a scenario id like northlight-machine, or a scenario directory path)";
 
@@ -227,6 +229,7 @@ struct RunArgs {
     with_drawer: bool,
     owner: Option<anymatter_eval::run_card::CardOwner>,
     timeout_secs: BTreeMap<String, u64>,
+    stall_window_secs: Option<u64>,
 }
 
 fn resolve_owner(parsed: &RunArgs) -> anymatter_eval::run_card::CardOwner {
@@ -247,6 +250,7 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         with_drawer: false,
         owner: None,
         timeout_secs: BTreeMap::new(),
+        stall_window_secs: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -288,6 +292,18 @@ fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
                     anymatter_eval::run_card::CardOwner::from_label(&label)
                         .ok_or_else(|| format!("--owner must be terminal or gui (got {label})"))?,
                 );
+            }
+            "--stall-window-secs" => {
+                let value = args
+                    .next()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .ok_or("--stall-window-secs needs a whole number")?;
+                if value == 0 {
+                    return Err(
+                        "--stall-window-secs needs a whole number of at least 1 second".to_string(),
+                    );
+                }
+                parsed.stall_window_secs = Some(value);
             }
             flag if flag.starts_with("--timeout-") && flag.ends_with("-secs") => {
                 let phase = &flag["--timeout-".len()..flag.len() - "-secs".len()];
@@ -577,6 +593,10 @@ async fn run_command(args: &[String]) -> ExitCode {
             .with_secs(phase, *secs)
             .expect("phase names validated at parse time");
     }
+    let stall_window = parsed.stall_window_secs.map_or(
+        anymatter_eval::client::DEFAULT_STALL_WINDOW,
+        Duration::from_secs,
+    );
     let repeats = resolve_repeats(&parsed);
     // The run card: sweep leftovers of dead runs, then publish ours
     // so a GUI can watch the run live. Best-effort — a card failure
@@ -695,6 +715,7 @@ async fn run_command(args: &[String]) -> ExitCode {
         fixed_now,
         card: card_handle,
         timeouts,
+        stall_window,
     };
     out.line(&format!(
         "eval run: scenario {} ({} queries, {} sender-class seeds), {} repeats, model mode {}, cli {}",
@@ -721,6 +742,7 @@ async fn run_command(args: &[String]) -> ExitCode {
             model_mode: mode.as_str().to_string(),
             model_acquisition: model_session.acquisition().as_str().to_string(),
             timeout_secs: timeouts.secs_map(),
+            stall_window_secs: stall_window.as_secs(),
             git_short_hash: git.short_hash,
             dirty: git.dirty,
         },
@@ -1570,6 +1592,21 @@ mod tests {
         assert_eq!(
             parsed.timeout_secs,
             BTreeMap::from([("ask".to_string(), 99), ("pipeline".to_string(), 600)])
+        );
+    }
+
+    #[test]
+    fn run_args_parse_the_stall_window() {
+        let parsed = parse_run_args(&arg_vec(&["dir", "--stall-window-secs", "5"])).unwrap();
+        assert_eq!(parsed.stall_window_secs, Some(5));
+        let err = parse_run_args(&arg_vec(&["dir", "--stall-window-secs"])).unwrap_err();
+        assert!(err.contains("--stall-window-secs needs"), "{err}");
+        let err = parse_run_args(&arg_vec(&["dir", "--stall-window-secs", "soon"])).unwrap_err();
+        assert!(err.contains("--stall-window-secs needs"), "{err}");
+        let err = parse_run_args(&arg_vec(&["dir", "--stall-window-secs", "0"])).unwrap_err();
+        assert!(
+            err.contains("--stall-window-secs needs a whole number of at least 1 second"),
+            "{err}"
         );
     }
 
