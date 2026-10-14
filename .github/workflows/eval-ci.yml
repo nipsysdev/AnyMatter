@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Wait for the host to be free
         timeout-minutes: 65
-        run: scripts/ci/host-gate.sh
+        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: GUI Rust lint
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Wait for the host to be free
         timeout-minutes: 65
-        run: scripts/ci/host-gate.sh
+        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
       # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
       # gitignored and machine-local, but tauri-build validates its
       # existence even for plain bin builds. The eval never uses bundled
