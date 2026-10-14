@@ -67,9 +67,18 @@ describe("displayCard", () => {
   });
 
   it("never shows a dead card as the live run", () => {
+    ingestCards([card()]);
     ingestCards([card({ dead: true })]);
     expect(displayCard($liveRun.get())).toBeNull();
+    // The watcher saw this card alive before its heartbeat loss, so
+    // it stands as the abrupt end.
     expect(deadCard($liveRun.get())?.run_id).toBe("own-1");
+  });
+
+  it("never surfaces a dead card the watcher never saw alive", () => {
+    ingestCards([card({ dead: true, run_id: "ghost-1" })]);
+    expect(displayCard($liveRun.get())).toBeNull();
+    expect(deadCard($liveRun.get())).toBeNull();
   });
 });
 
@@ -84,6 +93,7 @@ describe("refreshLiveCards", () => {
       pendingStart: "north",
       ownedEnded: null,
       ownedRunId: null,
+      seenAlive: new Set(),
     });
 
     await refreshLiveCards();
@@ -98,6 +108,7 @@ describe("refreshLiveCards", () => {
       pendingStart: "north",
       ownedEnded: null,
       ownedRunId: null,
+      seenAlive: new Set(),
     });
 
     // A dead leftover of an old crashed run must not read as the new
@@ -272,5 +283,17 @@ describe("startRun", () => {
     // forgotten.
     ingestCards([card({ dead: true, run_id: "old-1" })]);
     expect($liveRun.get().ownedRunId).toBeNull();
+  });
+});
+
+describe("resetLiveRun", () => {
+  it("clears the watcher's seen-alive memory", () => {
+    ingestCards([card()]);
+    resetLiveRun();
+
+    // After the reset the same card arriving dead is a first sight:
+    // it was never seen alive, so it never surfaces as an abrupt end.
+    ingestCards([card({ dead: true })]);
+    expect(deadCard($liveRun.get())).toBeNull();
   });
 });

@@ -25,6 +25,11 @@ pub struct RunConfigRecord {
     #[serde(default)]
     pub model_acquisition: String,
     pub timeout_secs: BTreeMap<String, u64>,
+    /// Additive: the pipeline stall window in seconds (the resolved
+    /// `--stall-window-secs`, default 900). Records from before the
+    /// field decode with 0.
+    #[serde(default)]
+    pub stall_window_secs: u64,
     pub git_short_hash: String,
     pub dirty: bool,
 }
@@ -347,6 +352,7 @@ mod tests {
                 model_mode: "base-url".to_string(),
                 model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::from([("ask".to_string(), 150)]),
+                stall_window_secs: 900,
                 git_short_hash: "abc1234".to_string(),
                 dirty: true,
             },
