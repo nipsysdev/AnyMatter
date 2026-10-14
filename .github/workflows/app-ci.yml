@@ -17,34 +17,6 @@ concurrency:
 
 # Same self-hosted runner + host-busy discipline as eval-ci (the runner takes
 # one job at a time; jobs park while model workloads hold the 16GB machine).
-env:
-  WAIT_FOR_HOST: |
-    page_size=$(sysctl -n hw.pagesize)
-    for i in $(seq 1 120); do
-      busy=""
-      pgrep -x swiftlm >/dev/null 2>&1 && busy="${busy:+$busy; }model sidecar running"
-      pgrep -x anymatter_eval >/dev/null 2>&1 && busy="${busy:+$busy; }eval run active"
-      pgrep -x anymatter-cli >/dev/null 2>&1 && busy="${busy:+$busy; }CLI active"
-      pgrep -x anymatter-eval-gui >/dev/null 2>&1 && busy="${busy:+$busy; }eval GUI running"
-      free_mb=$(vm_stat | awk -v ps="$page_size" '
-        /Pages free/        {gsub(/\./,""); f=$3}
-        /Pages speculative/ {gsub(/\./,""); s=$3}
-        /Pages purgeable/   {gsub(/\./,""); p=$3}
-        /Pages inactive/    {gsub(/\./,""); i=$3}
-        END {printf "%d", (f+s+p+i)*ps/1048576}')
-      if [ -n "$busy" ]; then
-        reason="host busy ($busy)"
-      elif [ "$free_mb" -lt 4096 ]; then
-        reason="host low on memory (${free_mb}MB disposable)"
-      else
-        echo "host free (${free_mb}MB disposable) — proceeding"
-        exit 0
-      fi
-      echo "$reason — waiting 30s"
-      sleep 30
-    done
-    echo "host still busy after 60 minutes — $reason"
-    exit 1
 
 # Job names are app-lint / app-test (not lint / test) so branch-protection
 # required checks stay unambiguous against eval-ci's identically named jobs.
@@ -56,7 +28,7 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Wait for the host to be free
         timeout-minutes: 65
-        run: ${{ env.WAIT_FOR_HOST }}
+        run: scripts/ci/host-gate.sh
       - name: App TypeScript
         run: |
           export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
@@ -73,7 +45,7 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Wait for the host to be free
         timeout-minutes: 65
-        run: ${{ env.WAIT_FOR_HOST }}
+        run: scripts/ci/host-gate.sh
       # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
       # gitignored and machine-local, but tauri-build validates its
       # existence even for plain bin builds. Empty stubs satisfy the check.
