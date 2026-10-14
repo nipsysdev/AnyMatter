@@ -7,6 +7,7 @@ pub mod docs;
 pub mod runner;
 pub mod seeds;
 pub mod session;
+mod stall;
 
 pub use docs::{
     AskEnvelope, HealthDoc, IngestDoc, LabelsDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
@@ -49,6 +50,10 @@ pub struct RepeatSpec {
     /// and the card was downgraded to a warning.
     pub card: Option<crate::run_card::RunCardHandle>,
     pub timeouts: Timeouts,
+    /// The pipeline stall window ([`DEFAULT_STALL_WINDOW`], overridden
+    /// by `--stall-window-secs`): how long the drain's (phase, done)
+    /// pair may stay frozen before the repeat fails.
+    pub stall_window: Duration,
 }
 
 /// Model env forwarded to the CLI child, in the CLI's own resolution
@@ -126,6 +131,14 @@ pub const PHASES: [&str; 7] = [
     "ask",
     "repeat",
 ];
+
+/// The pipeline stall window: how long the drain's (phase, done)
+/// pair may stay frozen before the run fails on the stall. Only
+/// phases that report the pair are judged; the CLI's silent passes
+/// (layer-0, the typed sweep) emit no pair and are guarded by their
+/// own per-call read timeouts and streak limit, with the pipeline
+/// budget behind everything as the total cap.
+pub const DEFAULT_STALL_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelMode {
@@ -217,10 +230,10 @@ impl Default for Timeouts {
             handshake: Duration::from_secs(30),
             readiness: Duration::from_secs(60),
             ingest: Duration::from_secs(300),
-            pipeline: Duration::from_secs(30 * 60),
+            pipeline: Duration::from_secs(120 * 60),
             labels: Duration::from_secs(120),
             ask: Duration::from_secs(150),
-            repeat: Duration::from_secs(45 * 60),
+            repeat: Duration::from_secs(180 * 60),
         }
     }
 }
@@ -470,15 +483,20 @@ mod tests {
         let map = timeouts.secs_map();
         assert_eq!(map.len(), PHASES.len());
         assert_eq!(map["pipeline"], 60);
-        assert_eq!(map["repeat"], 2700);
+        assert_eq!(map["repeat"], 10800);
     }
 
     #[test]
     fn default_budgets_match_the_run_contract() {
         let timeouts = Timeouts::default();
         assert_eq!(timeouts.readiness, Duration::from_secs(60));
-        assert_eq!(timeouts.pipeline, Duration::from_secs(30 * 60));
+        assert_eq!(timeouts.pipeline, Duration::from_secs(120 * 60));
         assert_eq!(timeouts.ask, Duration::from_secs(150));
-        assert_eq!(timeouts.repeat, Duration::from_secs(45 * 60));
+        assert_eq!(timeouts.repeat, Duration::from_secs(180 * 60));
+        assert_eq!(
+            DEFAULT_STALL_WINDOW,
+            Duration::from_secs(15 * 60),
+            "the stall window pins the run contract"
+        );
     }
 }

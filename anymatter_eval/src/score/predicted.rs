@@ -63,6 +63,7 @@ struct RunConfigRecordJson {
     model_mode: String,
     model_acquisition: String,
     timeout_secs: BTreeMap<String, u64>,
+    stall_window_secs: u64,
     git_short_hash: String,
     dirty: bool,
 }
@@ -150,6 +151,7 @@ impl From<RunConfigRecordJson> for RunConfigRecord {
             model_mode: json.model_mode,
             model_acquisition: json.model_acquisition,
             timeout_secs: json.timeout_secs,
+            stall_window_secs: json.stall_window_secs,
             git_short_hash: json.git_short_hash,
             dirty: json.dirty,
         }
@@ -1012,6 +1014,7 @@ mod tests {
                 model_mode: "base-url".to_string(),
                 model_acquisition: "external".to_string(),
                 timeout_secs: BTreeMap::from([("ask".to_string(), 150)]),
+                stall_window_secs: 900,
                 git_short_hash: "abc1234".to_string(),
                 dirty: false,
             },
