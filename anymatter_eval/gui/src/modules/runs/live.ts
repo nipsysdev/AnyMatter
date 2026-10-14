@@ -21,6 +21,11 @@ export interface LiveRunState {
   /// finish before the end event lands, so the id is remembered here
   /// to let the ended summary fetch the run's record.
   ownedRunId: string | null;
+  /// Run ids the watcher has seen with a fresh heartbeat at least
+  /// once. Only a card seen alive and then lost announces an abrupt
+  /// end; a card already dead at first sight is a stale leftover
+  /// whose history the runs list keeps.
+  seenAlive: Set<string>;
 }
 
 export const $liveRun = atom<LiveRunState>({
@@ -28,6 +33,7 @@ export const $liveRun = atom<LiveRunState>({
   pendingStart: null,
   ownedEnded: null,
   ownedRunId: null,
+  seenAlive: new Set(),
 });
 
 export function isOwnedCard(card: RunCard): boolean {
@@ -46,10 +52,16 @@ export function displayCard(
   return foreign !== undefined ? { kind: "foreign", card: foreign } : null;
 }
 
-/// The newest dead card — an abrupt end the UI surfaces once nothing
-/// is live (the engine only deletes cards on a clean finish).
+/// The newest dead card the watcher saw alive — an abrupt end the UI
+/// surfaces once nothing is live (the engine only deletes cards on a
+/// clean finish). A card already dead at first sight never surfaces:
+/// no one watched that run die.
 export function deadCard(state: LiveRunState): RunCard | null {
-  return state.cards.find((card) => card.dead) ?? null;
+  return (
+    state.cards.find(
+      (card) => card.dead && state.seenAlive.has(card.run_id),
+    ) ?? null
+  );
 }
 
 export function ingestCards(cards: RunCard[]) {
@@ -68,7 +80,13 @@ export function ingestCards(cards: RunCard[]) {
   const ownedRunId =
     cards.find((card) => isOwnedCard(card) && !card.dead)?.run_id ??
     prev.ownedRunId;
-  $liveRun.set({ ...prev, cards, pendingStart, ownedRunId });
+  // A card with a fresh heartbeat was seen alive; only such a card
+  // may later stand as the abrupt end of its run.
+  const seenAlive = new Set(prev.seenAlive);
+  for (const card of cards) {
+    if (!card.dead) seenAlive.add(card.run_id);
+  }
+  $liveRun.set({ ...prev, cards, pendingStart, ownedRunId, seenAlive });
   // A foreign card that was alive and vanished finished cleanly: the
   // engine deletes its card and records the outcome itself, so the
   // GUI only refreshes its history views.
@@ -108,7 +126,7 @@ export async function refreshLiveCards(): Promise<void> {
 /// Wire the store to the backend: an initial read plus the change
 /// events. Returns the unlisten cleanup for unmount.
 export function connectLiveRuns(): () => void {
-  void refreshLiveCards().catch(() => undefined);
+  void mountReadWithRetry();
   const cards = listen<{ cards: RunCard[] }>("runs://live", (event) => {
     ingestCards(event.payload.cards);
   });
@@ -121,6 +139,28 @@ export function connectLiveRuns(): () => void {
       unOwned();
     });
   };
+}
+
+// The event stream only reports changes from connect onward, so a
+// failed initial read can never be backfilled: a card that stays
+// alive the whole time would never be marked seen-alive, and its
+// later death would go unannounced. Retry the read a few times with
+// a short delay, then give up quietly — a later event or a reload
+// recovers the rest.
+const MOUNT_READ_ATTEMPTS = 3;
+const MOUNT_READ_RETRY_MS = 500;
+
+async function mountReadWithRetry(): Promise<void> {
+  for (let attempt = 0; attempt < MOUNT_READ_ATTEMPTS; attempt += 1) {
+    try {
+      await refreshLiveCards();
+      return;
+    } catch {
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, MOUNT_READ_RETRY_MS),
+      );
+    }
+  }
 }
 
 /// Returns true when the run actually initiated; false when another
@@ -170,5 +210,6 @@ export function resetLiveRun() {
     pendingStart: null,
     ownedEnded: null,
     ownedRunId: null,
+    seenAlive: new Set(),
   });
 }
