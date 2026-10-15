@@ -6,6 +6,9 @@
 
 use super::form::{FormRow, Lang, NoteLine};
 use super::senders::rollup::AutomatedSenderCount;
+use crate::store::facts::layer1::{
+    TYPED_KIND_AMOUNT, TYPED_KIND_DEADLINE, TYPED_KIND_PROMISE, TYPED_KIND_STATUS,
+};
 
 /// Flatten control characters, neutralize the old trusted-block
 /// delimiter, and trim: mail-authored row fields must never break a
@@ -108,6 +111,91 @@ pub(crate) fn narrowed_sender_no_match(lang: Lang) -> String {
         Lang::Fr => "Aucune des personnes qui vous ont écrit ne correspond à cela.",
     }
     .to_string()
+}
+
+/// The fact-layer hit: the answer names its source — the stored fact
+/// layer — and carries only the value line code picked from it.
+pub(crate) fn facts_sentence(lang: Lang, value_line: &str) -> String {
+    let value_line = sanitize_line(value_line);
+    match lang {
+        Lang::En => format!("From the fact layer: {value_line}."),
+        Lang::Fr => format!("D'après la couche de faits : {value_line}."),
+    }
+}
+
+/// The previous-value answer: the same fact-layer voice, marked as
+/// the value that came before — the two versions must never read
+/// identically.
+pub(crate) fn facts_previous_sentence(lang: Lang, value_line: &str) -> String {
+    let value_line = sanitize_line(value_line);
+    match lang {
+        Lang::En => format!("Previous value from the fact layer: {value_line}."),
+        Lang::Fr => format!("Valeur précédente d'après la couche de faits : {value_line}."),
+    }
+}
+
+/// The one note row of a Current fact answer: the kind label, then
+/// the source conversation's subject and date when the fact carries
+/// one.
+pub(crate) fn facts_note(
+    lang: Lang,
+    kind: &str,
+    source_subject: Option<&str>,
+    source_date_unix_s: Option<i64>,
+) -> String {
+    let label = fact_kind_label(lang, kind);
+    let source = source_subject.map(sanitize_line).filter(|s| !s.is_empty());
+    match (source, source_date_unix_s) {
+        (Some(subject), Some(date)) => format!("{label} — {subject} ({})", epoch_to_date(date)),
+        (Some(subject), None) => format!("{label} — {subject}"),
+        (None, _) => label.to_string(),
+    }
+}
+
+/// The Previous fact answer's note: the same provenance line behind a
+/// clear history marker, so the note itself distinguishes the
+/// previous value from the current one alongside the distinct
+/// sentence.
+pub(crate) fn facts_previous_note(
+    lang: Lang,
+    kind: &str,
+    source_subject: Option<&str>,
+    source_date_unix_s: Option<i64>,
+) -> String {
+    let marker = match lang {
+        Lang::En => "Previous value — ",
+        Lang::Fr => "Valeur précédente — ",
+    };
+    format!(
+        "{marker}{}",
+        facts_note(lang, kind, source_subject, source_date_unix_s)
+    )
+}
+
+/// Appended to a fact answer's note when the matched grain holds a
+/// `user_rejected` row of the kind newer than the served one:
+/// rejections never serve, but the note tells the truth about the
+/// newer value the user dismissed.
+pub(crate) fn rejected_newer_note(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "a newer value on file was dismissed as wrong",
+        Lang::Fr => "une valeur plus récente a été écartée comme erronée",
+    }
+}
+
+fn fact_kind_label(lang: Lang, kind: &str) -> &'static str {
+    match (lang, kind) {
+        (Lang::En, TYPED_KIND_DEADLINE) => "Deadline",
+        (Lang::En, TYPED_KIND_AMOUNT) => "Amount",
+        (Lang::En, TYPED_KIND_PROMISE) => "Promise",
+        (Lang::En, TYPED_KIND_STATUS) => "Status",
+        (Lang::Fr, TYPED_KIND_DEADLINE) => "Échéance",
+        (Lang::Fr, TYPED_KIND_AMOUNT) => "Montant",
+        (Lang::Fr, TYPED_KIND_PROMISE) => "Promesse",
+        (Lang::Fr, TYPED_KIND_STATUS) => "Statut",
+        (Lang::En, _) => "Fact",
+        (Lang::Fr, _) => "Fait",
+    }
 }
 
 pub(crate) fn person_refusal(lang: Lang, name: &str) -> String {
@@ -883,6 +971,116 @@ mod tests {
         assert_eq!(
             narrowed_sender_no_match(Lang::Fr),
             "Aucune des personnes qui vous ont écrit ne correspond à cela."
+        );
+    }
+
+    /// The fact-layer hit sentence names its source in both languages
+    /// and sanitizes the value line like every row field.
+    #[test]
+    fn facts_sentence_renders_both_languages() {
+        assert_eq!(
+            facts_sentence(Lang::En, "2026-11-15"),
+            "From the fact layer: 2026-11-15."
+        );
+        assert_eq!(
+            facts_sentence(Lang::Fr, "1,450.00 EUR"),
+            "D'après la couche de faits : 1,450.00 EUR."
+        );
+        assert_eq!(
+            facts_sentence(Lang::En, "hostile\nvalue"),
+            "From the fact layer: hostile value."
+        );
+    }
+
+    /// The previous-value sentence reads differently from the current
+    /// one in both languages — the two versions must never be
+    /// confusable — and sanitizes its value line the same way.
+    #[test]
+    fn previous_fact_sentence_is_distinct_from_current() {
+        for lang in [Lang::En, Lang::Fr] {
+            assert_ne!(
+                facts_sentence(lang, "2026-01-10"),
+                facts_previous_sentence(lang, "2026-01-10")
+            );
+        }
+        assert_eq!(
+            facts_previous_sentence(Lang::En, "2026-01-10"),
+            "Previous value from the fact layer: 2026-01-10."
+        );
+        assert_eq!(
+            facts_previous_sentence(Lang::Fr, "2026-01-10"),
+            "Valeur précédente d'après la couche de faits : 2026-01-10."
+        );
+        assert_eq!(
+            facts_previous_sentence(Lang::En, "hostile\nvalue"),
+            "Previous value from the fact layer: hostile value."
+        );
+    }
+
+    /// The fact note carries the kind label plus the source line;
+    /// without a source it is the label alone.
+    #[test]
+    fn facts_note_carries_the_kind_label_and_source_line() {
+        assert_eq!(
+            facts_note(
+                Lang::En,
+                "deadline",
+                Some("Entrance fascia project"),
+                Some(1_740_000_000)
+            ),
+            "Deadline — Entrance fascia project (2025-02-19)"
+        );
+        assert_eq!(
+            facts_note(Lang::Fr, "amount", Some("Facture Meridian"), None),
+            "Montant — Facture Meridian"
+        );
+        assert_eq!(facts_note(Lang::En, "promise", None, None), "Promise");
+        assert_eq!(facts_note(Lang::Fr, "status", None, None), "Statut");
+        assert_eq!(facts_note(Lang::Fr, "hostile\nkind", None, None), "Fait");
+    }
+
+    /// The Previous note opens with the history marker in both
+    /// languages, so the provenance line itself distinguishes history
+    /// from the current note, which carries no marker.
+    #[test]
+    fn facts_previous_note_opens_with_the_history_marker() {
+        assert_eq!(
+            facts_previous_note(
+                Lang::En,
+                "deadline",
+                Some("Entrance fascia project"),
+                Some(1_740_000_000)
+            ),
+            "Previous value — Deadline — Entrance fascia project (2025-02-19)"
+        );
+        assert_eq!(
+            facts_previous_note(Lang::Fr, "status", Some("Chantier public"), None),
+            "Valeur précédente — Statut — Chantier public"
+        );
+        assert_eq!(
+            facts_previous_note(Lang::En, "promise", None, None),
+            "Previous value — Promise"
+        );
+        assert_ne!(
+            facts_note(Lang::En, "promise", None, None),
+            facts_previous_note(Lang::En, "promise", None, None)
+        );
+        assert_ne!(
+            facts_note(Lang::Fr, "promise", None, None),
+            facts_previous_note(Lang::Fr, "promise", None, None)
+        );
+    }
+
+    /// The rejected-newer annotation renders in both languages.
+    #[test]
+    fn rejected_newer_note_renders_both_languages() {
+        assert_eq!(
+            rejected_newer_note(Lang::En),
+            "a newer value on file was dismissed as wrong"
+        );
+        assert_eq!(
+            rejected_newer_note(Lang::Fr),
+            "une valeur plus récente a été écartée comme erronée"
         );
     }
 

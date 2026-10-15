@@ -927,6 +927,7 @@ async fn ask_recovers_from_prose_router_reply_via_corrective_retry() {
             "search_mail",
             "count_mail",
             "list_senders",
+            "lookup_facts",
             "answer_directly"
         ]
     );

@@ -837,6 +837,29 @@ ALTER TABLE facts ADD COLUMN value_number TEXT;
 ALTER TABLE messages ADD COLUMN typed_facts_version INTEGER;
 "#,
     ),
+    M::up(
+        r#"
+-- Facts anchor to ONE conversation: the conversation of their
+-- evidence message. Pre-existing rows backfill from the messages
+-- ledger by the same stable message_id the evidence gate joins on;
+-- rows with no message stay NULL. fact_matters resolves facts to
+-- matters LIVE through matter_members — a view, never a stored link,
+-- so re-filing a conversation cannot leave stale fact links. No FK —
+-- facts survive mirror rebuilds, same convention as before.
+ALTER TABLE facts ADD COLUMN conversation_id INTEGER;
+CREATE VIEW fact_matters AS
+  SELECT f.id AS fact_id, mm.matter_entity_id AS matter_entity_id
+    FROM facts f
+    JOIN matter_members mm ON mm.conversation_id = f.conversation_id;
+UPDATE facts SET conversation_id = (
+  SELECT m.conversation_id FROM messages m
+   WHERE m.message_id = facts.message_id
+   ORDER BY m.mail_rowid LIMIT 1
+) WHERE message_id IS NOT NULL AND conversation_id IS NULL;
+CREATE INDEX idx_facts_conversation ON facts(conversation_id);
+CREATE INDEX idx_facts_kind_conversation ON facts(kind, conversation_id);
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -1160,7 +1183,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 27);
+        assert_eq!(user_version(&conn), 28);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2625,7 +2648,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 27);
+        assert_eq!(user_version(&reopened), 28);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
@@ -3105,6 +3128,167 @@ mod tests {
             [],
         )
         .unwrap();
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// v28 gives facts their conversation anchor: pre-upgrade rows
+    /// backfill from their evidence message's conversation, message-
+    /// less rows stay NULL, the live fact_matters view resolves facts
+    /// to matters through matter_members, and both lookup indexes
+    /// exist. A message_id appearing in two conversations backfills
+    /// deterministically from the lowest mail_rowid row — the same
+    /// ORDER BY the forward-write stamp applies.
+    #[test]
+    fn v28_upgrade_backfills_conversations_and_creates_fact_matters_view() {
+        let dir = scratch("v28-upgrade-conversation-facts");
+        let db = dir.join("anymatter.db");
+        let mut conn = Connection::open(&db).unwrap();
+        MIGRATIONS.to_version(&mut conn, 27).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+              VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender,
+                                   conversation_id)
+              VALUES (10, 1, 1001, 'upgrade row', 'a@example.test', 500)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender,
+                                   conversation_id)
+              VALUES (11, 1, 1002, 'second thread', 'a@example.test', 501)",
+            [],
+        )
+        .unwrap();
+        // The same message_id in two conversations, the lower
+        // mail_rowid row inserted LAST — the pick must follow
+        // mail_rowid, not insertion order.
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender,
+                                   conversation_id)
+              VALUES (12, 1, 1003, 'duplicate first seen', 'a@example.test', 502)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender,
+                                   conversation_id)
+              VALUES (4, 1, 1003, 'duplicate second copy', 'a@example.test', 503)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, message_id, created_at_unix_ms)
+              VALUES ('role', 'alice@example.test', 'project_role', 'lead',
+                      'auto_accepted', 'model', 0, 1001, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, message_id, created_at_unix_ms)
+              VALUES ('role', 'bob@example.test', 'project_role', 'reviewer',
+                      'auto_accepted', 'model', 0, 1002, 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, message_id, created_at_unix_ms)
+              VALUES ('role', 'carol@example.test', 'project_role', 'signer',
+                      'auto_accepted', 'model', 0, 1003, 4)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, message_id, created_at_unix_ms)
+              VALUES ('topic', 'devnull@example.test', 'topic', 'general',
+                      'auto_accepted', 'model', 0, NULL, 3)",
+            [],
+        )
+        .unwrap();
+
+        MIGRATIONS.to_version(&mut conn, 28).unwrap();
+        assert_eq!(user_version(&conn), 28);
+        assert_eq!(
+            columns_of(&conn, "facts").last(),
+            Some(&"conversation_id".to_string())
+        );
+        for name in ["idx_facts_conversation", "idx_facts_kind_conversation"] {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "index {name}");
+        }
+
+        let stamped: Vec<(i64, Option<i64>)> = conn
+            .prepare("SELECT id, conversation_id FROM facts ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            stamped,
+            vec![(1, Some(500)), (2, Some(501)), (3, Some(503)), (4, None)],
+            "pre-upgrade rows backfill from the evidence message; a duplicated \
+             message_id picks the lowest-mail_rowid conversation (503, rowid 4); \
+             message-less rows stay NULL"
+        );
+
+        conn.execute(
+            "INSERT INTO matter_members (matter_entity_id, conversation_id, provenance,
+                                         first_seen_unix_ms)
+              VALUES (9001, 500, 'user', 1), (9002, 500, 'model', 1),
+                     (9003, 501, 'user', 1)",
+            [],
+        )
+        .unwrap();
+        let view: Vec<(i64, i64)> = conn
+            .prepare(
+                "SELECT fact_id, matter_entity_id FROM fact_matters ORDER BY fact_id,
+                      matter_entity_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            view,
+            vec![(1, 9001), (1, 9002), (2, 9003)],
+            "the view resolves facts to every matter of their conversation"
+        );
+
+        // The view is live: re-filing conversation 500 away from
+        // matter 9001 drops that link with no rewrite of facts.
+        conn.execute(
+            "UPDATE matter_members SET conversation_id = 501 WHERE matter_entity_id = 9001",
+            [],
+        )
+        .unwrap();
+        let after_move: Vec<i64> = conn
+            .prepare(
+                "SELECT matter_entity_id FROM fact_matters WHERE fact_id = 1
+                      ORDER BY matter_entity_id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(after_move, vec![9002], "no stale link after re-filing");
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
