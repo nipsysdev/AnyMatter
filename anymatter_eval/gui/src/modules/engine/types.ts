@@ -159,6 +159,32 @@ export interface CardFact {
   value: string;
 }
 
+// The typed answer value of the last answered question — the
+// engine's AskFormValueDoc shape family: the kind names which
+// payload is present.
+export interface CardAskValue {
+  kind: string | null;
+  date: string | null;
+  number: number | null;
+  text: string | null;
+}
+
+// The last answered question with its answer, the typed value, the
+// tool that answered, and the routed language. Written once per
+// answered question and never cleared: it survives the ask loop
+// until the card's own death, and is absent until the first answer
+// completes.
+export interface CardAskLast {
+  qid: string;
+  question: string;
+  /** Explicit null on a failed or formless ask — never a "" line. */
+  answer: string | null;
+  value: CardAskValue | null;
+  tool: string;
+  /** Explicit null when the ask had no routed language. */
+  lang: string | null;
+}
+
 // One live run card, exactly the backend's runcards.rs envelope plus
 // its derived `dead` verdict. The backend republishes the full list
 // on every change; a card whose run ended cleanly is deleted by the
@@ -196,6 +222,12 @@ export interface RunCard {
   matter_emails: string[];
   /** The question currently being answered, while one runs. */
   ask: { qid: string; question: string } | null;
+  /**
+   * The freshest completed answer, swapped in only when the next
+   * answer lands. Absent on cards written before the field existed,
+   * hence optional like every additive wire field.
+   */
+  ask_last?: CardAskLast | null;
   dead: boolean;
 }
 

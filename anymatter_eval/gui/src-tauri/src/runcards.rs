@@ -83,6 +83,36 @@ pub struct CardAsk {
     pub question: String,
 }
 
+/// The typed answer value of the last answered question: the kind
+/// names which payload is present.
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardAskValue {
+    pub kind: Option<String>,
+    pub date: Option<String>,
+    pub number: Option<f64>,
+    pub text: Option<String>,
+}
+
+/// The last answered question and its answer. Written once per
+/// answered question and never cleared: it survives the ask loop and
+/// later phases until the card's own death, unlike the in-flight
+/// marker.
+#[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardAskLast {
+    pub qid: String,
+    pub question: String,
+    /// The engine writes an explicit `null` answer on a failed or
+    /// formless ask; `#[serde(default)]` only covers absent fields,
+    /// so this must be an Option or the whole card fails to parse.
+    pub answer: Option<String>,
+    pub value: Option<CardAskValue>,
+    pub tool: String,
+    /// Explicit `null` when the ask had no routed language.
+    pub lang: Option<String>,
+}
+
 /// One live run card, exactly the engine's envelope plus the derived
 /// `dead` verdict (never read from the file).
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +149,10 @@ pub struct RunCard {
     pub last_matter: Option<String>,
     pub matter_emails: Vec<String>,
     pub ask: Option<CardAsk>,
+    /// The freshest completed answer, overwritten only when the next
+    /// answer lands. Absent on cards written before the field existed
+    /// and on any run before its first answer.
+    pub ask_last: Option<CardAskLast>,
     #[serde(skip_deserializing)]
     pub dead: bool,
 }
@@ -198,6 +232,28 @@ fn bound_card_size(mut card: RunCard) -> RunCard {
     if let Some(ask) = &mut card.ask {
         cap_string(&mut ask.qid);
         cap_string(&mut ask.question);
+    }
+    if let Some(ask_last) = &mut card.ask_last {
+        cap_string(&mut ask_last.qid);
+        cap_string(&mut ask_last.question);
+        if let Some(answer) = &mut ask_last.answer {
+            cap_string(answer);
+        }
+        cap_string(&mut ask_last.tool);
+        if let Some(lang) = &mut ask_last.lang {
+            cap_string(lang);
+        }
+        if let Some(value) = &mut ask_last.value {
+            if let Some(kind) = &mut value.kind {
+                cap_string(kind);
+            }
+            if let Some(date) = &mut value.date {
+                cap_string(date);
+            }
+            if let Some(text) = &mut value.text {
+                cap_string(text);
+            }
+        }
     }
     if card.events.len() > EVENT_TAIL_LEN {
         let excess = card.events.len() - EVENT_TAIL_LEN;
@@ -368,4 +424,116 @@ pub fn start_poller(app: tauri::AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card_json(ask_last: Option<serde_json::Value>) -> String {
+        let mut card = serde_json::json!({
+            "schema": CARD_SCHEMA,
+            "v": CARD_VERSION,
+            "run_id": "run-1",
+            "scenario": "northlight-machine",
+            "owner": "gui",
+            "started_at_unix_ms": 1_000,
+            "alive_at_unix_ms": 2_000,
+            "repeats": 1,
+            "repeat": 1,
+            "phase": "ask",
+            "done": 2,
+            "total": 10,
+            "rate_per_sec": 0.0,
+            "eta_ms": null,
+            "elapsed_ms": 1_000,
+            "events": [],
+        });
+        if let Some(ask_last) = ask_last {
+            card["ask_last"] = ask_last;
+        }
+        card.to_string()
+    }
+
+    fn parse(text: &str) -> RunCard {
+        bound_card_size(parse_card(text).expect("card parses"))
+    }
+
+    #[test]
+    fn ask_last_parses_with_the_engine_field_names() {
+        let card = parse(&card_json(Some(serde_json::json!({
+            "qid": "Q06",
+            "question": "When is the Halcyon deadline?",
+            "answer": "March 2, 2026.",
+            "value": {"kind": "date", "date": "2026-03-02"},
+            "tool": "calendar",
+            "lang": "fr",
+        }))));
+        let pair = card.ask_last.expect("the pair rode the card");
+        assert_eq!(pair.qid, "Q06");
+        assert_eq!(pair.question, "When is the Halcyon deadline?");
+        assert_eq!(pair.answer.as_deref(), Some("March 2, 2026."));
+        assert_eq!(pair.tool, "calendar");
+        assert_eq!(pair.lang.as_deref(), Some("fr"));
+        let value = pair.value.expect("the typed value rode along");
+        assert_eq!(value.kind.as_deref(), Some("date"));
+        assert_eq!(value.date.as_deref(), Some("2026-03-02"));
+        assert_eq!(value.number, None);
+        assert_eq!(value.text, None);
+    }
+
+    #[test]
+    fn a_fresh_card_has_no_ask_last() {
+        let card = parse(&card_json(None));
+        assert_eq!(card.ask_last, None);
+    }
+
+    #[test]
+    fn a_hostile_long_pair_is_capped_by_the_reader_bounds() {
+        let huge = "x".repeat(64 * 1024);
+        let card = parse(&card_json(Some(serde_json::json!({
+            "qid": huge,
+            "question": huge,
+            "answer": huge,
+            "value": {"kind": huge, "date": huge, "text": huge},
+            "tool": huge,
+            "lang": huge,
+        }))));
+        let pair = card.ask_last.expect("present");
+        assert_eq!(pair.qid.len(), MAX_STRING_BYTES);
+        assert_eq!(pair.question.len(), MAX_STRING_BYTES);
+        assert_eq!(pair.answer.as_deref().map(str::len), Some(MAX_STRING_BYTES));
+        assert_eq!(pair.tool.len(), MAX_STRING_BYTES);
+        assert_eq!(pair.lang.as_deref().map(str::len), Some(MAX_STRING_BYTES));
+        let value = pair.value.expect("value present");
+        assert_eq!(value.kind.as_deref().map(str::len), Some(MAX_STRING_BYTES));
+        assert_eq!(value.date.as_deref().map(str::len), Some(MAX_STRING_BYTES));
+        assert_eq!(value.text.as_deref().map(str::len), Some(MAX_STRING_BYTES));
+    }
+
+    /// The engine writes an explicit `null` answer and language on a
+    /// failed or formless ask. A `String`-typed reader field rejects
+    /// the pair and drops the whole card from the live feed, so the
+    /// null shape is pinned here exactly as the engine emits it.
+    #[test]
+    fn a_failed_ask_pair_with_null_answer_and_lang_still_parses() {
+        let card = parse(&card_json(Some(serde_json::json!({
+            "qid": "Q07",
+            "question": "Combien de courriels attendent une réponse ?",
+            "answer": null,
+            "value": {"kind": "number", "date": null, "number": 42, "text": null},
+            "tool": "no_match",
+            "lang": null,
+        }))));
+        let pair = card.ask_last.expect("the failed pair still rides the card");
+        assert_eq!(pair.qid, "Q07");
+        assert_eq!(pair.answer, None);
+        assert_eq!(pair.lang, None);
+        assert_eq!(pair.tool, "no_match");
+        let value = pair
+            .value
+            .expect("the typed value survives the null answer");
+        assert_eq!(value.kind.as_deref(), Some("number"));
+        assert_eq!(value.number, Some(42.0));
+    }
 }

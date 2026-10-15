@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import type {
+  CardAskLast,
+  CardAskValue,
   CardFact,
   OwnedEndedOutcome,
   RunCard,
@@ -328,6 +330,63 @@ function Measure({ measure }: { readonly measure: StepMeasure }) {
   );
 }
 
+/// The freshest completed ask pair, beneath the in-flight question:
+/// the question it answered muted, the answer in full when the ask
+/// produced one (a failed or formless ask writes null — no blank
+/// clamped line), then the typed value chip and the tool badge in
+/// the step line's measure language. FR answers render as-is. The
+/// pair is replaced only when the next answer lands on a later card.
+function AskLastPair({ pair }: { readonly pair: CardAskLast }) {
+  const value = pair.value === null ? null : askValueMeasure(pair.value);
+  return (
+    <div className="flex flex-col gap-0.5 border-t border-border pt-1.5">
+      <p className="line-clamp-2 text-xs text-muted-foreground">
+        {pair.question}
+      </p>
+      {pair.answer !== null && pair.answer !== "" && (
+        <p className="line-clamp-3 text-sm text-neutral-700 dark:text-neutral-300">
+          {pair.answer}
+        </p>
+      )}
+      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+        {value !== null && <Measure measure={value} />}
+        <Badge variant="secondary">{toolLabel(pair.tool)}</Badge>
+      </p>
+    </div>
+  );
+}
+
+/// The engine's fallback tool labels (docs.rs ask_tool_label) are
+/// internal vocabulary; the known ones read as user-facing words and
+/// a real router action (counts, calendar, facts, …) passes through.
+const TOOL_LABELS: Record<string, string> = {
+  "form-value": "typed value",
+  no_match: "no match",
+  text: "text",
+};
+
+function toolLabel(tool: string): string {
+  return TOOL_LABELS[tool] ?? tool;
+}
+
+/// The pair's typed value as a measure: the kind as the muted label,
+/// the matching payload as the tabular value. A kind without its
+/// payload renders no chip.
+function askValueMeasure(value: CardAskValue): StepMeasure | null {
+  switch (value.kind) {
+    case "date":
+      return value.date === null ? null : { label: "date", value: value.date };
+    case "number":
+      return value.number === null
+        ? null
+        : { label: "number", value: String(value.number) };
+    case "text":
+      return value.text === null ? null : { label: "text", value: value.text };
+    default:
+      return null;
+  }
+}
+
 /// The active phase's own detail, wiped clean on every phase change:
 /// each phase renders only its fields, so a lens still carrying the
 /// previous phase's email or matter can never linger into the next.
@@ -336,10 +395,16 @@ function Measure({ measure }: { readonly measure: StepMeasure }) {
 /// badge is the run-long total.
 function PhaseDetail({ card }: { readonly card: RunCard }) {
   if (card.ask !== null) {
+    // The strip in the app shell keeps the now; this slot also keeps
+    // the freshest completed answer beneath the in-flight question.
+    const pair = card.ask_last ?? null;
     return (
-      <p className="line-clamp-3 text-sm text-neutral-700 dark:text-neutral-300">
-        {card.ask.question}
-      </p>
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+        <p className="line-clamp-3 text-sm text-neutral-700 dark:text-neutral-300">
+          {card.ask.question}
+        </p>
+        {pair !== null && <AskLastPair pair={pair} />}
+      </div>
     );
   }
   if (card.phase === "extracting") {

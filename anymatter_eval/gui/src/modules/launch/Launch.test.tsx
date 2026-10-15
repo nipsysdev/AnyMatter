@@ -90,6 +90,17 @@ function card(overrides: Partial<RunCard> = {}): RunCard {
 const foreignCard = (overrides: Partial<RunCard> = {}) =>
   card({ run_id: "ext-1", owner: "terminal", ...overrides });
 
+// The freshest completed ask pair the engine writes once an answer
+// lands, verbatim wire shape.
+const askLastPair = {
+  qid: "Q06",
+  question: "When is the Halcyon deadline?",
+  answer: "March 2, 2026.",
+  value: { kind: "date", date: "2026-03-02", number: null, text: null },
+  tool: "calendar",
+  lang: "en",
+};
+
 const tail = (count: number): string[] =>
   Array.from({ length: count }, (_, index) => `generate ${String(100 + index)}/151`);
 
@@ -520,6 +531,230 @@ describe("Launch", () => {
     expect(screen.queryByText("Northlight kickoff")).not.toBeInTheDocument();
     expect(screen.queryByText("Facts")).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
+  });
+
+  it("renders the last-answered pair beneath the in-flight question", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 7,
+          total: 10,
+          ask: { qid: "Q07", question: "who approved the transfer?" },
+          ask_last: askLastPair,
+        }),
+      ]);
+    });
+
+    // The in-flight question stays on top; the answered pair sits
+    // beneath it.
+    const inFlight = await screen.findByText("who approved the transfer?");
+    const answered = screen.getByText("When is the Halcyon deadline?");
+    expect(
+      (inFlight as Element).compareDocumentPosition(answered) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("March 2, 2026.")).toBeInTheDocument();
+    // The value chip reads like the step line's measures: tabular
+    // value, muted kind label. The tool badge names the answerer.
+    expect(screen.getByText("2026-03-02")).toHaveClass("tabular-nums");
+    expect(screen.getByText("date")).toBeInTheDocument();
+    expect(screen.getByText("calendar")).toBeInTheDocument();
+  });
+
+  it("renders nothing for the pair before the first answer lands", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 2,
+          total: 10,
+          ask: { qid: "Q07", question: "who approved the transfer?" },
+        }),
+      ]);
+    });
+
+    expect(
+      await screen.findByText("who approved the transfer?"),
+    ).toBeInTheDocument();
+    // The ask step-line is untouched by the absent pair.
+    expect(screen.getByText("asking")).toBeInTheDocument();
+    expect(screen.getByText("3 of 10")).toBeInTheDocument();
+    expect(screen.queryByText("March 2, 2026.")).not.toBeInTheDocument();
+    expect(screen.queryByText("calendar")).not.toBeInTheDocument();
+  });
+
+  it("swaps the pair only when the next answer lands", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 7,
+          total: 10,
+          ask: { qid: "Q07", question: "who approved the transfer?" },
+          ask_last: askLastPair,
+        }),
+      ]);
+    });
+    expect(await screen.findByText("March 2, 2026.")).toBeInTheDocument();
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 8,
+          total: 10,
+          ask: { qid: "Q07", question: "who approved the transfer?" },
+          ask_last: {
+            ...askLastPair,
+            qid: "Q07",
+            question: "Combien de courriels attendent une réponse ?",
+            answer: "Quarante-deux.",
+            value: { kind: "number", date: null, number: 42, text: null },
+            tool: "facts",
+            lang: "fr",
+          },
+        }),
+      ]);
+    });
+
+    // The FR pair renders as-is and replaces the first wholesale.
+    expect(await screen.findByText("Quarante-deux.")).toBeInTheDocument();
+    expect(screen.queryByText("March 2, 2026.")).not.toBeInTheDocument();
+    expect(screen.queryByText("2026-03-02")).not.toBeInTheDocument();
+    expect(screen.queryByText("calendar")).not.toBeInTheDocument();
+    expect(screen.getByText("42")).toHaveClass("tabular-nums");
+    expect(screen.getByText("facts")).toBeInTheDocument();
+  });
+
+  it("renders the value line and skips the answer paragraph on a failed ask's null answer", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 8,
+          total: 10,
+          ask: { qid: "Q08", question: "who approved the transfer?" },
+          ask_last: {
+            qid: "Q07",
+            question: "When is the Halcyon deadline?",
+            answer: null,
+            value: { kind: "number", date: null, number: 42, text: null },
+            tool: "no_match",
+            lang: null,
+          },
+        }),
+      ]);
+    });
+
+    const answered = await screen.findByText("When is the Halcyon deadline?");
+    // The typed value still renders its measure line, below the
+    // answered question, and the tool badge speaks user-facing words
+    // instead of the engine's internal fallback label.
+    const value = screen.getByText("42");
+    expect(value).toHaveClass("tabular-nums");
+    expect(screen.getByText("number")).toBeInTheDocument();
+    expect(
+      answered.compareDocumentPosition(value) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("no match")).toBeInTheDocument();
+    expect(screen.queryByText("no_match")).not.toBeInTheDocument();
+    // No empty answer paragraph: the pair carries no blank clamped
+    // line beneath the question.
+    expect(
+      screen.queryByText(
+        (_content, element) =>
+          element !== null &&
+          element.classList.contains("line-clamp-3") &&
+          element.textContent === "",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders no answer paragraph for an empty answer either", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 8,
+          total: 10,
+          ask: { qid: "Q08", question: "who approved the transfer?" },
+          ask_last: {
+            qid: "Q07",
+            question: "When is the Halcyon deadline?",
+            answer: "",
+            value: { kind: "text", date: null, number: null, text: "none" },
+            tool: "form-value",
+            lang: null,
+          },
+        }),
+      ]);
+    });
+
+    const answered = await screen.findByText("When is the Halcyon deadline?");
+    const value = screen.getByText("none");
+    expect(value).toHaveClass("tabular-nums");
+    expect(screen.getByText("typed value")).toBeInTheDocument();
+    expect(
+      answered.compareDocumentPosition(value) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText("form-value")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        (_content, element) =>
+          element !== null &&
+          element.classList.contains("line-clamp-3") &&
+          element.textContent === "",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clamps a hostile-long answer line instead of flooding the card", async () => {
+    mockEngine();
+    render(<Launch />);
+    await screen.findByText("Northlight Machine");
+
+    const long = "word ".repeat(2_000).trimEnd();
+    act(() => {
+      ingestCards([
+        card({
+          phase: "ask",
+          done: 7,
+          total: 10,
+          ask: { qid: "Q07", question: "who approved the transfer?" },
+          ask_last: { ...askLastPair, answer: long, value: null },
+        }),
+      ]);
+    });
+
+    // The reader bounds cap the string before it ever reaches the
+    // webview; the line-clamp keeps even a capped answer from
+    // flooding the card, and a kind without its payload renders no
+    // chip.
+    const answer = await screen.findByText(long);
+    expect(answer).toHaveClass("line-clamp-3");
+    expect(screen.queryByText("date")).not.toBeInTheDocument();
+    expect(screen.getByText("calendar")).toBeInTheDocument();
   });
 
   it("renders the email's facts newest-last and swaps in an empty state when the lens empties", async () => {

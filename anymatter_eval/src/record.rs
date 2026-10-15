@@ -648,6 +648,7 @@ mod tests {
             model: Some("m".to_string()),
             extraction_version: 1,
             form: None,
+            router: None,
         };
         let ask = AskRecord {
             query_id: "Q01".to_string(),
