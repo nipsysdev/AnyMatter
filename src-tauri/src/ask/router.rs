@@ -20,6 +20,7 @@ pub(crate) enum Action {
     Search,
     Counts,
     Senders,
+    Facts,
 }
 
 /// Result ordering for search actions: relevance (bm25) by default,
@@ -28,6 +29,17 @@ pub(crate) enum Action {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Order {
     Recent,
+}
+
+/// Point-in-time selector for a fact lookup: the newest live value
+/// (current) or the one before it, superseded rows included
+/// (previous). A decision without a version means current, so
+/// coercion only ever produces `Some(Previous)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FactVersion {
+    Current,
+    Previous,
 }
 
 /// Folder hint extracted from the question. Unknown values coerce to
@@ -60,6 +72,17 @@ pub(crate) struct RouterDecision {
     pub order: Option<Order>,
     #[serde(default)]
     pub conversation: bool,
+    /// lookup_facts parameters: the fact kind the question asks
+    /// about (deadline|amount|promise|status — unknown values drop),
+    /// the who/what copied from the question, and the point in time
+    /// (None = current). Consumed only by the facts arm; other
+    /// actions strip them in coercion.
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub version: Option<FactVersion>,
     /// The language the question itself is written in, for picking
     /// fixed answer sentences. Expected on every call: a usable
     /// decision without it gets one corrective retry, and a double
@@ -81,6 +104,9 @@ impl Default for RouterDecision {
             unread_only: false,
             order: None,
             conversation: false,
+            kind: None,
+            subject: None,
+            version: None,
             lang: None,
         }
     }
@@ -88,12 +114,13 @@ impl Default for RouterDecision {
 
 pub(crate) fn router_prompt(question: &str) -> String {
     format!(
-        "You convert a question about the user's email into a lookup decision. Always call exactly one of the tools — search_mail, count_mail, list_senders, or answer_directly. Never answer the question in prose: a reply that calls no tool is a failure.
+        "You convert a question about the user's email into a lookup decision. Always call exactly one of the tools — search_mail, count_mail, list_senders, lookup_facts, or answer_directly. Never answer the question in prose: a reply that calls no tool is a failure.
 
 Choose the tool:
 - search_mail finds specific messages. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as search_mail with unread_only true. Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as search_mail with the person's name in sender and empty terms.
 - count_mail answers questions about how many messages there are.
 - list_senders answers who-sent questions: \"who emailed me\", \"who wrote to me\", \"list the people who sent me mail\" — call it WITHOUT terms for the plain list of people. Follow-ups narrowing by topic (\"which of them mentioned the contract?\", \"which senders wrote about X\") call it WITH the topic keywords in terms. It is for questions about the people who sent mail, never the messages themselves — when the question explicitly asks for an email or message itself (\"which email…\", \"find the message…\"), use search_mail.
+- lookup_facts answers fact questions about a deadline, an amount of money, a promise, or a status: \"what is the deadline for X?\", \"how much does X cost?\", \"what did they promise?\", \"what is the status of X?\". It reads the stored fact layer, not the mail text. Call it with kind (deadline, amount, promise, or status) and subject (the who/what the question names, copied from the question). Add version \"previous\" when the question asks what the value was rather than what it is now — \"before the correction\", \"after the first change\", \"the earlier/prior/first stage\", and \"the stage just before\" all take version \"previous\". A question that merely mentions a date but asks for the mail itself (\"find the email with the deadline\") is search_mail.
 - answer_directly is for questions that are not about the user's email at all: chat, greetings, capabilities, weather.
 
 Parameter semantics (shared by search_mail and count_mail):
@@ -107,6 +134,7 @@ Parameter semantics (shared by search_mail and count_mail):
 - conversation: true when the question asks about a conversation or thread as a whole. Only for search_mail.
 - lang: the language the question itself is written in — \"fr\" for French, \"en\" for English. Set it on every call, answer_directly included.
 list_senders takes only three parameters: terms (the topic keywords when the question narrows the senders by topic), since_days (the day window), and lang.
+lookup_facts takes only four parameters: kind (deadline, amount, promise, or status), subject (the who/what the question names, copied from the question), version (\"previous\" for the value before the latest one — \"before X\", \"after the Nth change\", the earlier stage — omit it for the current value), and lang.
 
 Example:
 Question: how many unread emails are from Alice this week?
@@ -143,6 +171,18 @@ list_senders with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
 Example:
 Question: which email mentioned the loft?
 search_mail with {{\"terms\": [\"loft\"], \"lang\": \"en\"}}
+
+Example:
+Question: what is the deadline for the Meridian invoice?
+lookup_facts with {{\"kind\": \"deadline\", \"subject\": \"Meridian invoice\", \"lang\": \"en\"}}
+
+Example:
+Question: quel est le montant de la facture Meridian ?
+lookup_facts with {{\"kind\": \"amount\", \"subject\": \"facture Meridian\", \"lang\": \"fr\"}}
+
+Example:
+Question: what was the Halcyon rebrand balance before the correction?
+lookup_facts with {{\"kind\": \"amount\", \"subject\": \"halcyon rebrand balance\", \"version\": \"previous\", \"lang\": \"en\"}}
 
 Example:
 Question: what's the weather tomorrow?
@@ -268,6 +308,31 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "lookup_facts",
+            description: "Answer fact questions about a deadline, an amount of money, a promise, or a status (what the deadline is, how much, what was promised, the current status) from the user's stored fact layer. Questions that merely mention a date but ask for the mail itself are search_mail.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string", "enum": ["deadline", "amount", "promise", "status"],
+                        "description": "The fact kind the question asks about: deadline, amount, promise, or status."
+                    },
+                    "subject": {
+                        "type": "string",
+                        "description": "The who/what the question names, copied from the question: a person, a topic, a project, an invoice."
+                    },
+                    "version": {
+                        "type": "string", "enum": ["current", "previous"],
+                        "description": "Which point in time: previous for the value before the latest one (before X, after the Nth change, the earlier stage); omit for the current value."
+                    },
+                    "lang": {
+                        "type": "string", "enum": ["en", "fr"],
+                        "description": "Language of the question itself: en for English, fr for French. Must always be included, on every tool call."
+                    }
+                }
+            }),
+        },
+        ToolSpec {
             name: "answer_directly",
             description: "The question is not about the user's email: chat, greetings, capabilities questions, weather. The answer is produced without a mail lookup.",
             parameters: serde_json::json!({
@@ -290,6 +355,7 @@ pub(crate) fn tool_action(name: &str) -> Option<Action> {
         "search_mail" => Some(Action::Search),
         "count_mail" => Some(Action::Counts),
         "list_senders" => Some(Action::Senders),
+        "lookup_facts" => Some(Action::Facts),
         "answer_directly" => Some(Action::None),
         _ => None,
     }
@@ -300,7 +366,7 @@ pub(crate) fn tool_action(name: &str) -> Option<Action> {
 /// Covers both failure shapes: a prose answer (no tool call at all)
 /// and a call to an unknown or malformed tool.
 pub(crate) fn corrective_instruction() -> &'static str {
-    "That reply was not a valid call to one of the tools. You must always call exactly one of the tools — search_mail, count_mail, list_senders, or answer_directly — and never answer in prose. Call the right tool for the question above now."
+    "That reply was not a valid call to one of the tools. You must always call exactly one of the tools — search_mail, count_mail, list_senders, lookup_facts, or answer_directly — and never answer in prose. Call the right tool for the question above now."
 }
 
 /// The corrective user turn for a usable tool call that omitted the
@@ -371,6 +437,11 @@ const TIME_TERMS: &[&str] = &[
     "hours",
 ];
 
+/// The fact kinds lookup_facts can look up. An unknown kind drops
+/// the same way an unknown language drops — the decision proceeds
+/// without it and the facts arm answers with the honest miss.
+const FACT_KINDS: &[&str] = &["deadline", "amount", "promise", "status"];
+
 /// Deterministic guards on router output, mirroring the fallback
 /// keyword rules: structural recency/conversation words never leak
 /// into terms (they AND an otherwise good match to zero), question
@@ -410,7 +481,9 @@ fn normalize(mut decision: RouterDecision) -> RouterDecision {
 /// carries only terms/since_days/lang in the schema; sender/to/
 /// mailbox values the model attaches anyway are stripped here so the
 /// decision (and the trace built from it) never claims parameters
-/// the senders arm does not consume.
+/// the senders arm does not consume. A lookup_facts call carries
+/// only kind/subject/version/lang; every mail parameter attached
+/// anyway is stripped by the same rule.
 fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
     // Only object-shaped arguments carry parameters; a repaired bare
     // string or array is not a decision.
@@ -425,11 +498,11 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
     let sender = value
         .get("sender")
         .and_then(|v| v.as_str())
-        .and_then(clean_sender);
+        .and_then(clean_copied_text);
     let to = value
         .get("to")
         .and_then(|v| v.as_str())
-        .and_then(clean_sender);
+        .and_then(clean_copied_text);
     let mailbox_raw = value
         .get("mailbox")
         .and_then(|v| v.as_str())
@@ -456,10 +529,34 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         .get("conversation")
         .and_then(coerce_bool)
         .unwrap_or(false);
+    let kind = value
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .map(|text| text.trim().to_lowercase())
+        .filter(|kind| FACT_KINDS.contains(&kind.as_str()));
+    let subject = value
+        .get("subject")
+        .and_then(|v| v.as_str())
+        .and_then(clean_copied_text);
+    let version = value
+        .get("version")
+        .and_then(|v| v.as_str())
+        .and_then(|text| match text.trim().to_ascii_lowercase().as_str() {
+            "previous" => Some(FactVersion::Previous),
+            _ => None,
+        });
     let lang = value.get("lang").and_then(coerce_lang);
     let (sender, to, mailbox) = match action {
-        Action::Senders => (None, None, Mailbox::Any),
+        Action::Senders | Action::Facts => (None, None, Mailbox::Any),
         _ => (sender, to, mailbox),
+    };
+    let (terms, since_days, unread_only, order, conversation) = match action {
+        Action::Facts => (Vec::new(), None, false, None, false),
+        _ => (terms, since_days, unread_only, order, conversation),
+    };
+    let (kind, subject, version) = match action {
+        Action::Facts => (kind, subject, version),
+        _ => (None, None, None),
     };
     Some(RouterDecision {
         action,
@@ -471,6 +568,9 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
         unread_only,
         order,
         conversation,
+        kind,
+        subject,
+        version,
         lang,
     })
 }
@@ -538,8 +638,8 @@ fn clean_terms<'a, I: IntoIterator<Item = &'a str>>(terms: I) -> Vec<String> {
         .collect()
 }
 
-fn clean_sender(sender: &str) -> Option<String> {
-    let trimmed = sender.trim();
+fn clean_copied_text(text: &str) -> Option<String> {
+    let trimmed = text.trim();
     // Live-router quirk: values sometimes arrive one layer over-quoted
     // ("\"name\""). A bare name or address never carries wrapping
     // quotes, so strip one layer before the contract checks.
@@ -671,7 +771,7 @@ pub(crate) fn who_is_named(question: &str) -> Option<String> {
 /// router named neither contact; a filled sender/to is trusted.
 /// Returns the decision and whether the guard rewrote it — the trace
 /// must never attribute a rescued decision to the model alone. The
-/// injected name passes the same `clean_sender` contract as
+/// injected name passes the same `clean_copied_text` contract as
 /// model-provided senders.
 pub(crate) fn apply_who_is_backstop(
     question: &str,
@@ -680,7 +780,7 @@ pub(crate) fn apply_who_is_backstop(
     if decision.sender.is_some() || decision.to.is_some() {
         return (decision, false);
     }
-    match who_is_named(question).and_then(|name| clean_sender(&name)) {
+    match who_is_named(question).and_then(|name| clean_copied_text(&name)) {
         Some(name) => (
             RouterDecision {
                 action: Action::Search,
@@ -745,6 +845,7 @@ mod tests {
         assert_eq!(tool_action("search_mail"), Some(Action::Search));
         assert_eq!(tool_action("count_mail"), Some(Action::Counts));
         assert_eq!(tool_action("list_senders"), Some(Action::Senders));
+        assert_eq!(tool_action("lookup_facts"), Some(Action::Facts));
         assert_eq!(tool_action("answer_directly"), Some(Action::None));
         assert_eq!(tool_action("searchmail"), None);
         assert_eq!(tool_action("delete_mail"), None);
@@ -771,6 +872,9 @@ mod tests {
                 unread_only: true,
                 order: Some(Order::Recent),
                 conversation: true,
+                kind: None,
+                subject: None,
+                version: None,
                 lang: None,
             }
         );
@@ -1118,6 +1222,90 @@ mod tests {
         assert_eq!(d.mailbox, Mailbox::Sent);
     }
 
+    /// The facts arm coerces through the same field ladder: kind
+    /// lowercased against the four-kind whitelist, subject through
+    /// the copied-text cleaner, and version "previous" — while
+    /// "current", absent, and unknown versions all land as None
+    /// (None means current).
+    #[test]
+    fn facts_arguments_coerce_kind_subject_and_version() {
+        let d = parse_tool_arguments(
+            Action::Facts,
+            r#"{"kind":"Deadline","subject":"the Meridian invoice","version":"previous","lang":"fr"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.action, Action::Facts);
+        assert_eq!(d.kind.as_deref(), Some("deadline"));
+        assert_eq!(d.subject.as_deref(), Some("the Meridian invoice"));
+        assert_eq!(d.version, Some(FactVersion::Previous));
+        assert_eq!(d.lang, Some(Lang::Fr));
+
+        // "current" is the default, so it lands as None like an
+        // absent or unknown version.
+        let d = parse_tool_arguments(
+            Action::Facts,
+            r#"{"kind":"status","subject":"X","version":"current"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.version, None);
+        let d = parse_tool_arguments(
+            Action::Facts,
+            r#"{"kind":"amount","subject":"X","version":"oldest"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.version, None);
+
+        // An unknown kind drops the way an unknown language drops;
+        // the rest of the decision still parses.
+        let d = parse_tool_arguments(Action::Facts, r#"{"kind":"vibe","subject":"X"}"#).unwrap();
+        assert_eq!(d.kind, None);
+        assert_eq!(d.subject.as_deref(), Some("X"));
+
+        // A no-parameter call is valid usage: every lookup parameter
+        // is optional, the facts arm answers what it can.
+        let d = parse_tool_arguments(Action::Facts, "").unwrap();
+        assert_eq!(d.kind, None);
+        assert_eq!(d.subject, None);
+        assert_eq!(d.version, None);
+    }
+
+    /// The facts arm consumes only kind/subject/version/lang; mail
+    /// parameters the model attaches anyway are stripped like the
+    /// senders arm strips sender/to/mailbox, so the decision (and
+    /// the trace built from it) never claims scoping the facts
+    /// lookup does not apply.
+    #[test]
+    fn facts_arguments_strip_mail_parameters() {
+        let d = parse_tool_arguments(
+            Action::Facts,
+            r#"{"kind":"amount","subject":"invoice","terms":["invoice"],"sender":"Bob","to":"Alice","mailbox":"sent","since_days":30,"unread_only":true,"order":"recent","conversation":true,"lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.action, Action::Facts);
+        assert_eq!(d.kind.as_deref(), Some("amount"));
+        assert!(d.terms.is_empty());
+        assert_eq!(d.sender, None);
+        assert_eq!(d.to, None);
+        assert_eq!(d.mailbox, Mailbox::Any);
+        assert_eq!(d.since_days, None);
+        assert!(!d.unread_only);
+        assert_eq!(d.order, None);
+        assert!(!d.conversation);
+
+        // The strip is Facts-only: the same fields drop on the
+        // search action, which consumes none of them.
+        let d = parse_tool_arguments(
+            Action::Search,
+            r#"{"kind":"amount","subject":"invoice","terms":["invoice"],"sender":"Bob"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.terms, vec!["invoice".to_string()]);
+        assert_eq!(d.sender.as_deref(), Some("Bob"));
+        assert_eq!(d.kind, None);
+        assert_eq!(d.subject, None);
+        assert_eq!(d.version, None);
+    }
+
     #[test]
     fn double_encoded_terms_string_degrades_to_one_sanitized_term() {
         // One layer deeper than the array-as-string quirk: the ladder
@@ -1214,7 +1402,7 @@ mod tests {
         assert!(p.contains("Never answer the question in prose"));
         assert!(p.contains("what did Bob send me"));
         assert!(p.ends_with("Call exactly one tool now."));
-        assert_eq!(p.matches("Question:").count(), 12);
+        assert_eq!(p.matches("Question:").count(), 15);
     }
 
     #[test]
@@ -1228,6 +1416,55 @@ mod tests {
         ));
         assert!(p.contains("Question: who emailed me this week?\nlist_senders with {\"since_days\": 7, \"lang\": \"en\"}"));
         assert!(p.contains("Question: which of them mentioned the loft?\nlist_senders with {\"terms\": [\"loft\"], \"lang\": \"en\"}"));
+    }
+
+    /// The facts tool's prompt teaching: the bullet's
+    /// fact-questions boundary, the mail-vs-facts boundary (a date
+    /// mention asking for mail stays search_mail), the version=previous
+    /// boundary line (what a value WAS — before/after/earlier-stage
+    /// phrasings), the four parameters, and the three examples —
+    /// English, French, and the version=previous shape on the
+    /// corpus-dominant subject (matter name plus the key word).
+    #[test]
+    fn router_prompt_teaches_the_facts_tool() {
+        let p = router_prompt("what is the deadline for the Meridian invoice?");
+        assert!(p.contains("lookup_facts answers fact questions"));
+        assert!(p.contains(
+            "fact questions about a deadline, an amount of money, a promise, or a status"
+        ));
+        assert!(p.contains(
+            "Add version \"previous\" when the question asks what the value was rather than what it is now"
+        ));
+        assert!(p.contains(
+            "\"before the correction\", \"after the first change\", \"the earlier/prior/first stage\", and \"the stage just before\" all take version \"previous\""
+        ));
+        assert!(p.contains(
+            "A question that merely mentions a date but asks for the mail itself (\"find the email with the deadline\") is search_mail."
+        ));
+        assert!(p.contains(
+            "lookup_facts takes only four parameters: kind (deadline, amount, promise, or status), subject (the who/what the question names, copied from the question), version (\"previous\" for the value before the latest one — \"before X\", \"after the Nth change\", the earlier stage — omit it for the current value), and lang."
+        ));
+        assert!(p.contains(
+            "Question: what is the deadline for the Meridian invoice?\nlookup_facts with {\"kind\": \"deadline\", \"subject\": \"Meridian invoice\", \"lang\": \"en\"}"
+        ));
+        assert!(p.contains(
+            "Question: quel est le montant de la facture Meridian ?\nlookup_facts with {\"kind\": \"amount\", \"subject\": \"facture Meridian\", \"lang\": \"fr\"}"
+        ));
+        assert!(p.contains(
+            "Question: what was the Halcyon rebrand balance before the correction?\nlookup_facts with {\"kind\": \"amount\", \"subject\": \"halcyon rebrand balance\", \"version\": \"previous\", \"lang\": \"en\"}"
+        ));
+        // The menu description carries the same boundary.
+        let facts = router_tools()
+            .into_iter()
+            .find(|tool| tool.name == "lookup_facts")
+            .unwrap();
+        assert!(
+            facts.description.contains(
+                "Questions that merely mention a date but ask for the mail itself are search_mail"
+            ),
+            "lookup_facts description lost the mail boundary: {}",
+            facts.description
+        );
     }
 
     /// The parameter block claims sharing only where sharing is real:
@@ -1292,7 +1529,7 @@ mod tests {
     }
 
     #[test]
-    fn router_menu_lists_exactly_the_four_tools() {
+    fn router_menu_lists_exactly_the_five_tools() {
         let tools = router_tools();
         let names: Vec<&str> = tools.iter().map(|t| t.name).collect();
         assert_eq!(
@@ -1301,6 +1538,7 @@ mod tests {
                 "search_mail",
                 "count_mail",
                 "list_senders",
+                "lookup_facts",
                 "answer_directly"
             ]
         );
@@ -1343,12 +1581,31 @@ mod tests {
             ]
         );
         assert_eq!(props("list_senders"), vec!["terms", "since_days", "lang"]);
+        assert_eq!(
+            props("lookup_facts"),
+            vec!["kind", "subject", "version", "lang"]
+        );
         assert_eq!(props("answer_directly"), vec!["lang"]);
         for tool in &tools {
             let lang = &tool.parameters["properties"]["lang"];
             assert_eq!(lang["type"], "string");
             assert_eq!(lang["enum"], serde_json::json!(["en", "fr"]));
         }
+        let kind = &tools
+            .iter()
+            .find(|t| t.name == "lookup_facts")
+            .unwrap()
+            .parameters["properties"]["kind"];
+        assert_eq!(
+            kind["enum"],
+            serde_json::json!(["deadline", "amount", "promise", "status"])
+        );
+        let version = &tools
+            .iter()
+            .find(|t| t.name == "lookup_facts")
+            .unwrap()
+            .parameters["properties"]["version"];
+        assert_eq!(version["enum"], serde_json::json!(["current", "previous"]));
     }
 
     /// The schema-level lever for the mandatory language tag: every
@@ -1374,6 +1631,7 @@ mod tests {
         let instruction = corrective_instruction();
         assert!(instruction.contains("was not a valid call to one of the tools"));
         assert!(instruction.contains("exactly one of the tools"));
+        assert!(instruction.contains("lookup_facts"));
         assert!(instruction.contains("never answer in prose"));
         assert_eq!(INVALID_TOOL_REPLY, "invalid tool or arguments");
     }
@@ -1746,6 +2004,24 @@ mod tests {
         assert!(decision.conversation);
     }
 
+    /// The who-is backstop outranks the facts action: a "who is X?"
+    /// question must still land on the person-scoped search (and its
+    /// refusal path) even when the router picked lookup_facts — the
+    /// facts whitelist leaves no sender, so the guard fires.
+    #[test]
+    fn who_is_backstop_keeps_who_is_questions_on_search_over_facts() {
+        let d = parse_tool_arguments(
+            Action::Facts,
+            r#"{"kind":"status","subject":"Jean Perron","lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(d.sender, None);
+        let (decision, backstop) = apply_who_is_backstop("Who is Jean Perron?", d);
+        assert_eq!(decision.action, Action::Search);
+        assert_eq!(decision.sender.as_deref(), Some("Jean Perron"));
+        assert!(backstop);
+    }
+
     #[test]
     fn who_is_backstop_leaves_non_who_is_questions_alone() {
         let (decision, backstop) = apply_who_is_backstop(
@@ -1758,7 +2034,7 @@ mod tests {
     }
 
     #[test]
-    fn who_is_backstop_gates_the_injected_name_through_clean_sender() {
+    fn who_is_backstop_gates_the_injected_name_through_clean_copied_text() {
         // A name over the sender length limit is not injected: the
         // decision keeps the router's shape instead of carrying an
         // unclean sender.

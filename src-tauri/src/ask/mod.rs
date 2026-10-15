@@ -18,6 +18,7 @@ pub(crate) mod context;
 #[cfg(test)]
 mod emission_rate;
 pub(crate) mod executor;
+pub(crate) mod facts;
 pub(crate) mod fixed;
 pub(crate) mod form;
 pub(crate) mod greeting;
@@ -43,15 +44,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::NaiveDate;
 use serde::Serialize;
 use tauri::Manager;
 
 use crate::ask::context::plain_messages;
-use crate::ask::form::{AnswerForm, CountBreakdown, FormRow, Lang, Outcome, RowKind};
+use crate::ask::facts::{FactsLookup, ResolvedFact};
+use crate::ask::form::{
+    AnswerForm, CountBreakdown, FormRow, FormValue, Lang, NoteLine, Outcome, RowKind,
+};
 use crate::ask::router::{
     apply_conversation_backstop, apply_who_is_backstop, corrective_instruction,
     missing_lang_instruction, parse_tool_arguments, router_prompt, router_tools, tool_action,
-    Action, Mailbox, RouterDecision,
+    Action, FactVersion, Mailbox, RouterDecision,
 };
 use crate::embeddings::{embedder_source, Embedder, EmbedderSource};
 use crate::mlx::complete::{complete_outcome_with_tools, CompletionOutcome};
@@ -59,6 +64,7 @@ use crate::mlx::priority::{
     model_call_in_flight, wait_model_free, AskPriorityGuard, ModelFreeWait,
 };
 use crate::mlx::runtime::{runtime_config, FrontDoor, Runtime};
+use crate::store::facts::layer1::{TYPED_KIND_AMOUNT, TYPED_KIND_DEADLINE};
 use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — the form's row cap.
@@ -768,6 +774,7 @@ pub(crate) enum Retrieval {
     },
     Counts(executor::CountsSummary),
     Senders(senders::rollup::SenderRollup),
+    Facts(FactsLookup),
 }
 
 /// Which retrieval shape produced the hits — row capping depends on
@@ -1026,6 +1033,7 @@ fn action_label(action: Action) -> &'static str {
         Action::Search => "search",
         Action::Counts => "counts",
         Action::Senders => "senders",
+        Action::Facts => "facts",
     }
 }
 
@@ -1283,6 +1291,14 @@ pub(crate) fn execute(
                 window_days,
             )?))
         }
+        Action::Facts => {
+            let kind = decision.kind.as_deref().unwrap_or_default();
+            let subject = decision.subject.as_deref().unwrap_or_default();
+            let version = decision.version.unwrap_or(FactVersion::Current);
+            Ok(Retrieval::Facts(facts::lookup_facts(
+                conn, kind, subject, version,
+            )?))
+        }
         Action::Search => {
             let directory = identity::Directory::load(conn)?;
             let own = executor::own_addresses(conn)?;
@@ -1439,6 +1455,51 @@ pub(crate) fn ask_once(
             deliver_form(counted, emit, form);
             Ok(answer)
         }
+        Retrieval::Facts(lookup) => {
+            let Some(fact) = lookup.found else {
+                let mut empty = bare_form(Outcome::NoMatch, lang);
+                empty.tool = Some("lookup_facts".to_string());
+                deliver_form(empty, emit, form);
+                return Ok(fixed::no_match(lang));
+            };
+            let value_line = match fact.kind.as_str() {
+                TYPED_KIND_DEADLINE => fact.value_date.as_deref().unwrap_or(&fact.value),
+                _ => fact.value.as_str(),
+            };
+            let answer = match decision.version {
+                Some(FactVersion::Previous) => fixed::facts_previous_sentence(lang, value_line),
+                Some(FactVersion::Current) | None => fixed::facts_sentence(lang, value_line),
+            };
+            let mut answered = bare_form(Outcome::Answered, lang);
+            answered.tool = Some("lookup_facts".to_string());
+            answered.value = Some(facts_form_value(&fact));
+            let mut note = match decision.version {
+                Some(FactVersion::Previous) => fixed::facts_previous_note(
+                    lang,
+                    &fact.kind,
+                    fact.source_subject.as_deref(),
+                    fact.source_date_unix_s,
+                ),
+                Some(FactVersion::Current) | None => fixed::facts_note(
+                    lang,
+                    &fact.kind,
+                    fact.source_subject.as_deref(),
+                    fact.source_date_unix_s,
+                ),
+            };
+            // The serve stays — rejections never serve — but the note
+            // tells the truth about the newer dismissed value.
+            if lookup.newer_rejected {
+                note.push_str(" — ");
+                note.push_str(fixed::rejected_newer_note(lang));
+            }
+            answered.notes = vec![NoteLine {
+                row_index: 0,
+                text: note,
+            }];
+            deliver_form(answered, emit, form);
+            Ok(answer)
+        }
         Retrieval::Senders(rollup) => Ok(sender_list_outcome(
             rollup,
             &decision.terms,
@@ -1491,6 +1552,30 @@ pub(crate) fn ask_once(
             deliver_form(found, emit, form);
             Ok(answer)
         }
+    }
+}
+
+/// The typed slot a resolved fact fills, straight from stored values:
+/// a deadline's ISO date, an amount's parsed canonical number, a
+/// promise/status as the stored text. A missing or off-contract typed
+/// value degrades to the sanitized stored text — a hit never ships an
+/// empty value, and a date slot never carries a string the
+/// "YYYY-MM-DD" envelope contract would refuse.
+fn facts_form_value(fact: &ResolvedFact) -> FormValue {
+    match fact.kind.as_str() {
+        TYPED_KIND_DEADLINE => match fact.value_date.as_deref() {
+            Some(date) if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok() => {
+                FormValue::date(date)
+            }
+            _ => FormValue::text(&fixed::sanitize_line(&fact.value)),
+        },
+        TYPED_KIND_AMOUNT => fact
+            .value_number
+            .as_deref()
+            .and_then(|number| number.parse::<f64>().ok())
+            .map(FormValue::number)
+            .unwrap_or_else(|| FormValue::text(&fixed::sanitize_line(&fact.value))),
+        _ => FormValue::text(&fixed::sanitize_line(&fact.value)),
     }
 }
 
@@ -2111,6 +2196,223 @@ mod tests {
         assert_eq!(
             result,
             "From Alice: 12 unread of 40 messages in your inbox. (last 30 days)"
+        );
+    }
+
+    /// The facts answer fills the typed slot by code and never calls
+    /// the responder: the value is stored data, the sentence and note
+    /// are fixed.
+    #[test]
+    fn facts_question_fills_the_value_without_responder() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "what is the deadline for the fascia project?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: Some(ResolvedFact {
+                        kind: "deadline".to_string(),
+                        value_date: Some("2026-11-15".to_string()),
+                        value_number: None,
+                        value: "November 15".to_string(),
+                        source_subject: Some("Entrance fascia project".to_string()),
+                        source_date_unix_s: Some(1_740_000_000),
+                    }),
+                    grain: facts::Grain::Conversation,
+                    newer_rejected: false,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"deadline","subject":"fascia project","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "From the fact layer: 2026-11-15.");
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::Answered);
+        assert_eq!(form.tool.as_deref(), Some("lookup_facts"));
+        assert_eq!(form.value, Some(FormValue::date("2026-11-15")));
+        assert_eq!(form.rows, Vec::new());
+        assert_eq!(form.notes.len(), 1);
+        assert_eq!(
+            form.notes[0].text,
+            "Deadline — Entrance fascia project (2025-02-19)"
+        );
+    }
+
+    /// An amount fills the number slot from the parsed canonical
+    /// decimal; the sentence line stays the stored value text.
+    #[test]
+    fn facts_amount_fills_a_number_value() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "combien coûte la façade ?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: Some(ResolvedFact {
+                        kind: "amount".to_string(),
+                        value_date: None,
+                        value_number: Some("1450.00".to_string()),
+                        value: "USD 1,450.00".to_string(),
+                        source_subject: None,
+                        source_date_unix_s: None,
+                    }),
+                    grain: facts::Grain::Matter,
+                    newer_rejected: false,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"amount","subject":"la façade","lang":"fr"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "D'après la couche de faits : USD 1,450.00.");
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.value, Some(FormValue::number(1450.0)));
+        assert_eq!(form.notes[0].text, "Montant");
+    }
+
+    /// A lookup miss is the plain no-match sentence over a bare form
+    /// — no responder call, no mail-search fallback.
+    #[test]
+    fn facts_miss_answers_the_no_match_sentence_without_responder() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "what is the status of the roof?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: None,
+                    grain: facts::Grain::Matter,
+                    newer_rejected: false,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"status","subject":"the roof","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "I don't have anything on that.");
+        assert!(!responder.called);
+        let form = form.unwrap();
+        assert_eq!(form.outcome, Outcome::NoMatch);
+        assert_eq!(form.tool.as_deref(), Some("lookup_facts"));
+        assert_eq!(form.value, None);
+        assert_eq!(form.notes, Vec::new());
+    }
+
+    /// A deadline whose stored value_date is not an ISO date never
+    /// ships in the typed date slot: the slot falls back to the
+    /// sanitized stored text, while the sentence keeps the stored
+    /// line.
+    #[test]
+    fn facts_deadline_non_iso_date_falls_back_to_sanitized_text() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "what is the deadline?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: Some(ResolvedFact {
+                        kind: "deadline".to_string(),
+                        value_date: Some("Nov 15".to_string()),
+                        value_number: None,
+                        value: "due\nNovember 15".to_string(),
+                        source_subject: None,
+                        source_date_unix_s: None,
+                    }),
+                    grain: facts::Grain::Person,
+                    newer_rejected: false,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"deadline","subject":"x","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "From the fact layer: Nov 15.");
+        let form = form.unwrap();
+        assert_eq!(form.value, Some(FormValue::text("due November 15")));
+    }
+
+    /// A newer user-rejected row at the matched grain never changes
+    /// the served value, but the note says a newer value was
+    /// dismissed as wrong.
+    #[test]
+    fn newer_rejection_annotates_the_fact_note() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "what is the status?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: Some(ResolvedFact {
+                        kind: "status".to_string(),
+                        value_date: None,
+                        value_number: None,
+                        value: "on track".to_string(),
+                        source_subject: Some("Quarterly report".to_string()),
+                        source_date_unix_s: Some(1_740_000_500),
+                    }),
+                    grain: facts::Grain::Person,
+                    newer_rejected: true,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"status","subject":"x","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "From the fact layer: on track.");
+        let form = form.unwrap();
+        assert_eq!(form.value, Some(FormValue::text("on track")));
+        assert_eq!(form.notes.len(), 1);
+        assert_eq!(
+            form.notes[0].text,
+            "Status — Quarterly report (2025-02-19) — a newer value on file was dismissed as wrong"
         );
     }
 

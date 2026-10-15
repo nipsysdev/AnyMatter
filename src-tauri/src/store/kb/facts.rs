@@ -119,6 +119,12 @@ pub(crate) fn record_verified_fact_tx(
 ) -> rusqlite::Result<FactOutcome> {
     let (entity_id, subject) = resolve_subject(tx, input)?;
     verify_evidence(tx, &input.evidence)?;
+    let conversation_id: Option<i64> = tx.query_row(
+        "SELECT conversation_id FROM messages
+              WHERE message_id = ?1 ORDER BY mail_rowid LIMIT 1",
+        params![input.evidence.message_id],
+        |r| r.get::<_, Option<i64>>(0),
+    )?;
     let (valid_from, valid_to, temporal_status) = match input.verbatim_date {
         None => (None, None, "unscoped"),
         Some(verbatim) => {
@@ -148,9 +154,9 @@ pub(crate) fn record_verified_fact_tx(
             (kind, subject, predicate, value, status, source, model_id,
              extraction_version, message_id, evidence, created_at_unix_ms,
              entity_id, polarity, valid_from_unix_ms, valid_to_unix_ms, temporal_status,
-             value_date, value_number)
+             value_date, value_number, conversation_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10,
-                 ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                 ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             input.kind,
             subject,
@@ -168,7 +174,8 @@ pub(crate) fn record_verified_fact_tx(
             valid_to,
             temporal_status,
             input.value_date,
-            input.value_number
+            input.value_number,
+            conversation_id
         ],
     )?;
     let row_id = tx.last_insert_rowid();
@@ -1086,6 +1093,127 @@ mod tests {
                     .unwrap();
                 assert_eq!(user_pair.value, "User Lead");
                 assert_eq!(user_pair.source, FactSource::User);
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// Every new write stamps the evidence message's conversation —
+    /// or NULL when the message carries none; the stamp never guesses.
+    #[test]
+    fn new_write_stamps_the_evidence_conversation() {
+        let (k, _, _) = book_with_body("vfact-conversation-stamp");
+        k.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET conversation_id = 700 WHERE mail_rowid = 10",
+                    [],
+                )
+                .unwrap();
+                let outcome = record_verified_fact(
+                    conn,
+                    &verified("project lead   from April", FactSource::Model),
+                    5_000,
+                    6_000,
+                )
+                .unwrap();
+                let stamped: Option<i64> = conn
+                    .query_row(
+                        "SELECT conversation_id FROM facts WHERE id = ?1",
+                        params![outcome.id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(stamped, Some(700));
+
+                conn.execute(
+                    "UPDATE messages SET conversation_id = NULL WHERE mail_rowid = 10",
+                    [],
+                )
+                .unwrap();
+                let mut second = verified("project lead   from April", FactSource::Model);
+                second.predicate = "second_role";
+                let second = record_verified_fact(conn, &second, 5_000, 7_000).unwrap();
+                let unstamped: Option<i64> = conn
+                    .query_row(
+                        "SELECT conversation_id FROM facts WHERE id = ?1",
+                        params![second.id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(unstamped, None, "no message conversation, no stamp");
+            })
+            .unwrap();
+        drop(k.store);
+        std::fs::remove_dir_all(k.dir).unwrap();
+    }
+
+    /// The fact_matters view resolves a fact to every matter of its
+    /// conversation, live — re-filing the conversation drops the old
+    /// matter link without touching the fact row.
+    #[test]
+    fn fact_matters_view_resolves_facts_through_the_conversation() {
+        let (k, _, _) = book_with_body("vfact-matters-view");
+        k.store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET conversation_id = 700 WHERE mail_rowid = 10",
+                    [],
+                )
+                .unwrap();
+                let outcome = record_verified_fact(
+                    conn,
+                    &verified("project lead   from April", FactSource::Model),
+                    5_000,
+                    6_000,
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO matter_members (matter_entity_id, conversation_id,
+                                                 provenance, first_seen_unix_ms)
+                      VALUES (9001, 700, 'user', 1), (9002, 700, 'model', 1),
+                             (9003, 800, 'user', 1)",
+                    [],
+                )
+                .unwrap();
+                let matters: Vec<i64> = conn
+                    .prepare(
+                        "SELECT matter_entity_id FROM fact_matters WHERE fact_id = ?1
+                          ORDER BY matter_entity_id",
+                    )
+                    .unwrap()
+                    .query_map(params![outcome.id], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert_eq!(
+                    matters,
+                    vec![9001, 9002],
+                    "one fact, every matter of its conversation"
+                );
+
+                conn.execute(
+                    "UPDATE matter_members SET conversation_id = 800
+                      WHERE matter_entity_id = 9001",
+                    [],
+                )
+                .unwrap();
+                let after_refile: Vec<i64> = conn
+                    .prepare(
+                        "SELECT matter_entity_id FROM fact_matters WHERE fact_id = ?1
+                          ORDER BY matter_entity_id",
+                    )
+                    .unwrap()
+                    .query_map(params![outcome.id], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert_eq!(
+                    after_refile,
+                    vec![9002],
+                    "re-filing the conversation never leaves a stale link"
+                );
             })
             .unwrap();
         drop(k.store);

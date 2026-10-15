@@ -1318,7 +1318,7 @@ describe("ChatPanel answer forms", () => {
         },
       });
     });
-    expect(queryByClassName("answer-value")?.textContent).toBe("1450");
+    expect(queryByClassName("answer-value")?.textContent).toBe("1,450");
 
     act(() => {
       io.emit({ event: "done", data: { text: "bridge" } });
@@ -1352,6 +1352,116 @@ describe("ChatPanel answer forms", () => {
     expect(queryByClassName("answer-value")?.textContent).toBe(
       '"Delivery before the holidays"',
     );
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders a value-only form as just its typed date line", async () => {
+    const io = await beginAsk("when is the delivery");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "lookup_facts",
+            rows: [],
+            value: { kind: "date", date: "2026-11-15" },
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("Nov 15, 2026");
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(queryByClassName("answer-plain")).toBeNull();
+    expect(queryByClassName("answer-tail")).toBeNull();
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("Nov 15, 2026");
+  });
+
+  it("renders a value-only form's provenance note under its typed line", async () => {
+    const io = await beginAsk("when is the delivery");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "lookup_facts",
+            rows: [],
+            value: { kind: "date", date: "2026-11-15" },
+            notes: [
+              { rowIndex: 0, text: "deadline · from “Delivery plan” (Nov 1, 2026)" },
+            ],
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("Nov 15, 2026");
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.classList.contains("answer-row-note")).toBe(true);
+    expect(items[0]?.textContent).toBe(
+      "deadline · from “Delivery plan” (Nov 1, 2026)",
+    );
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
+  it("formats a value-only amount with locale digit grouping", async () => {
+    const io = await beginAsk("what is the invoice amount");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "lookup_facts",
+            rows: [],
+            value: { kind: "number", number: 1450 },
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("1,450");
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
+  it("renders a value-only form in the form lang (fr date)", async () => {
+    const io = await beginAsk("quand est la livraison");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            lang: "fr",
+            tool: "lookup_facts",
+            rows: [],
+            value: { kind: "date", date: "2026-09-12" },
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe(FR_DATE);
 
     act(() => {
       io.emit({ event: "done", data: { text: "bridge" } });

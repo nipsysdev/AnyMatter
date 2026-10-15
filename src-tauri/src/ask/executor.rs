@@ -748,6 +748,9 @@ mod tests {
             unread_only,
             order: None,
             conversation: false,
+            kind: None,
+            subject: None,
+            version: None,
             lang: None,
         }
     }
