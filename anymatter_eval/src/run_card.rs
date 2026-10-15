@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::client::docs::{FactTailDoc, LastEmailDoc};
+use crate::client::docs::{AskFormValueDoc, FactTailDoc, LastEmailDoc};
 use crate::client::session::POLL_INTERVAL;
 
 pub const RUN_CARD_SCHEMA: &str = "anymatter.eval.runcard";
@@ -86,6 +86,21 @@ pub struct RunCardAsk {
     pub question: String,
 }
 
+/// The freshest completed ask pair: overwritten only when the next
+/// answer lands, never cleared mid-run — unlike the ask marker it
+/// survives the ask-loop exit and every later phase until the card
+/// dies with the run. `value` reuses the ask form's typed-value
+/// shape (kind + exactly the matching date/number/text payload).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunCardAskLast {
+    pub qid: String,
+    pub question: String,
+    pub answer: Option<String>,
+    pub value: Option<AskFormValueDoc>,
+    pub tool: String,
+    pub lang: Option<String>,
+}
+
 /// The card document. Field order in the JSON follows declaration
 /// order; the envelope leads so a reader can identify the file before
 /// reading further.
@@ -141,6 +156,9 @@ pub struct RunCardDoc {
     /// The ask phase's in-flight question, or None outside the phase.
     #[serde(default)]
     pub ask: Option<RunCardAsk>,
+    /// The last-answered ask pair, or None before the first answer.
+    #[serde(default)]
+    pub ask_last: Option<RunCardAskLast>,
 }
 
 /// The fields that change while the run lives; shared between the run
@@ -161,6 +179,7 @@ struct Live {
     last_matter: Option<String>,
     matter_emails: Vec<String>,
     ask: Option<RunCardAsk>,
+    ask_last: Option<RunCardAskLast>,
     events: VecDeque<String>,
 }
 
@@ -194,6 +213,7 @@ impl Live {
             last_matter: self.last_matter.clone(),
             matter_emails: self.matter_emails.clone(),
             ask: self.ask.clone(),
+            ask_last: self.ask_last.clone(),
         };
         bound_strings(&mut card);
         card
@@ -233,6 +253,28 @@ fn bound_strings(card: &mut RunCardDoc) {
     if let Some(ask) = &mut card.ask {
         cap_string(&mut ask.qid);
         cap_string(&mut ask.question);
+    }
+    if let Some(ask_last) = &mut card.ask_last {
+        cap_string(&mut ask_last.qid);
+        cap_string(&mut ask_last.question);
+        if let Some(answer) = &mut ask_last.answer {
+            cap_string(answer);
+        }
+        if let Some(value) = &mut ask_last.value {
+            if let Some(kind) = &mut value.kind {
+                cap_string(kind);
+            }
+            if let Some(date) = &mut value.date {
+                cap_string(date);
+            }
+            if let Some(text) = &mut value.text {
+                cap_string(text);
+            }
+        }
+        cap_string(&mut ask_last.tool);
+        if let Some(lang) = &mut ask_last.lang {
+            cap_string(lang);
+        }
     }
     for event in &mut card.events {
         cap_string(event);
@@ -340,6 +382,14 @@ impl RunCardHandle {
     /// Clear the ask marker at the end of the ask phase.
     pub fn clear_ask(&self) {
         self.locked().ask = None;
+    }
+
+    /// Record the last-answered ask pair: called once per landed
+    /// answer, and deliberately outside the AskGuard's reach — the
+    /// pair must survive the ask-loop exit and later phases until
+    /// the card's own death.
+    pub fn set_ask_answer(&self, ask_last: RunCardAskLast) {
+        self.locked().ask_last = Some(ask_last);
     }
 
     fn locked(&self) -> std::sync::MutexGuard<'_, Live> {
@@ -650,6 +700,7 @@ mod tests {
                 qid: "Q05".to_string(),
                 question: "When is the Halcyon deadline?".to_string(),
             }),
+            ask_last: None,
         }
     }
 
@@ -673,7 +724,8 @@ mod tests {
               \"facts_total\":218,\"filings_total\":41,\
               \"last_matter\":\"Halcyon rebrand\",\
               \"matter_emails\":[\"Contract renewal\"],\
-              \"ask\":{\"qid\":\"Q05\",\"question\":\"When is the Halcyon deadline?\"}}"
+              \"ask\":{\"qid\":\"Q05\",\"question\":\"When is the Halcyon deadline?\"},\
+              \"ask_last\":null}"
         );
     }
 
@@ -726,6 +778,7 @@ mod tests {
         assert_eq!(initial.repeat, 1);
         assert_eq!(initial.phase, "starting");
         assert!(initial.events.is_empty());
+        assert_eq!(initial.ask_last, None, "a fresh card has no answered pair");
 
         card.handle().set_progress("filing", 7, 42, 0.5, None);
         card.handle().push_event_line(r#"{"event":"progress"}"#);
@@ -801,6 +854,19 @@ mod tests {
             1,
         );
         handle.set_ask("Q05", &huge);
+        handle.set_ask_answer(RunCardAskLast {
+            qid: "Q05".to_string(),
+            question: huge.clone(),
+            answer: Some(huge.clone()),
+            value: Some(AskFormValueDoc {
+                kind: Some(huge.clone()),
+                date: Some(huge.clone()),
+                number: None,
+                text: Some(huge.clone()),
+            }),
+            tool: huge.clone(),
+            lang: Some(huge.clone()),
+        });
         handle.push_event_line(&huge);
         heartbeat_step(&path, &card.live, &stored_identity(&path));
 
@@ -825,7 +891,68 @@ mod tests {
             parsed.ask.as_ref().unwrap().question.len(),
             MAX_STRING_BYTES
         );
+        let ask_last = parsed.ask_last.expect("the answered pair is present");
+        assert_eq!(ask_last.answer.as_deref().unwrap().len(), MAX_STRING_BYTES);
+        assert_eq!(ask_last.question.len(), MAX_STRING_BYTES);
+        assert_eq!(ask_last.tool.len(), MAX_STRING_BYTES);
+        assert_eq!(ask_last.lang.as_deref().unwrap().len(), MAX_STRING_BYTES);
+        let value = ask_last.value.as_ref().unwrap();
+        assert_eq!(value.kind.as_deref().unwrap().len(), MAX_STRING_BYTES);
+        assert_eq!(value.date.as_deref().unwrap().len(), MAX_STRING_BYTES);
+        assert_eq!(value.text.as_deref().unwrap().len(), MAX_STRING_BYTES);
         assert_eq!(parsed.events[0].len(), MAX_STRING_BYTES);
+        card.finish();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A failed ask (the envelope carries no answer — the headless
+    /// warming/timeout shapes) still lands its pair with the tool
+    /// label, and the written JSON carries explicit `null`s for the
+    /// answer and language: String-typed readers reject a null, so
+    /// the emission shape is pinned at the source.
+    #[tokio::test]
+    async fn a_failed_ask_writes_the_pair_with_an_explicit_null_answer() {
+        let dir = fresh_dir("failed-ask");
+        let runs = runs_dir(&dir);
+        let card = RunCard::start(&runs, "run-failed-ask", "s", CardOwner::Gui, 1).unwrap();
+        let path = card_path(&runs, "run-failed-ask");
+        let handle = card.handle();
+        handle.set_ask("Q05", "When is the Halcyon deadline?");
+        handle.set_ask_answer(RunCardAskLast {
+            qid: "Q05".to_string(),
+            question: "When is the Halcyon deadline?".to_string(),
+            answer: None,
+            value: None,
+            tool: "no_match".to_string(),
+            lang: None,
+        });
+        heartbeat_step(&path, &card.live, &stored_identity(&path));
+
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let pair = written["ask_last"]
+            .as_object()
+            .expect("the failed pair is written");
+        assert!(
+            pair["answer"].is_null(),
+            "the answer is an explicit null, got {:?}",
+            pair["answer"]
+        );
+        assert!(
+            pair["lang"].is_null(),
+            "the language is an explicit null, got {:?}",
+            pair["lang"]
+        );
+        assert_eq!(
+            pair["tool"], "no_match",
+            "the tool label survives on a failed ask"
+        );
+
+        let parsed = read_card(&path).unwrap();
+        let ask_last = parsed.ask_last.expect("the pair survives the round trip");
+        assert_eq!(ask_last.answer, None);
+        assert_eq!(ask_last.lang, None);
+        assert_eq!(ask_last.tool, "no_match");
         card.finish();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1003,6 +1130,7 @@ mod tests {
         assert_eq!(old.facts_total, 0);
         assert_eq!(old.filings_total, 0);
         assert_eq!(old.ask, None);
+        assert_eq!(old.ask_last, None);
 
         let dual_tail: RunCardDoc = serde_json::from_str(
             r#"{"schema":"anymatter.eval.runcard","v":1,"run_id":"run-1",
@@ -1081,9 +1209,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The poll mirror and the ask marker ride the card through the
-    /// heartbeat: a sample lands verbatim, and clearing the ask at
-    /// the end of the phase leaves the facts mirrored.
+    /// The poll mirror, the ask marker, and the answered pair ride
+    /// the card through the heartbeat: samples land verbatim, and
+    /// clearing the ask at the end of the phase leaves the facts and
+    /// the answered pair mirrored.
     #[tokio::test]
     async fn live_facts_and_the_ask_marker_flow_through_the_card() {
         let dir = fresh_dir("live-facts");
@@ -1110,6 +1239,19 @@ mod tests {
         );
         card.handle()
             .set_ask("Q05", "When is the Halcyon deadline?");
+        card.handle().set_ask_answer(RunCardAskLast {
+            qid: "Q05".to_string(),
+            question: "When is the Halcyon deadline?".to_string(),
+            answer: Some("3 January 2024".to_string()),
+            value: Some(AskFormValueDoc {
+                kind: Some("date".to_string()),
+                date: Some("2024-01-03".to_string()),
+                number: None,
+                text: None,
+            }),
+            tool: "facts".to_string(),
+            lang: Some("en".to_string()),
+        });
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let stored = read_card(&path).unwrap();
         assert_eq!(stored.last_email, Some(email));
@@ -1125,11 +1267,31 @@ mod tests {
                 question: "When is the Halcyon deadline?".to_string(),
             })
         );
+        assert_eq!(
+            stored.ask_last,
+            Some(RunCardAskLast {
+                qid: "Q05".to_string(),
+                question: "When is the Halcyon deadline?".to_string(),
+                answer: Some("3 January 2024".to_string()),
+                value: Some(AskFormValueDoc {
+                    kind: Some("date".to_string()),
+                    date: Some("2024-01-03".to_string()),
+                    number: None,
+                    text: None,
+                }),
+                tool: "facts".to_string(),
+                lang: Some("en".to_string()),
+            })
+        );
 
         card.handle().clear_ask();
         heartbeat_step(&path, &card.live, &stored_identity(&path));
         let stored = read_card(&path).unwrap();
         assert_eq!(stored.ask, None, "the ask marker clears");
+        assert!(
+            stored.ask_last.is_some(),
+            "the answered pair survives the ask clear"
+        );
         assert_eq!(
             stored.last_matter.as_deref(),
             Some("Halcyon rebrand"),

@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::record::{AskRecord, RepeatRecord};
+use crate::run_card::RunCardAskLast;
 use crate::run_events::{RunEvent, RUN_EVENT_SCHEMA_VERSION};
 
 use super::docs::{
-    IngestDoc, LabelsDoc, PipelineProgressDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
+    AskEnvelope, IngestDoc, LabelsDoc, PipelineProgressDoc, PipelineStatusDoc, SeedDoc, StartedDoc,
 };
 use super::session::{CliSession, SessionError, SharedTail, StderrTail, POLL_INTERVAL};
 use super::stall::{StallDetector, StallOutcome};
@@ -278,6 +279,20 @@ async fn repeat_phases<W: Write>(
     result
 }
 
+/// The last-answered pair the card mirrors from one landed
+/// envelope: the question identity plus the answer sentence, the
+/// typed value, the tool label, and the routed language.
+fn ask_last_pair(query_id: &str, question: &str, envelope: &AskEnvelope) -> RunCardAskLast {
+    RunCardAskLast {
+        qid: query_id.to_string(),
+        question: question.to_string(),
+        answer: envelope.answer.clone(),
+        value: envelope.form.as_ref().and_then(|form| form.value.clone()),
+        tool: envelope.ask_tool_label(),
+        lang: envelope.form.as_ref().and_then(|form| form.lang.clone()),
+    }
+}
+
 async fn phases<W: Write>(
     spec: &RepeatSpec,
     session: &CliSession,
@@ -407,6 +422,7 @@ async fn phases<W: Write>(
             .ask(&query.question, spec.timeouts.ask)
             .await
             .map_err(|err| err.to_string())?;
+        let ask_last = ask_last_pair(&query.id, &query.question, &envelope);
         record.asks.push(AskRecord {
             query_id: query.id.clone(),
             question: query.question.clone(),
@@ -415,6 +431,9 @@ async fn phases<W: Write>(
             latency_ms: elapsed_ms(ask_started),
             form: envelope.form,
         });
+        if let Some(card) = &spec.card {
+            card.set_ask_answer(ask_last);
+        }
         progress.asks(record.asks.len(), spec.queries.len());
         if let Some(card) = &spec.card {
             card.set_progress(

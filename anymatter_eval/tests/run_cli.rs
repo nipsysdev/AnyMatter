@@ -464,6 +464,143 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Live-fire gate for the card's last-answered pair: the full pipeline
+/// under the fake model writes `ask_last` onto the whiteboard card in
+/// the redirected state dir, and the pair that lands carries the LAST
+/// asked question — swap-on-answer — with a non-empty answer-or-value
+/// and a tool label. The fake model's asks are near-instant, so one
+/// repeat's whole ask phase can pass inside a single 200ms heartbeat
+/// window; with two repeats the final pair provably survives the ask
+/// loop into the second repeat's long pipeline phase, where the
+/// heartbeat flushes it and the poll reads it. The card is deleted at
+/// clean finish, so the test then kills the child: the unclean exit
+/// leaves the card behind (the abnormal-death shape) and the durable
+/// copy carries the assertions.
+#[test]
+fn ask_last_pair_lands_on_the_live_card_with_the_final_question() {
+    let dir = scratch_dir("ask-last");
+    let runs = dir.join("runs");
+    let state = dir.join("state");
+    let expected =
+        anymatter_eval::expected::read(&scenario_dir().join("manifest_eval.db")).unwrap();
+    let last_core = expected
+        .queries
+        .iter()
+        .rev()
+        .find(|query| !query.drawer)
+        .expect("the manifest has core queries");
+
+    let port = spawn_fake_swiftlm();
+    let mut child = eval_run(
+        &cli_bin(),
+        &runs,
+        &state,
+        Some(&format!("http://127.0.0.1:{port}")),
+    )
+    .args(["--repeats", "2"])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .expect("spawn anymatter_eval");
+    let child_pid = child.id();
+
+    // The card's file name carries the minted run id, so match by
+    // content: exactly one card lives under the redirected state dir.
+    let cards_dir = state.join("runs");
+    let mut last_seen: Option<Value> = None;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+    let deadline = Instant::now() + EVAL_CAP;
+    let observed = loop {
+        let mut found = None;
+        if let Ok(entries) = std::fs::read_dir(&cards_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.extension().is_some_and(|ext| ext == "json") {
+                    continue;
+                }
+                let Ok(card) = serde_json::from_str::<Value>(
+                    &std::fs::read_to_string(&path).unwrap_or_default(),
+                ) else {
+                    continue;
+                };
+                if card["ask_last"]["qid"] == json!(last_core.id) {
+                    found = Some(card);
+                    break;
+                }
+                last_seen = Some(card);
+            }
+        }
+        if let Some(card) = found {
+            break Some(card);
+        }
+        if let Some(status) = child.try_wait().expect("poll anymatter_eval") {
+            exit_status = Some(status);
+            break None;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the card never carried the final pair within {}s",
+            EVAL_CAP.as_secs()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let Some(_) = observed else {
+        let status = exit_status.expect("exit status recorded on the miss path");
+        panic!(
+            "the run finished ({status}) before the card carried the \
+             final pair; last card seen: {}",
+            last_seen
+                .map(|card| card["ask_last"].to_string())
+                .unwrap_or_else(|| "none".to_string())
+        );
+    };
+
+    // The card outlives the killed run: the pair was written by the
+    // live run and never went through a clean-finish delete.
+    let mut cards: Vec<PathBuf> = std::fs::read_dir(&cards_dir)
+        .expect("card runs dir readable after the kill")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    cards.sort();
+    assert_eq!(cards.len(), 1, "exactly the one card survives: {cards:?}");
+    let card: Value = serde_json::from_str(&std::fs::read_to_string(&cards[0]).unwrap()).unwrap();
+    assert_eq!(card["schema"], json!("anymatter.eval.runcard"));
+    let ask_last = &card["ask_last"];
+    assert_eq!(
+        ask_last["qid"],
+        json!(last_core.id),
+        "swap-on-answer: the pair holds the last asked question: {ask_last}"
+    );
+    assert_eq!(
+        ask_last["question"],
+        json!(last_core.question),
+        "the pair carries that question's text: {ask_last}"
+    );
+    assert!(
+        ask_last["answer"]
+            .as_str()
+            .is_some_and(|answer| !answer.is_empty())
+            || ask_last["value"].as_object().is_some(),
+        "the pair carries a non-empty answer or a typed value: {ask_last}"
+    );
+    assert!(
+        ask_last["tool"]
+            .as_str()
+            .is_some_and(|tool| !tool.is_empty()),
+        "the pair carries a tool label: {ask_last}"
+    );
+
+    for leftover in leftover_eval_dirs(child_pid) {
+        let _ = std::fs::remove_dir_all(leftover);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `--json-events` reserves stdout for one JSON object per line: the
 /// human stream (opening line, progress, card) moves to stderr, every
 /// stdout line decodes as a schema-1 event from the known envelope,

@@ -355,6 +355,15 @@ pub struct AskFormCountsDoc {
     pub total: i64,
 }
 
+/// The router decision trace newer app builds attach to ask
+/// envelopes. Only the action — the shape the answer came from — is
+/// mirrored; the rest of the trace decodes as unknown and drops.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskRouterDoc {
+    pub action: Option<String>,
+}
+
 /// ask_query NEVER sets is_error; failure arrives as `status != "ok"`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -367,6 +376,33 @@ pub struct AskEnvelope {
     /// Present on CLI builds that emit typed answer forms; None on
     /// older envelopes, which grade through the string heuristics.
     pub form: Option<AskFormDoc>,
+    /// Present on CLI builds that emit the router decision trace;
+    /// None on older envelopes, which fall back to a shape label.
+    pub router: Option<AskRouterDoc>,
+}
+
+impl AskEnvelope {
+    /// The tool-ish label a card's last-answered pair carries: the
+    /// router's action when the envelope carries a decision, else a
+    /// shape label from the form (its typed value, else the
+    /// outcome), else the plain text answer. Never fails on a
+    /// missing field.
+    pub fn ask_tool_label(&self) -> String {
+        if let Some(action) = self
+            .router
+            .as_ref()
+            .and_then(|router| router.action.as_deref())
+        {
+            if !action.is_empty() {
+                return action.to_string();
+            }
+        }
+        match self.form.as_ref() {
+            Some(form) if form.value.is_some() => "form-value".to_string(),
+            Some(form) if !form.outcome.is_empty() => form.outcome.clone(),
+            _ => "text".to_string(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -729,7 +765,8 @@ mod tests {
     #[test]
     fn ask_envelope_tolerates_the_router_trace_field() {
         // Newer CLI builds add an optional router trace; the eval
-        // client reads answer/status only and must keep decoding.
+        // client reads answer/status only and must keep decoding —
+        // and the card's tool label now survives the parse.
         let envelope: AskEnvelope = serde_json::from_str(
             r#"{"schema_version":1,"answer":"ok text","status":"ok","model":"m","extraction_version":1,
                 "router":{"action":"search","sender":"Jean Perron","to":null,"mailbox":"any",
@@ -740,6 +777,40 @@ mod tests {
         assert_eq!(envelope.status, "ok");
         assert_eq!(envelope.answer.as_deref(), Some("ok text"));
         assert!(envelope.form.is_none(), "pre-form envelopes stay formless");
+        assert_eq!(
+            envelope
+                .router
+                .as_ref()
+                .and_then(|router| router.action.as_deref()),
+            Some("search"),
+            "the router action survives the parse"
+        );
+        assert_eq!(envelope.ask_tool_label(), "search");
+
+        // Routerless envelopes fall back to a shape label from the
+        // form: its typed value, else the outcome, else plain text.
+        let form_value: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"answered","status":"ok","extraction_version":1,
+                "form":{"outcome":"answered","lang":"en","rows":[],
+                        "value":{"kind":"number","number":1450}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            form_value.router, None,
+            "old envelopes decode without a router"
+        );
+        assert_eq!(form_value.ask_tool_label(), "form-value");
+        let form_only: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"answered","status":"ok","extraction_version":1,
+                "form":{"outcome":"no_match","lang":"en","rows":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!(form_only.ask_tool_label(), "no_match");
+        let plain: AskEnvelope = serde_json::from_str(
+            r#"{"schema_version":1,"answer":"ok text","status":"ok","extraction_version":1}"#,
+        )
+        .unwrap();
+        assert_eq!(plain.ask_tool_label(), "text");
     }
 
     #[test]
