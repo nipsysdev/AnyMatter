@@ -120,7 +120,7 @@ Choose the tool:
 - search_mail finds specific messages. Questions about what needs a reply, attention, or follow-up ARE about the user's email — route them as search_mail with unread_only true. Questions asking who a named person is (\"who is Rollo Dupont?\", \"who's Marie?\") are also about the user's email — route them as search_mail with the person's name in sender and empty terms.
 - count_mail answers questions about how many messages there are.
 - list_senders answers who-sent questions: \"who emailed me\", \"who wrote to me\", \"list the people who sent me mail\" — call it WITHOUT terms for the plain list of people. Follow-ups narrowing by topic (\"which of them mentioned the contract?\", \"which senders wrote about X\") call it WITH the topic keywords in terms. It is for questions about the people who sent mail, never the messages themselves — when the question explicitly asks for an email or message itself (\"which email…\", \"find the message…\"), use search_mail.
-- lookup_facts answers fact questions about a deadline, an amount of money, a promise, or a status: \"what is the deadline for X?\", \"how much does X cost?\", \"what did they promise?\", \"what is the status of X?\". It reads the stored fact layer, not the mail text. Call it with kind (deadline, amount, promise, or status) and subject (the who/what the question names, copied from the question). Add version \"previous\" when the question asks what the value was before the latest change. A question that merely mentions a date but asks for the mail itself (\"find the email with the deadline\") is search_mail.
+- lookup_facts answers fact questions about a deadline, an amount of money, a promise, or a status: \"what is the deadline for X?\", \"how much does X cost?\", \"what did they promise?\", \"what is the status of X?\". It reads the stored fact layer, not the mail text. Call it with kind (deadline, amount, promise, or status) and subject (the who/what the question names, copied from the question). Add version \"previous\" when the question asks what the value was rather than what it is now — \"before the correction\", \"after the first change\", \"the earlier/prior/first stage\", and \"the stage just before\" all take version \"previous\". A question that merely mentions a date but asks for the mail itself (\"find the email with the deadline\") is search_mail.
 - answer_directly is for questions that are not about the user's email at all: chat, greetings, capabilities, weather.
 
 Parameter semantics (shared by search_mail and count_mail):
@@ -134,7 +134,7 @@ Parameter semantics (shared by search_mail and count_mail):
 - conversation: true when the question asks about a conversation or thread as a whole. Only for search_mail.
 - lang: the language the question itself is written in — \"fr\" for French, \"en\" for English. Set it on every call, answer_directly included.
 list_senders takes only three parameters: terms (the topic keywords when the question narrows the senders by topic), since_days (the day window), and lang.
-lookup_facts takes only four parameters: kind (deadline, amount, promise, or status), subject (the who/what the question names, copied from the question), version (\"previous\" for the value before the latest one — omit it for the current value), and lang.
+lookup_facts takes only four parameters: kind (deadline, amount, promise, or status), subject (the who/what the question names, copied from the question), version (\"previous\" for the value before the latest one — \"before X\", \"after the Nth change\", the earlier stage — omit it for the current value), and lang.
 
 Example:
 Question: how many unread emails are from Alice this week?
@@ -323,7 +323,7 @@ pub(crate) fn router_tools() -> Vec<ToolSpec> {
                     },
                     "version": {
                         "type": "string", "enum": ["current", "previous"],
-                        "description": "Which point in time: previous for the value before the latest one; omit for the current value."
+                        "description": "Which point in time: previous for the value before the latest one (before X, after the Nth change, the earlier stage); omit for the current value."
                     },
                     "lang": {
                         "type": "string", "enum": ["en", "fr"],
@@ -1420,10 +1420,11 @@ mod tests {
 
     /// The facts tool's prompt teaching: the bullet's
     /// fact-questions boundary, the mail-vs-facts boundary (a date
-    /// mention asking for mail stays search_mail), the four
-    /// parameters, and the three examples — English, French, and the
-    /// version=previous shape on the corpus-dominant subject (matter
-    /// name plus the key word).
+    /// mention asking for mail stays search_mail), the version=previous
+    /// boundary line (what a value WAS — before/after/earlier-stage
+    /// phrasings), the four parameters, and the three examples —
+    /// English, French, and the version=previous shape on the
+    /// corpus-dominant subject (matter name plus the key word).
     #[test]
     fn router_prompt_teaches_the_facts_tool() {
         let p = router_prompt("what is the deadline for the Meridian invoice?");
@@ -1432,10 +1433,16 @@ mod tests {
             "fact questions about a deadline, an amount of money, a promise, or a status"
         ));
         assert!(p.contains(
+            "Add version \"previous\" when the question asks what the value was rather than what it is now"
+        ));
+        assert!(p.contains(
+            "\"before the correction\", \"after the first change\", \"the earlier/prior/first stage\", and \"the stage just before\" all take version \"previous\""
+        ));
+        assert!(p.contains(
             "A question that merely mentions a date but asks for the mail itself (\"find the email with the deadline\") is search_mail."
         ));
         assert!(p.contains(
-            "lookup_facts takes only four parameters: kind (deadline, amount, promise, or status), subject (the who/what the question names, copied from the question), version (\"previous\" for the value before the latest one — omit it for the current value), and lang."
+            "lookup_facts takes only four parameters: kind (deadline, amount, promise, or status), subject (the who/what the question names, copied from the question), version (\"previous\" for the value before the latest one — \"before X\", \"after the Nth change\", the earlier stage — omit it for the current value), and lang."
         ));
         assert!(p.contains(
             "Question: what is the deadline for the Meridian invoice?\nlookup_facts with {\"kind\": \"deadline\", \"subject\": \"Meridian invoice\", \"lang\": \"en\"}"

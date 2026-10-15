@@ -1,11 +1,13 @@
 //! The fact-layer lookup for ask: the router picks the kind and the
 //! who/what; this module resolves that subject deterministically at
-//! the finest matched grain — person, then conversation, then matter
+//! the finest matched grain — who, then conversation, then matter
 //! — and picks the newest servable fact row of the kind at that
 //! grain. Plain fns on `&Connection`, mirroring the executor style.
 //!
-//! GRAIN ORDER: person (the alias book), then conversation (subject
-//! FTS), then matter (name match). A grain stands down on ambiguity
+//! GRAIN ORDER: who (people and organizations — the person book's
+//! display names and name aliases beside the organization book's
+//! display names), then conversation (subject FTS), then matter
+//! (name match). A grain stands down on ambiguity
 //! — two equally-ranked distinct anchors never guess. Nothing found
 //! at any grain is an honest miss.
 //!
@@ -49,6 +51,8 @@ fn sql_status_list(statuses: &[&str]) -> String {
 /// (the last grain tried).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grain {
+    /// The who grain: a person or an organization entity resolved
+    /// the subject.
     Person,
     Conversation,
     Matter,
@@ -114,7 +118,7 @@ pub(crate) fn lookup_facts(
         grain,
         newer_rejected: false,
     };
-    if let Some(entity_id) = person_entity(conn, subject)? {
+    if let Some(entity_id) = who_entity(conn, subject)? {
         match pick(conn, kind, "f.entity_id = ?2", entity_id, version)? {
             Some(picked) => return hit(Grain::Person, "f.entity_id = ?2", entity_id, picked),
             None if version == FactVersion::Previous => return Ok(miss(Grain::Person)),
@@ -298,13 +302,17 @@ fn conversation_source(
         .unwrap_or((None, None)))
 }
 
-/// PERSON grain: the subject resolves to exactly one person entity —
-/// accent/case-folded name exact, then prefix, over the display names
-/// and name aliases (the alias book is bounded, so the fold runs in
-/// Rust: SQLite's lower() is ASCII-only and the app is bilingual) —
-/// then the FTS fallback. More than one equally-ranked distinct
-/// entity is a no-match at this grain.
-fn person_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
+/// WHO grain: the subject resolves to exactly one person or
+/// organization entity — accent/case-folded name exact, then prefix,
+/// over the person display names and name aliases plus the
+/// organization display names (both books are bounded, so the fold
+/// runs in Rust: SQLite's lower() is ASCII-only and the app is
+/// bilingual) — then the FTS fallback. Organizations mint without
+/// alias rows, so their name is the organizations row's display_name
+/// alone. More than one equally-ranked distinct entity — a person
+/// and an organization sharing the name included — is a no-match at
+/// this grain.
+fn who_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let needle = fold(subject);
     let mut stmt = conn.prepare(
         "SELECT p.entity_id, p.display_name FROM persons p
@@ -312,7 +320,10 @@ fn person_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i6
          UNION ALL
          SELECT a.entity_id, a.value FROM entity_aliases a
           JOIN entities e ON e.entity_id = a.entity_id AND e.type = 'person'
-          WHERE a.kind = 'name'",
+          WHERE a.kind = 'name'
+         UNION ALL
+         SELECT o.entity_id, o.display_name FROM organizations o
+          JOIN entities e ON e.entity_id = o.entity_id AND e.type = 'organization'",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -344,7 +355,7 @@ fn person_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i6
             _ => return Ok(None),
         }
     }
-    person_entity_by_fts(conn, subject)
+    who_entity_by_fts(conn, subject)
 }
 
 /// Unicode-aware fold for both sides of a name comparison: SQLite's
@@ -383,14 +394,17 @@ fn is_combining_mark(c: char) -> bool {
 const FTS_FALLBACK_WINDOW: i64 = 32;
 
 /// The FTS fallback: the subject phrase over the sender columns, top
-/// row's sender resolved through the alias book. Ties across distinct
-/// entities refuse. A tie is ambiguity only when it is unobservable —
+/// row's sender resolved through the alias book. Only persons hold
+/// address aliases, so this rung never lands on an organization —
+/// an org the book knows only by name is the exact/prefix rungs' to
+/// find. Ties across distinct entities refuse. A tie is ambiguity
+/// only when it is unobservable —
 /// a top-rank group fully observed (a lower rank appeared, or the
 /// result set ended inside the window) whose every resolved row maps
 /// to the same entity answers; only a window that ran out while the
 /// tail still ties leaves the group unknown, and only rows whose
 /// sender actually resolved to an entity count as tie evidence.
-fn person_entity_by_fts(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
+fn who_entity_by_fts(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let phrase = format!(
         "{{sender sender_name}} : \"{}\"",
         subject.replace('"', "\"\"")
@@ -671,6 +685,26 @@ mod tests {
             "INSERT INTO entity_aliases (entity_id, kind, value, rule, confidence, created_at_unix_ms)
              VALUES (?1, 'address', ?2, 'derived', 'exact', 1000)",
             params![entity_id, address.to_ascii_lowercase()],
+        )
+        .unwrap();
+        entity_id
+    }
+
+    /// An organization the way the mint writes it: an entity row plus
+    /// an organizations row whose display_name is the org's only name
+    /// — orgs carry no alias rows.
+    fn seed_org(conn: &Connection, name: &str, domain: &str) -> i64 {
+        conn.execute(
+            "INSERT INTO entities (type, created_at_unix_ms, updated_at_unix_ms)
+             VALUES ('organization', 1000, 1000)",
+            [],
+        )
+        .unwrap();
+        let entity_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO organizations (entity_id, display_name, domain)
+             VALUES (?1, ?2, ?3)",
+            params![entity_id, name, domain],
         )
         .unwrap();
         entity_id
@@ -1155,6 +1189,72 @@ mod tests {
             );
         }
         let hit = lookup_facts(&h.conn, "deadline", "Chris", FactVersion::Current).unwrap();
+        assert_eq!(hit.found, None);
+        drop_h(h);
+    }
+
+    /// The who grain is not person-only: an org entity + amount fact
+    /// resolves through the organizations display_name, exact and
+    /// prefixed, with the same case folding — the live "what do I
+    /// still owe Ledgerly?" case.
+    #[test]
+    fn org_grain_hit_by_exact_name_and_prefix() {
+        let h = synced("ask-facts-org");
+        let entity = seed_org(&h.conn, "Ledgerly", "ledgerly.example");
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "amount",
+                subject: "billing@ledgerly.example",
+                predicate: "invoice.balance",
+                value: "USD 2,400.00",
+                status: "auto_accepted",
+                entity_id: Some(entity),
+                conversation_id: Some(2),
+                valid_from_unix_ms: Some(1_000),
+                value_number: Some("2400.00"),
+                ..Default::default()
+            },
+        );
+        let hit = lookup_facts(&h.conn, "amount", "Ledgerly", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Person);
+        assert_eq!(hit.found.unwrap().value_number.as_deref(), Some("2400.00"));
+
+        // The bare first label rides the prefix rule to the same row.
+        let hit = lookup_facts(&h.conn, "amount", "ledge", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Person);
+        assert!(hit.found.is_some());
+
+        // Case never matters: the fold is the same law as persons.
+        let hit = lookup_facts(&h.conn, "amount", "LEDGERLY", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Person);
+        assert!(hit.found.is_some());
+        drop_h(h);
+    }
+
+    /// A person and an organization sharing the subject's name are
+    /// two distinct anchors of the same rank: the who grain stands
+    /// down rather than guess which one the question meant.
+    #[test]
+    fn org_and_person_sharing_a_name_refuse() {
+        let h = synced("ask-facts-org-ambiguous");
+        let org = seed_org(&h.conn, "Ledgerly", "ledgerly.example");
+        let person = seed_person(&h.conn, "Ledgerly", "leda@example.test");
+        for entity in [org, person] {
+            insert_fact(
+                &h.conn,
+                &FactSeed {
+                    kind: "amount",
+                    entity_id: Some(entity),
+                    status: "auto_accepted",
+                    value: "USD 12.00",
+                    value_number: Some("12.00"),
+                    valid_from_unix_ms: Some(1_000),
+                    ..Default::default()
+                },
+            );
+        }
+        let hit = lookup_facts(&h.conn, "amount", "Ledgerly", FactVersion::Current).unwrap();
         assert_eq!(hit.found, None);
         drop_h(h);
     }
