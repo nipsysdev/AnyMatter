@@ -234,7 +234,7 @@ function AnswerFormView({
         <ValueHead value={form.value} lang={form.lang} />
         <ul className="answer-rows">
           {form.notes.map((note, i) => (
-            <li key={`${i}-${note.text}`} className="answer-row-note">
+            <li key={`${String(i)}-${note.text}`} className="answer-row-note">
               {note.text}
             </li>
           ))}
