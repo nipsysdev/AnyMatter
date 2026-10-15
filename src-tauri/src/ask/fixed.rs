@@ -134,8 +134,9 @@ pub(crate) fn facts_previous_sentence(lang: Lang, value_line: &str) -> String {
     }
 }
 
-/// The one note row of a fact answer: the kind label, then the source
-/// conversation's subject and date when the fact carries one.
+/// The one note row of a Current fact answer: the kind label, then
+/// the source conversation's subject and date when the fact carries
+/// one.
 pub(crate) fn facts_note(
     lang: Lang,
     kind: &str,
@@ -148,6 +149,37 @@ pub(crate) fn facts_note(
         (Some(subject), Some(date)) => format!("{label} — {subject} ({})", epoch_to_date(date)),
         (Some(subject), None) => format!("{label} — {subject}"),
         (None, _) => label.to_string(),
+    }
+}
+
+/// The Previous fact answer's note: the same provenance line behind a
+/// clear history marker, so the note itself distinguishes the
+/// previous value from the current one alongside the distinct
+/// sentence.
+pub(crate) fn facts_previous_note(
+    lang: Lang,
+    kind: &str,
+    source_subject: Option<&str>,
+    source_date_unix_s: Option<i64>,
+) -> String {
+    let marker = match lang {
+        Lang::En => "Previous value — ",
+        Lang::Fr => "Valeur précédente — ",
+    };
+    format!(
+        "{marker}{}",
+        facts_note(lang, kind, source_subject, source_date_unix_s)
+    )
+}
+
+/// Appended to a fact answer's note when the matched grain holds a
+/// `user_rejected` row of the kind newer than the served one:
+/// rejections never serve, but the note tells the truth about the
+/// newer value the user dismissed.
+pub(crate) fn rejected_newer_note(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "a newer value on file was dismissed as wrong",
+        Lang::Fr => "une valeur plus récente a été écartée comme erronée",
     }
 }
 
@@ -1005,6 +1037,51 @@ mod tests {
         assert_eq!(facts_note(Lang::En, "promise", None, None), "Promise");
         assert_eq!(facts_note(Lang::Fr, "status", None, None), "Statut");
         assert_eq!(facts_note(Lang::Fr, "hostile\nkind", None, None), "Fait");
+    }
+
+    /// The Previous note opens with the history marker in both
+    /// languages, so the provenance line itself distinguishes history
+    /// from the current note, which carries no marker.
+    #[test]
+    fn facts_previous_note_opens_with_the_history_marker() {
+        assert_eq!(
+            facts_previous_note(
+                Lang::En,
+                "deadline",
+                Some("Entrance fascia project"),
+                Some(1_740_000_000)
+            ),
+            "Previous value — Deadline — Entrance fascia project (2025-02-19)"
+        );
+        assert_eq!(
+            facts_previous_note(Lang::Fr, "status", Some("Chantier public"), None),
+            "Valeur précédente — Statut — Chantier public"
+        );
+        assert_eq!(
+            facts_previous_note(Lang::En, "promise", None, None),
+            "Previous value — Promise"
+        );
+        assert_ne!(
+            facts_note(Lang::En, "promise", None, None),
+            facts_previous_note(Lang::En, "promise", None, None)
+        );
+        assert_ne!(
+            facts_note(Lang::Fr, "promise", None, None),
+            facts_previous_note(Lang::Fr, "promise", None, None)
+        );
+    }
+
+    /// The rejected-newer annotation renders in both languages.
+    #[test]
+    fn rejected_newer_note_renders_both_languages() {
+        assert_eq!(
+            rejected_newer_note(Lang::En),
+            "a newer value on file was dismissed as wrong"
+        );
+        assert_eq!(
+            rejected_newer_note(Lang::Fr),
+            "une valeur plus récente a été écartée comme erronée"
+        );
     }
 
     fn automated(display: &str, count: u32) -> AutomatedSenderCount {

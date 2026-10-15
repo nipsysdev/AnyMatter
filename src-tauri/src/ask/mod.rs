@@ -1473,14 +1473,29 @@ pub(crate) fn ask_once(
             let mut answered = bare_form(Outcome::Answered, lang);
             answered.tool = Some("lookup_facts".to_string());
             answered.value = Some(facts_form_value(&fact));
-            answered.notes = vec![NoteLine {
-                row_index: 0,
-                text: fixed::facts_note(
+            let mut note = match decision.version {
+                Some(FactVersion::Previous) => fixed::facts_previous_note(
                     lang,
                     &fact.kind,
                     fact.source_subject.as_deref(),
                     fact.source_date_unix_s,
                 ),
+                Some(FactVersion::Current) | None => fixed::facts_note(
+                    lang,
+                    &fact.kind,
+                    fact.source_subject.as_deref(),
+                    fact.source_date_unix_s,
+                ),
+            };
+            // The serve stays — rejections never serve — but the note
+            // tells the truth about the newer dismissed value.
+            if lookup.newer_rejected {
+                note.push_str(" — ");
+                note.push_str(fixed::rejected_newer_note(lang));
+            }
+            answered.notes = vec![NoteLine {
+                row_index: 0,
+                text: note,
             }];
             deliver_form(answered, emit, form);
             Ok(answer)
@@ -2204,6 +2219,7 @@ mod tests {
                         source_date_unix_s: Some(1_740_000_000),
                     }),
                     grain: facts::Grain::Conversation,
+                    newer_rejected: false,
                 }))
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -2252,6 +2268,7 @@ mod tests {
                         source_date_unix_s: None,
                     }),
                     grain: facts::Grain::Matter,
+                    newer_rejected: false,
                 }))
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -2286,6 +2303,7 @@ mod tests {
                 Ok(Retrieval::Facts(FactsLookup {
                     found: None,
                     grain: facts::Grain::Matter,
+                    newer_rejected: false,
                 }))
             },
             &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -2308,6 +2326,94 @@ mod tests {
         assert_eq!(form.tool.as_deref(), Some("lookup_facts"));
         assert_eq!(form.value, None);
         assert_eq!(form.notes, Vec::new());
+    }
+
+    /// A deadline whose stored value_date is not an ISO date never
+    /// ships in the typed date slot: the slot falls back to the
+    /// sanitized stored text, while the sentence keeps the stored
+    /// line.
+    #[test]
+    fn facts_deadline_non_iso_date_falls_back_to_sanitized_text() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "what is the deadline?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: Some(ResolvedFact {
+                        kind: "deadline".to_string(),
+                        value_date: Some("Nov 15".to_string()),
+                        value_number: None,
+                        value: "due\nNovember 15".to_string(),
+                        source_subject: None,
+                        source_date_unix_s: None,
+                    }),
+                    grain: facts::Grain::Person,
+                    newer_rejected: false,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"deadline","subject":"x","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "From the fact layer: Nov 15.");
+        let form = form.unwrap();
+        assert_eq!(form.value, Some(FormValue::text("due November 15")));
+    }
+
+    /// A newer user-rejected row at the matched grain never changes
+    /// the served value, but the note says a newer value was
+    /// dismissed as wrong.
+    #[test]
+    fn newer_rejection_annotates_the_fact_note() {
+        let mut responder = unused_responder();
+        let mut form = None;
+        let result = ask_once(
+            "what is the status?",
+            &mut |_| {
+                Ok(Retrieval::Facts(FactsLookup {
+                    found: Some(ResolvedFact {
+                        kind: "status".to_string(),
+                        value_date: None,
+                        value_number: None,
+                        value: "on track".to_string(),
+                        source_subject: Some("Quarterly report".to_string()),
+                        source_date_unix_s: Some(1_740_000_500),
+                    }),
+                    grain: facts::Grain::Person,
+                    newer_rejected: true,
+                }))
+            },
+            &mut FakeRouter::new(vec![Ok(tool_reply(
+                "lookup_facts",
+                r#"{"kind":"status","subject":"x","lang":"en"}"#,
+            ))]),
+            &mut responder,
+            &mut FakeSectionSelector::new(Vec::new()),
+            &mut FakeOneLinerSelector::new(Vec::new()),
+            &mut |_| {},
+            &mut None,
+            &mut form,
+            None,
+        )
+        .unwrap();
+        assert_eq!(result, "From the fact layer: on track.");
+        let form = form.unwrap();
+        assert_eq!(form.value, Some(FormValue::text("on track")));
+        assert_eq!(form.notes.len(), 1);
+        assert_eq!(
+            form.notes[0].text,
+            "Status — Quarterly report (2025-02-19) — a newer value on file was dismissed as wrong"
+        );
     }
 
     /// A usable decision missing its language tag gets the same one

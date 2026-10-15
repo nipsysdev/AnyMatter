@@ -20,18 +20,30 @@
 //! only as the previous value, newest-first by validity start.
 
 use rusqlite::{params, Connection, OptionalExtension};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::ask::router::FactVersion;
 use crate::store::facts::layer1::TYPED_KINDS;
 
-/// Statuses that may serve a Current answer: user words short of a
-/// rejection, plus model rows once accepted. Candidates, rejections,
-/// and superseded rows never serve Current.
-const CURRENT_STATUSES: &str = "'user_confirmed','user_override','auto_accepted'";
+/// Statuses that speak with the user's own word. The Current servable
+/// set and the precedence CASE in `pick` both build from this list, so
+/// a status added here is a user word in both places — editing the set
+/// alone would silently rank the new status as a model row.
+const USER_WORD_STATUSES: &[&str] = &["user_confirmed", "user_override"];
+/// The model-row class Current serves below the user words.
+const MODEL_STATUSES: &[&str] = &["auto_accepted"];
 
 /// The only status a Previous answer may serve: superseded rows ARE
 /// the retired history, reachable solely as the previous value.
 const PREVIOUS_STATUSES: &str = "'superseded'";
+
+fn sql_status_list(statuses: &[&str]) -> String {
+    statuses
+        .iter()
+        .map(|status| format!("'{status}'"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
 
 /// Which grain produced the answer. On a miss the field is inert
 /// (the last grain tried).
@@ -58,6 +70,10 @@ pub(crate) struct ResolvedFact {
 pub(crate) struct FactsLookup {
     pub(crate) found: Option<ResolvedFact>,
     pub(crate) grain: Grain,
+    /// The matched grain also holds a `user_rejected` row of the kind
+    /// newer than the served one. Rejections never serve, but the
+    /// answer's note says a newer value was dismissed.
+    pub(crate) newer_rejected: bool,
 }
 
 /// Resolve the subject at the finest matched grain and pick the fact.
@@ -78,23 +94,30 @@ pub(crate) fn lookup_facts(
         return Ok(FactsLookup {
             found: None,
             grain: Grain::Matter,
+            newer_rejected: false,
         });
     }
-    let hit = |grain, picked: PickedRow| -> rusqlite::Result<FactsLookup> {
+    let hit = |grain,
+               scope_sql: &'static str,
+               scope_value: i64,
+               picked: PickedRow|
+     -> rusqlite::Result<FactsLookup> {
+        let newer_rejected = newer_rejected_at(conn, kind, scope_sql, scope_value, &picked)?;
         Ok(FactsLookup {
             found: Some(resolved(conn, kind, picked)?),
             grain,
+            newer_rejected,
         })
+    };
+    let miss = |grain| FactsLookup {
+        found: None,
+        grain,
+        newer_rejected: false,
     };
     if let Some(entity_id) = person_entity(conn, subject)? {
         match pick(conn, kind, "f.entity_id = ?2", entity_id, version)? {
-            Some(picked) => return hit(Grain::Person, picked),
-            None if version == FactVersion::Previous => {
-                return Ok(FactsLookup {
-                    found: None,
-                    grain: Grain::Person,
-                });
-            }
+            Some(picked) => return hit(Grain::Person, "f.entity_id = ?2", entity_id, picked),
+            None if version == FactVersion::Previous => return Ok(miss(Grain::Person)),
             None => {}
         }
     }
@@ -106,13 +129,15 @@ pub(crate) fn lookup_facts(
             conversation_id,
             version,
         )? {
-            Some(picked) => return hit(Grain::Conversation, picked),
-            None if version == FactVersion::Previous => {
-                return Ok(FactsLookup {
-                    found: None,
-                    grain: Grain::Conversation,
-                });
+            Some(picked) => {
+                return hit(
+                    Grain::Conversation,
+                    "f.conversation_id = ?2",
+                    conversation_id,
+                    picked,
+                )
             }
+            None if version == FactVersion::Previous => return Ok(miss(Grain::Conversation)),
             None => {}
         }
     }
@@ -124,28 +149,30 @@ pub(crate) fn lookup_facts(
             matter_id,
             version,
         )? {
-            Some(picked) => return hit(Grain::Matter, picked),
-            None if version == FactVersion::Previous => {
-                return Ok(FactsLookup {
-                    found: None,
-                    grain: Grain::Matter,
-                });
+            Some(picked) => {
+                return hit(
+                    Grain::Matter,
+                    "f.id IN (SELECT fact_id FROM fact_matters WHERE matter_entity_id = ?2)",
+                    matter_id,
+                    picked,
+                )
             }
+            None if version == FactVersion::Previous => return Ok(miss(Grain::Matter)),
             None => {}
         }
     }
-    Ok(FactsLookup {
-        found: None,
-        grain: Grain::Matter,
-    })
+    Ok(miss(Grain::Matter))
 }
 
 /// One fact row as picked: the typed values and the conversation
-/// stamp the source line resolves from.
+/// stamp the source line resolves from. The id and validity start are
+/// the ordering key the rejected-newer check compares against.
 struct PickedRow {
+    id: i64,
     value_date: Option<String>,
     value_number: Option<String>,
     value: String,
+    valid_from_unix_ms: Option<i64>,
     conversation_id: Option<i64>,
 }
 
@@ -160,18 +187,23 @@ fn pick(
     scope_value: i64,
     version: FactVersion,
 ) -> rusqlite::Result<Option<PickedRow>> {
-    let statuses = match version {
-        FactVersion::Current => CURRENT_STATUSES,
-        FactVersion::Previous => PREVIOUS_STATUSES,
-    };
-    let precedence = match version {
+    let (statuses, precedence) = match version {
         FactVersion::Current => {
-            "CASE WHEN f.status IN ('user_confirmed','user_override') THEN 0 ELSE 1 END, "
+            let mut current = USER_WORD_STATUSES.to_vec();
+            current.extend_from_slice(MODEL_STATUSES);
+            (
+                sql_status_list(&current),
+                format!(
+                    "CASE WHEN f.status IN ({}) THEN 0 ELSE 1 END, ",
+                    sql_status_list(USER_WORD_STATUSES)
+                ),
+            )
         }
-        FactVersion::Previous => "",
+        FactVersion::Previous => (PREVIOUS_STATUSES.to_string(), String::new()),
     };
     let sql = format!(
-        "SELECT f.value_date, f.value_number, f.value, f.conversation_id
+        "SELECT f.id, f.value_date, f.value_number, f.value, f.valid_from_unix_ms,
+                f.conversation_id
            FROM facts f
           WHERE f.kind = ?1
             AND f.status IN ({statuses})
@@ -181,13 +213,49 @@ fn pick(
     );
     conn.query_row(&sql, params![kind, scope_value], |row| {
         Ok(PickedRow {
-            value_date: row.get(0)?,
-            value_number: row.get(1)?,
-            value: row.get(2)?,
-            conversation_id: row.get(3)?,
+            id: row.get(0)?,
+            value_date: row.get(1)?,
+            value_number: row.get(2)?,
+            value: row.get(3)?,
+            valid_from_unix_ms: row.get(4)?,
+            conversation_id: row.get(5)?,
         })
     })
     .optional()
+}
+
+/// Whether the grain scope holds a `user_rejected` row of the kind
+/// newer than the picked one — newer by the same ordering the pick
+/// used (validity start, then id; NULL validity start is oldest).
+/// Rejections never serve, but the note tells the truth about them.
+fn newer_rejected_at(
+    conn: &Connection,
+    kind: &str,
+    scope_sql: &str,
+    scope_value: i64,
+    picked: &PickedRow,
+) -> rusqlite::Result<bool> {
+    let sql = format!(
+        "SELECT 1 FROM facts f
+          WHERE f.kind = ?1
+            AND f.status = 'user_rejected'
+            AND {scope_sql}
+            AND (
+                  (f.valid_from_unix_ms IS NOT NULL
+                   AND (?4 IS NULL OR f.valid_from_unix_ms > ?4))
+               OR (f.valid_from_unix_ms IS NOT NULL AND f.valid_from_unix_ms = ?4
+                   AND f.id > ?3)
+               OR (f.valid_from_unix_ms IS NULL AND ?4 IS NULL AND f.id > ?3)
+                )
+          LIMIT 1"
+    );
+    conn.query_row(
+        &sql,
+        params![kind, scope_value, picked.id, picked.valid_from_unix_ms],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
 }
 
 /// The resolved fact: the picked row plus the source conversation's
@@ -280,61 +348,95 @@ fn person_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i6
 }
 
 /// Unicode-aware fold for both sides of a name comparison: SQLite's
-/// lower() is ASCII-only, and the app is bilingual.
+/// lower() is ASCII-only and the app is bilingual. NFD-decompose so
+/// accented characters split into base letter + combining mark, drop
+/// the combining marks ("Éco" → "Eco"), then lowercase — an
+/// unaccented query matches an accented name and case never matters.
 fn fold(value: &str) -> String {
-    value.to_lowercase()
+    value
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect::<String>()
+        .to_lowercase()
 }
 
+/// Combining marks worth stripping after NFD decomposition: the
+/// app's Latin-script accents (French diacritics included) all land
+/// in these Unicode combining blocks.
+fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
+}
+
+/// How many FTS rows the fallback examines before it stops trusting
+/// the top rank: rows beyond the window may tie it, so a window that
+/// ran out mid-tie is ambiguity, not a winner.
+const FTS_FALLBACK_WINDOW: i64 = 32;
+
 /// The FTS fallback: the subject phrase over the sender columns, top
-/// row's sender resolved through the alias book. A rank tie across
-/// distinct entities refuses, and so does a window that runs out
-/// while the tail still ties the top rank — rows beyond the window
-/// may tie too, so the tie is ambiguous rather than a guess.
+/// row's sender resolved through the alias book. Ties across distinct
+/// entities refuse. A tie is ambiguity only when it is unobservable —
+/// a top-rank group fully observed (a lower rank appeared, or the
+/// result set ended inside the window) whose every resolved row maps
+/// to the same entity answers; only a window that ran out while the
+/// tail still ties leaves the group unknown, and only rows whose
+/// sender actually resolved to an entity count as tie evidence.
 fn person_entity_by_fts(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let phrase = format!(
         "{{sender sender_name}} : \"{}\"",
         subject.replace('"', "\"\"")
     );
-    let sql = "SELECT m.sender, messages_fts.rank
-                 FROM messages_fts
-                 JOIN messages m ON m.mail_rowid = messages_fts.rowid
-                WHERE messages_fts MATCH ?1 AND m.deleted = 0
-                ORDER BY messages_fts.rank, m.mail_rowid
-                LIMIT 32";
-    let mut stmt = conn.prepare(sql)?;
+    let sql = format!(
+        "SELECT m.sender, messages_fts.rank
+                  FROM messages_fts
+                  JOIN messages m ON m.mail_rowid = messages_fts.rowid
+                 WHERE messages_fts MATCH ?1 AND m.deleted = 0
+                 ORDER BY messages_fts.rank, m.mail_rowid
+                 LIMIT {FTS_FALLBACK_WINDOW}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![phrase], |row| {
         Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?))
     })?;
-    let mut top: Option<(i64, f64)> = None;
-    let mut tail_ties_top = false;
+    let mut top_entity: Option<i64> = None;
+    let mut top_rank: Option<f64> = None;
+    let mut resolved_at_top = 0usize;
+    let mut seen = 0usize;
     let mut saw_lower_rank = false;
     for row in rows {
+        seen += 1;
         let (sender, rank) = row?;
-        if let Some((_, top_rank)) = &top {
-            if rank != *top_rank {
+        if let Some(top) = top_rank {
+            if rank != top {
                 saw_lower_rank = true;
                 break;
             }
-            tail_ties_top = true;
         }
+        top_rank = Some(rank);
         let entity = sender
             .as_deref()
             .map(str::to_ascii_lowercase)
             .and_then(|address| entity_by_address(conn, &address).ok().flatten());
+        // A NULL or unresolved sender is not tie evidence.
         let Some(entity) = entity else { continue };
-        match &top {
-            None => top = Some((entity, rank)),
-            Some((top_entity, _)) => {
-                if entity != *top_entity {
-                    return Ok(None);
-                }
-            }
+        match top_entity {
+            None => top_entity = Some(entity),
+            Some(previous) if previous != entity => return Ok(None),
+            _ => {}
         }
+        resolved_at_top += 1;
     }
-    if !saw_lower_rank && tail_ties_top {
+    let exhausted_mid_tie = seen == FTS_FALLBACK_WINDOW as usize && !saw_lower_rank;
+    if exhausted_mid_tie && resolved_at_top > 1 {
         return Ok(None);
     }
-    Ok(top.map(|(entity, _)| entity))
+    Ok(top_entity)
 }
 
 fn entity_by_address(conn: &Connection, address: &str) -> rusqlite::Result<Option<i64>> {
@@ -379,12 +481,17 @@ fn conversation_anchor(
         .optional()
 }
 
-/// MATTER grain: a ladder of exact → prefix → contains over the
-/// matter names, every rung accent/case-folded in Rust (SQLite's
-/// lower() is ASCII-only and the app is bilingual; matters is a small
-/// table). One match wins the rung; several matches at exact or
-/// prefix stand down; contains wins only a single match — several
-/// refuse rather than guess.
+/// MATTER grain: a ladder of exact → prefix → contains →
+/// name-inside-needle over the matter names, every rung
+/// accent/case-folded in Rust (SQLite's lower() is ASCII-only and the
+/// app is bilingual; matters is a small table). One match wins the
+/// rung; several matches at exact or prefix stand down; contains and
+/// the inside rung win only a single match — several refuse rather
+/// than guess. The inside rung matches the corpus shape where the
+/// question names the matter PLUS the key word ("halcyon rebrand
+/// balance" for the Halcyon rebrand matter, "le fascia" for a matter
+/// named fascia): the folded matter name appears inside the folded
+/// needle.
 fn matter_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let needle = fold(subject);
     let mut stmt = conn.prepare("SELECT entity_id, name FROM matters")?;
@@ -423,6 +530,16 @@ fn matter_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i6
         .map(|(entity_id, _)| *entity_id)
         .collect();
     match contains.as_slice() {
+        [one] => return Ok(Some(*one)),
+        [] => {}
+        _ => return Ok(None),
+    }
+    let inside: Vec<i64> = names
+        .iter()
+        .filter(|(_, name)| needle.contains(name.as_str()))
+        .map(|(entity_id, _)| *entity_id)
+        .collect();
+    match inside.as_slice() {
         [one] => Ok(Some(*one)),
         _ => Ok(None),
     }
@@ -1078,6 +1195,307 @@ mod tests {
         );
         let hit = lookup_facts(&h.conn, "status", "Rollo", FactVersion::Current).unwrap();
         assert_eq!(hit.found.unwrap().value, "on track");
+        drop_h(h);
+    }
+
+    /// A user-rejected row NEWER than the accepted one never serves
+    /// (the store law), but the answer flags it: the note will say a
+    /// newer value was dismissed. A grain without a rejection stays
+    /// unflagged.
+    #[test]
+    fn newer_rejected_row_flags_the_served_answer() {
+        let h = synced("ask-facts-rejected-newer");
+        let entity = seed_person(&h.conn, "Rollo Dupont", "b@example.test");
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "status",
+                entity_id: Some(entity),
+                status: "user_rejected",
+                value: "dismissed word",
+                valid_from_unix_ms: Some(3_000),
+                ..Default::default()
+            },
+        );
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "status",
+                entity_id: Some(entity),
+                status: "auto_accepted",
+                value: "on track",
+                valid_from_unix_ms: Some(2_000),
+                ..Default::default()
+            },
+        );
+        let hit = lookup_facts(&h.conn, "status", "Rollo", FactVersion::Current).unwrap();
+        assert_eq!(hit.found.unwrap().value, "on track");
+        assert!(hit.newer_rejected);
+
+        // A second person without any rejection: served, unflagged.
+        let other = seed_person(&h.conn, "Noa Sender", "c@example.test");
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "status",
+                entity_id: Some(other),
+                status: "auto_accepted",
+                value: "clean",
+                valid_from_unix_ms: Some(2_000),
+                ..Default::default()
+            },
+        );
+        let hit = lookup_facts(&h.conn, "status", "Noa", FactVersion::Current).unwrap();
+        assert_eq!(hit.found.unwrap().value, "clean");
+        assert!(!hit.newer_rejected);
+        drop_h(h);
+    }
+
+    /// The fold is accent-aware: an UNACCENTED query matches an
+    /// accented person name and an accented matter name, the way a
+    /// French asker drops diacritics.
+    #[test]
+    fn unaccented_queries_match_accented_names() {
+        let h = synced("ask-facts-accents");
+        let entity = seed_person(&h.conn, "Amélie Lavoie", "amelie@example.test");
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "deadline",
+                entity_id: Some(entity),
+                status: "auto_accepted",
+                value: "November 15",
+                value_date: Some("2026-11-15"),
+                valid_from_unix_ms: Some(1_000),
+                ..Default::default()
+            },
+        );
+        seed_matter(&h.conn, "Éco Projet", 2);
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "status",
+                status: "auto_accepted",
+                value: "on track",
+                conversation_id: Some(2),
+                valid_from_unix_ms: Some(1_000),
+                ..Default::default()
+            },
+        );
+        let hit = lookup_facts(&h.conn, "deadline", "amelie lavoie", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Person);
+        assert_eq!(hit.found.unwrap().value_date.as_deref(), Some("2026-11-15"));
+
+        let hit = lookup_facts(&h.conn, "status", "eco projet", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Matter);
+        assert_eq!(hit.found.unwrap().value, "on track");
+        drop_h(h);
+    }
+
+    /// A message whose FTS-indexed columns (subject, summary, sender,
+    /// sender_name, recipients, body_text) are identical across every
+    /// call, so any two of these rows tie at the same bm25 rank; only
+    /// the sender address, rowid, and conversation differ. The FTS
+    /// fallback's tie law is exercised through these.
+    fn seed_tied_message(conn: &Connection, message_id: i64, sender: &str, conversation_id: i64) {
+        conn.execute(
+            "INSERT INTO messages (mailbox_id, message_id, sender, sender_name, subject,
+                date_sent, date_received, read, flagged, deleted, conversation_id, body_text)
+             VALUES (1, ?1, ?2, 'Casey Field', 'Site survey', 1740001000, 1740001000,
+                 0, 0, 0, ?3, 'the site survey is scheduled for monday')",
+            params![message_id, sender, conversation_id],
+        )
+        .unwrap();
+    }
+
+    /// Two equal-ranked rows from the SAME sender: the tie is fully
+    /// observed (the result set ends inside the window) and every
+    /// resolved row maps to one entity, so it answers — a same-entity
+    /// tie is not ambiguity.
+    #[test]
+    fn fts_fallback_ties_resolve_when_the_result_set_is_fully_observed() {
+        let h = synced("ask-facts-fts-tie-same");
+        let entity = seed_address_only(&h.conn, "casey@one.example");
+        seed_tied_message(&h.conn, 3001, "casey@one.example", 50);
+        seed_tied_message(&h.conn, 3002, "casey@one.example", 51);
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "promise",
+                entity_id: Some(entity),
+                status: "auto_accepted",
+                value: "monday",
+                valid_from_unix_ms: Some(1_000),
+                ..Default::default()
+            },
+        );
+        let hit = lookup_facts(&h.conn, "promise", "Casey Field", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Person);
+        assert_eq!(hit.found.unwrap().value, "monday");
+        drop_h(h);
+    }
+
+    /// Thirty-three equal-ranked matches across two distinct senders,
+    /// one past the window: the first two resolved rows already
+    /// disagree on the entity, so the fallback refuses rather than
+    /// guess which sender the question named.
+    #[test]
+    fn fts_fallback_ties_across_distinct_entities_refuse() {
+        let h = synced("ask-facts-fts-tie-distinct");
+        let one = seed_address_only(&h.conn, "casey@one.example");
+        let two = seed_address_only(&h.conn, "casey@two.example");
+        // The first-inserted row carries the lowest rowid, so its
+        // sender leads the equal-ranked result and would be the
+        // answer if the tie were ignored.
+        seed_tied_message(&h.conn, 3001, "casey@one.example", 50);
+        for i in 0..32 {
+            seed_tied_message(&h.conn, 3002 + i, "casey@two.example", 51 + i);
+        }
+        for entity in [one, two] {
+            insert_fact(
+                &h.conn,
+                &FactSeed {
+                    kind: "promise",
+                    entity_id: Some(entity),
+                    status: "auto_accepted",
+                    value: "on file",
+                    valid_from_unix_ms: Some(1_000),
+                    ..Default::default()
+                },
+            );
+        }
+        let hit = lookup_facts(&h.conn, "promise", "Casey Field", FactVersion::Current).unwrap();
+        assert_eq!(hit.found, None);
+        drop_h(h);
+    }
+
+    /// The matter ladder's inside rung: the question names the matter
+    /// PLUS the key word ("halcyon rebrand balance"), or a French
+    /// article rides in front ("le fascia") — the folded matter name
+    /// inside the folded needle resolves when it is the only match.
+    #[test]
+    fn matter_name_inside_the_needle_resolves() {
+        let h = synced("ask-facts-matter-inside");
+        seed_matter(&h.conn, "Halcyon rebrand", 2);
+        seed_matter(&h.conn, "fascia", 3);
+        let entity = seed_person(&h.conn, "Rollo Dupont", "b@example.test");
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "status",
+                entity_id: Some(entity),
+                status: "auto_accepted",
+                value: "on hold",
+                conversation_id: Some(2),
+                valid_from_unix_ms: Some(1_000),
+                ..Default::default()
+            },
+        );
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "status",
+                entity_id: Some(entity),
+                status: "auto_accepted",
+                value: "fascia ok",
+                conversation_id: Some(3),
+                valid_from_unix_ms: Some(1_000),
+                ..Default::default()
+            },
+        );
+        let hit = lookup_facts(
+            &h.conn,
+            "status",
+            "halcyon rebrand balance",
+            FactVersion::Current,
+        )
+        .unwrap();
+        assert_eq!(hit.grain, Grain::Matter);
+        assert_eq!(hit.found.unwrap().value, "on hold");
+
+        let hit = lookup_facts(&h.conn, "status", "le fascia", FactVersion::Current).unwrap();
+        assert_eq!(hit.grain, Grain::Matter);
+        assert_eq!(hit.found.unwrap().value, "fascia ok");
+        drop_h(h);
+    }
+
+    /// Two matter names both appear inside the needle: the inside
+    /// rung refuses rather than guess, and the lookup misses.
+    #[test]
+    fn two_matters_inside_the_needle_refuse() {
+        let h = synced("ask-facts-matter-inside-ambiguous");
+        seed_matter(&h.conn, "fascia", 3);
+        seed_matter(&h.conn, "rebrand", 4);
+        let entity = seed_person(&h.conn, "Rollo Dupont", "b@example.test");
+        for conversation_id in [3, 4] {
+            insert_fact(
+                &h.conn,
+                &FactSeed {
+                    kind: "status",
+                    entity_id: Some(entity),
+                    status: "auto_accepted",
+                    value: "on file",
+                    conversation_id: Some(conversation_id),
+                    valid_from_unix_ms: Some(1_000),
+                    ..Default::default()
+                },
+            );
+        }
+        let hit = lookup_facts(
+            &h.conn,
+            "status",
+            "fascia rebrand balance",
+            FactVersion::Current,
+        )
+        .unwrap();
+        assert_eq!(hit.found, None);
+        drop_h(h);
+    }
+
+    /// The Previous stop also holds at the weakest anchor: a person
+    /// the book knows by address only, resolved through the FTS
+    /// fallback, stops the search with an honest miss instead of
+    /// letting the conversation grain answer for it.
+    #[test]
+    fn previous_stops_at_an_fts_resolved_person_anchor() {
+        let h = synced("ask-facts-previous-fts-stop");
+        let entity = seed_address_only(&h.conn, "b@example.test");
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "deadline",
+                entity_id: Some(entity),
+                status: "auto_accepted",
+                value: "November 15",
+                value_date: Some("2026-11-15"),
+                valid_from_unix_ms: Some(1_000),
+                ..Default::default()
+            },
+        );
+        // The history lives in the conversation only — the entity
+        // grain holds no superseded row.
+        insert_fact(
+            &h.conn,
+            &FactSeed {
+                kind: "deadline",
+                status: "superseded",
+                conversation_id: Some(2),
+                value: "January 10",
+                value_date: Some("2026-01-10"),
+                valid_from_unix_ms: Some(500),
+                ..Default::default()
+            },
+        );
+        // Control: the address-only anchor still resolves Current.
+        let current =
+            lookup_facts(&h.conn, "deadline", "Rollo Dupont", FactVersion::Current).unwrap();
+        assert_eq!(current.grain, Grain::Person);
+        assert_eq!(current.found.unwrap().value, "November 15");
+        // And the same anchor stops Previous at itself.
+        let stopped =
+            lookup_facts(&h.conn, "deadline", "Rollo Dupont", FactVersion::Previous).unwrap();
+        assert_eq!(stopped.grain, Grain::Person);
+        assert_eq!(stopped.found, None);
         drop_h(h);
     }
 }

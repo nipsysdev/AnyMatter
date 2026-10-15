@@ -181,8 +181,8 @@ Question: quel est le montant de la facture Meridian ?
 lookup_facts with {{\"kind\": \"amount\", \"subject\": \"facture Meridian\", \"lang\": \"fr\"}}
 
 Example:
-Question: what was the promised fascia delivery date before the delay?
-lookup_facts with {{\"kind\": \"promise\", \"subject\": \"fascia delivery\", \"version\": \"previous\", \"lang\": \"en\"}}
+Question: what was the Halcyon rebrand balance before the correction?
+lookup_facts with {{\"kind\": \"amount\", \"subject\": \"halcyon rebrand balance\", \"version\": \"previous\", \"lang\": \"en\"}}
 
 Example:
 Question: what's the weather tomorrow?
@@ -1421,8 +1421,9 @@ mod tests {
     /// The facts tool's prompt teaching: the bullet's
     /// fact-questions boundary, the mail-vs-facts boundary (a date
     /// mention asking for mail stays search_mail), the four
-    /// parameters, and the three examples — English, French, and
-    /// the version=previous shape.
+    /// parameters, and the three examples — English, French, and the
+    /// version=previous shape on the corpus-dominant subject (matter
+    /// name plus the key word).
     #[test]
     fn router_prompt_teaches_the_facts_tool() {
         let p = router_prompt("what is the deadline for the Meridian invoice?");
@@ -1443,7 +1444,7 @@ mod tests {
             "Question: quel est le montant de la facture Meridian ?\nlookup_facts with {\"kind\": \"amount\", \"subject\": \"facture Meridian\", \"lang\": \"fr\"}"
         ));
         assert!(p.contains(
-            "Question: what was the promised fascia delivery date before the delay?\nlookup_facts with {\"kind\": \"promise\", \"subject\": \"fascia delivery\", \"version\": \"previous\", \"lang\": \"en\"}"
+            "Question: what was the Halcyon rebrand balance before the correction?\nlookup_facts with {\"kind\": \"amount\", \"subject\": \"halcyon rebrand balance\", \"version\": \"previous\", \"lang\": \"en\"}"
         ));
         // The menu description carries the same boundary.
         let facts = router_tools()
