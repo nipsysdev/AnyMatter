@@ -20,8 +20,8 @@ function rowDate(row: FormRow, lang: AnswerLang): string | null {
 
 // The typed value line, in the row-date style: an ISO date gets the
 // same localized formatting (anchored to noon UTC so it reads as the
-// same calendar day in every timezone), a number prints plain, and
-// text renders as a quotation.
+// same calendar day in every timezone), a number prints with the
+// locale's digit grouping, and text renders as a quotation.
 function valueLine(value: FormValue, lang: AnswerLang): string | null {
   switch (value.kind) {
     case "date":
@@ -30,7 +30,9 @@ function valueLine(value: FormValue, lang: AnswerLang): string | null {
         new Date(`${value.date}T12:00:00Z`),
       );
     case "number":
-      return value.number == null ? null : String(value.number);
+      return value.number == null
+        ? null
+        : new Intl.NumberFormat(locale(lang)).format(value.number);
     case "text":
       return value.text == null ? null : `"${value.text}"`;
   }
@@ -177,8 +179,8 @@ function RowGroup({
   );
 }
 
-// The typed value line above the rows; nothing renders while the
-// payload its kind calls for is missing.
+// The typed value line; nothing renders while the payload its kind
+// calls for is missing.
 function ValueHead({ value, lang }: { readonly value: FormValue; readonly lang: AnswerLang }) {
   const line = valueLine(value, lang);
   if (line == null) return null;
@@ -222,6 +224,10 @@ function AnswerFormView({
         ))}
       </>
     );
+  }
+  // A value-only answer is nothing but its typed line.
+  if (form.value) {
+    return <ValueHead value={form.value} lang={form.lang} />;
   }
   if (form.counts) {
     return <p className="answer-count">{countLine(form.counts, form.lang)}</p>;

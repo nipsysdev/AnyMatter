@@ -110,6 +110,48 @@ pub(crate) fn narrowed_sender_no_match(lang: Lang) -> String {
     .to_string()
 }
 
+/// The fact-layer hit: the answer names its source — the stored fact
+/// layer — and carries only the value line code picked from it.
+pub(crate) fn facts_sentence(lang: Lang, value_line: &str) -> String {
+    let value_line = sanitize_line(value_line);
+    match lang {
+        Lang::En => format!("From the fact layer: {value_line}."),
+        Lang::Fr => format!("D'après la couche de faits : {value_line}."),
+    }
+}
+
+/// The one note row of a fact answer: the kind label, then the source
+/// conversation's subject and date when the fact carries one.
+pub(crate) fn facts_note(
+    lang: Lang,
+    kind: &str,
+    source_subject: Option<&str>,
+    source_date_unix_s: Option<i64>,
+) -> String {
+    let label = fact_kind_label(lang, kind);
+    let source = source_subject.map(sanitize_line).filter(|s| !s.is_empty());
+    match (source, source_date_unix_s) {
+        (Some(subject), Some(date)) => format!("{label} — {subject} ({})", epoch_to_date(date)),
+        (Some(subject), None) => format!("{label} — {subject}"),
+        (None, _) => label.to_string(),
+    }
+}
+
+fn fact_kind_label(lang: Lang, kind: &str) -> &'static str {
+    match (lang, kind) {
+        (Lang::En, "deadline") => "Deadline",
+        (Lang::En, "amount") => "Amount",
+        (Lang::En, "promise") => "Promise",
+        (Lang::En, "status") => "Status",
+        (Lang::Fr, "deadline") => "Échéance",
+        (Lang::Fr, "amount") => "Montant",
+        (Lang::Fr, "promise") => "Promesse",
+        (Lang::Fr, "status") => "Statut",
+        (Lang::En, _) => "Fact",
+        (Lang::Fr, _) => "Fait",
+    }
+}
+
 pub(crate) fn person_refusal(lang: Lang, name: &str) -> String {
     let name = sanitize_line(name);
     match lang {
@@ -884,6 +926,46 @@ mod tests {
             narrowed_sender_no_match(Lang::Fr),
             "Aucune des personnes qui vous ont écrit ne correspond à cela."
         );
+    }
+
+    /// The fact-layer hit sentence names its source in both languages
+    /// and sanitizes the value line like every row field.
+    #[test]
+    fn facts_sentence_renders_both_languages() {
+        assert_eq!(
+            facts_sentence(Lang::En, "2026-11-15"),
+            "From the fact layer: 2026-11-15."
+        );
+        assert_eq!(
+            facts_sentence(Lang::Fr, "1,450.00 EUR"),
+            "D'après la couche de faits : 1,450.00 EUR."
+        );
+        assert_eq!(
+            facts_sentence(Lang::En, "hostile\nvalue"),
+            "From the fact layer: hostile value."
+        );
+    }
+
+    /// The fact note carries the kind label plus the source line;
+    /// without a source it is the label alone.
+    #[test]
+    fn facts_note_carries_the_kind_label_and_source_line() {
+        assert_eq!(
+            facts_note(
+                Lang::En,
+                "deadline",
+                Some("Entrance fascia project"),
+                Some(1_740_000_000)
+            ),
+            "Deadline — Entrance fascia project (2025-02-19)"
+        );
+        assert_eq!(
+            facts_note(Lang::Fr, "amount", Some("Facture Meridian"), None),
+            "Montant — Facture Meridian"
+        );
+        assert_eq!(facts_note(Lang::En, "promise", None, None), "Promise");
+        assert_eq!(facts_note(Lang::Fr, "status", None, None), "Statut");
+        assert_eq!(facts_note(Lang::Fr, "hostile\nkind", None, None), "Fait");
     }
 
     fn automated(display: &str, count: u32) -> AutomatedSenderCount {

@@ -113,9 +113,6 @@ pub struct FormValue {
     pub text: Option<String>,
 }
 
-// Constructors and the validity check await their first producer;
-// the contract is exercised by tests only until then.
-#[cfg_attr(not(test), allow(dead_code))]
 impl FormValue {
     pub fn date(date: &str) -> Self {
         Self {

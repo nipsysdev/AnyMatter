@@ -484,6 +484,9 @@ fn run_question(
                         super::Retrieval::Hits { hits, .. } => Some(hits.len()),
                         super::Retrieval::Counts(_) => None,
                         super::Retrieval::Senders(rollup) => Some(rollup.people.len()),
+                        super::Retrieval::Facts(lookup) => {
+                            Some(usize::from(lookup.found.is_some()))
+                        }
                     };
                     facts.borrow_mut().hits = hits;
                 })
