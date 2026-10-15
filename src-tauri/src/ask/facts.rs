@@ -348,16 +348,19 @@ fn person_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i6
 }
 
 /// Unicode-aware fold for both sides of a name comparison: SQLite's
-/// lower() is ASCII-only and the app is bilingual. NFD-decompose so
-/// accented characters split into base letter + combining mark, drop
-/// the combining marks ("Éco" → "Eco"), then lowercase — an
-/// unaccented query matches an accented name and case never matters.
+/// lower() is ASCII-only and the app is bilingual. NFD-decompose,
+/// lowercase, then drop the combining marks ("Éco" → "éco" → "eco") —
+/// lowercasing before the strip also catches marks that only appear
+/// after a case change (Turkish İ). An unaccented query matches an
+/// accented name and case never matters.
 fn fold(value: &str) -> String {
     value
         .nfd()
-        .filter(|c| !is_combining_mark(*c))
         .collect::<String>()
         .to_lowercase()
+        .chars()
+        .filter(|c| !is_combining_mark(*c))
+        .collect()
 }
 
 /// Combining marks worth stripping after NFD decomposition: the
@@ -536,7 +539,9 @@ fn matter_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i6
     }
     let inside: Vec<i64> = names
         .iter()
-        .filter(|(_, name)| needle.contains(name.as_str()))
+        // An empty or single-character folded name would sit inside
+        // almost any subject — too weak to anchor an answer on.
+        .filter(|(_, name)| name.chars().count() > 1 && needle.contains(name.as_str()))
         .map(|(entity_id, _)| *entity_id)
         .collect();
     match inside.as_slice() {
