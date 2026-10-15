@@ -351,7 +351,8 @@ fn who_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>>
         match distinct.as_slice() {
             [] => continue,
             [one] => return Ok(Some(*one)),
-            // Two people share the name — the grain stands down.
+            // Distinct entities share the name — the grain stands
+            // down rather than guess between people or organizations.
             _ => return Ok(None),
         }
     }
@@ -396,8 +397,8 @@ const FTS_FALLBACK_WINDOW: i64 = 32;
 /// The FTS fallback: the subject phrase over the sender columns, top
 /// row's sender resolved through the alias book. Only persons hold
 /// address aliases, so this rung never lands on an organization —
-/// an org the book knows only by name is the exact/prefix rungs' to
-/// find. Ties across distinct entities refuse. A tie is ambiguity
+/// an org the book knows only by name is for the exact/prefix rungs
+/// to find. Ties across distinct entities refuse. A tie is ambiguity
 /// only when it is unobservable —
 /// a top-rank group fully observed (a lower rank appeared, or the
 /// result set ended inside the window) whose every resolved row maps
