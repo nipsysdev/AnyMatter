@@ -172,7 +172,8 @@ pub struct AnswerForm {
     pub outcome: Outcome,
     pub lang: Lang,
     /// The router tool name that produced the form ("search_mail",
-    /// "count_mail", "answer_directly").
+    /// "count_mail", "list_senders", "lookup_facts",
+    /// "answer_directly").
     pub tool: Option<String>,
     #[serde(default)]
     pub rows: Vec<FormRow>,

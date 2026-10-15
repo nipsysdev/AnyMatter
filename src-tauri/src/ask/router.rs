@@ -181,8 +181,8 @@ Question: quel est le montant de la facture Meridian ?
 lookup_facts with {{\"kind\": \"amount\", \"subject\": \"facture Meridian\", \"lang\": \"fr\"}}
 
 Example:
-Question: what was the promised delivery date before the delay?
-lookup_facts with {{\"kind\": \"promise\", \"subject\": \"delivery date\", \"version\": \"previous\", \"lang\": \"en\"}}
+Question: what was the promised fascia delivery date before the delay?
+lookup_facts with {{\"kind\": \"promise\", \"subject\": \"fascia delivery\", \"version\": \"previous\", \"lang\": \"en\"}}
 
 Example:
 Question: what's the weather tomorrow?
@@ -1443,7 +1443,7 @@ mod tests {
             "Question: quel est le montant de la facture Meridian ?\nlookup_facts with {\"kind\": \"amount\", \"subject\": \"facture Meridian\", \"lang\": \"fr\"}"
         ));
         assert!(p.contains(
-            "Question: what was the promised delivery date before the delay?\nlookup_facts with {\"kind\": \"promise\", \"subject\": \"delivery date\", \"version\": \"previous\", \"lang\": \"en\"}"
+            "Question: what was the promised fascia delivery date before the delay?\nlookup_facts with {\"kind\": \"promise\", \"subject\": \"fascia delivery\", \"version\": \"previous\", \"lang\": \"en\"}"
         ));
         // The menu description carries the same boundary.
         let facts = router_tools()

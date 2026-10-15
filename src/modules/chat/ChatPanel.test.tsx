@@ -1389,6 +1389,39 @@ describe("ChatPanel answer forms", () => {
     expect(queryByClassName("answer-value")?.textContent).toBe("Nov 15, 2026");
   });
 
+  it("renders a value-only form's provenance note under its typed line", async () => {
+    const io = await beginAsk("when is the delivery");
+    act(() => {
+      io.emit({
+        event: "form",
+        data: {
+          form: form({
+            tool: "lookup_facts",
+            rows: [],
+            value: { kind: "date", date: "2026-11-15" },
+            notes: [
+              { rowIndex: 0, text: "deadline · from “Delivery plan” (Nov 1, 2026)" },
+            ],
+          }),
+        },
+      });
+    });
+    expect(queryByClassName("answer-value")?.textContent).toBe("Nov 15, 2026");
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]?.classList.contains("answer-row-note")).toBe(true);
+    expect(items[0]?.textContent).toBe(
+      "deadline · from “Delivery plan” (Nov 1, 2026)",
+    );
+
+    act(() => {
+      io.emit({ event: "done", data: { text: "bridge" } });
+    });
+    act(() => {
+      io.finish("bridge");
+    });
+  });
+
   it("formats a value-only amount with locale digit grouping", async () => {
     const io = await beginAsk("what is the invoice amount");
     act(() => {

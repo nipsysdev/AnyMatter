@@ -225,9 +225,22 @@ function AnswerFormView({
       </>
     );
   }
-  // A value-only answer is nothing but its typed line.
+  // A value-only answer is its typed line; unanchored notes (the
+  // provenance line the facts arm ships) ride the row-note markup
+  // under it.
   if (form.value) {
-    return <ValueHead value={form.value} lang={form.lang} />;
+    return (
+      <>
+        <ValueHead value={form.value} lang={form.lang} />
+        <ul className="answer-rows">
+          {form.notes.map((note) => (
+            <li key={note.text} className="answer-row-note">
+              {note.text}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
   }
   if (form.counts) {
     return <p className="answer-count">{countLine(form.counts, form.lang)}</p>;

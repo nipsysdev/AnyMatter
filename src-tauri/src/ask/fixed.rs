@@ -6,6 +6,9 @@
 
 use super::form::{FormRow, Lang, NoteLine};
 use super::senders::rollup::AutomatedSenderCount;
+use crate::store::facts::layer1::{
+    TYPED_KIND_AMOUNT, TYPED_KIND_DEADLINE, TYPED_KIND_PROMISE, TYPED_KIND_STATUS,
+};
 
 /// Flatten control characters, neutralize the old trusted-block
 /// delimiter, and trim: mail-authored row fields must never break a
@@ -120,6 +123,17 @@ pub(crate) fn facts_sentence(lang: Lang, value_line: &str) -> String {
     }
 }
 
+/// The previous-value answer: the same fact-layer voice, marked as
+/// the value that came before — the two versions must never read
+/// identically.
+pub(crate) fn facts_previous_sentence(lang: Lang, value_line: &str) -> String {
+    let value_line = sanitize_line(value_line);
+    match lang {
+        Lang::En => format!("Previous value from the fact layer: {value_line}."),
+        Lang::Fr => format!("Valeur précédente d'après la couche de faits : {value_line}."),
+    }
+}
+
 /// The one note row of a fact answer: the kind label, then the source
 /// conversation's subject and date when the fact carries one.
 pub(crate) fn facts_note(
@@ -139,14 +153,14 @@ pub(crate) fn facts_note(
 
 fn fact_kind_label(lang: Lang, kind: &str) -> &'static str {
     match (lang, kind) {
-        (Lang::En, "deadline") => "Deadline",
-        (Lang::En, "amount") => "Amount",
-        (Lang::En, "promise") => "Promise",
-        (Lang::En, "status") => "Status",
-        (Lang::Fr, "deadline") => "Échéance",
-        (Lang::Fr, "amount") => "Montant",
-        (Lang::Fr, "promise") => "Promesse",
-        (Lang::Fr, "status") => "Statut",
+        (Lang::En, TYPED_KIND_DEADLINE) => "Deadline",
+        (Lang::En, TYPED_KIND_AMOUNT) => "Amount",
+        (Lang::En, TYPED_KIND_PROMISE) => "Promise",
+        (Lang::En, TYPED_KIND_STATUS) => "Status",
+        (Lang::Fr, TYPED_KIND_DEADLINE) => "Échéance",
+        (Lang::Fr, TYPED_KIND_AMOUNT) => "Montant",
+        (Lang::Fr, TYPED_KIND_PROMISE) => "Promesse",
+        (Lang::Fr, TYPED_KIND_STATUS) => "Statut",
         (Lang::En, _) => "Fact",
         (Lang::Fr, _) => "Fait",
     }
@@ -943,6 +957,31 @@ mod tests {
         assert_eq!(
             facts_sentence(Lang::En, "hostile\nvalue"),
             "From the fact layer: hostile value."
+        );
+    }
+
+    /// The previous-value sentence reads differently from the current
+    /// one in both languages — the two versions must never be
+    /// confusable — and sanitizes its value line the same way.
+    #[test]
+    fn previous_fact_sentence_is_distinct_from_current() {
+        for lang in [Lang::En, Lang::Fr] {
+            assert_ne!(
+                facts_sentence(lang, "2026-01-10"),
+                facts_previous_sentence(lang, "2026-01-10")
+            );
+        }
+        assert_eq!(
+            facts_previous_sentence(Lang::En, "2026-01-10"),
+            "Previous value from the fact layer: 2026-01-10."
+        );
+        assert_eq!(
+            facts_previous_sentence(Lang::Fr, "2026-01-10"),
+            "Valeur précédente d'après la couche de faits : 2026-01-10."
+        );
+        assert_eq!(
+            facts_previous_sentence(Lang::En, "hostile\nvalue"),
+            "Previous value from the fact layer: hostile value."
         );
     }
 

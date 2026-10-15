@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::NaiveDate;
 use serde::Serialize;
 use tauri::Manager;
 
@@ -63,6 +64,7 @@ use crate::mlx::priority::{
     model_call_in_flight, wait_model_free, AskPriorityGuard, ModelFreeWait,
 };
 use crate::mlx::runtime::{runtime_config, FrontDoor, Runtime};
+use crate::store::facts::layer1::{TYPED_KIND_AMOUNT, TYPED_KIND_DEADLINE};
 use crate::store::search::SearchHit;
 
 /// How many hits ground an answer — the form's row cap.
@@ -1461,10 +1463,13 @@ pub(crate) fn ask_once(
                 return Ok(fixed::no_match(lang));
             };
             let value_line = match fact.kind.as_str() {
-                "deadline" => fact.value_date.as_deref().unwrap_or(&fact.value),
+                TYPED_KIND_DEADLINE => fact.value_date.as_deref().unwrap_or(&fact.value),
                 _ => fact.value.as_str(),
             };
-            let answer = fixed::facts_sentence(lang, value_line);
+            let answer = match decision.version {
+                Some(FactVersion::Previous) => fixed::facts_previous_sentence(lang, value_line),
+                Some(FactVersion::Current) | None => fixed::facts_sentence(lang, value_line),
+            };
             let mut answered = bare_form(Outcome::Answered, lang);
             answered.tool = Some("lookup_facts".to_string());
             answered.value = Some(facts_form_value(&fact));
@@ -1537,23 +1542,25 @@ pub(crate) fn ask_once(
 
 /// The typed slot a resolved fact fills, straight from stored values:
 /// a deadline's ISO date, an amount's parsed canonical number, a
-/// promise/status as the stored text. A missing or unparseable typed
-/// value degrades to the stored text — a hit never ships an empty
-/// value.
+/// promise/status as the stored text. A missing or off-contract typed
+/// value degrades to the sanitized stored text — a hit never ships an
+/// empty value, and a date slot never carries a string the
+/// "YYYY-MM-DD" envelope contract would refuse.
 fn facts_form_value(fact: &ResolvedFact) -> FormValue {
     match fact.kind.as_str() {
-        "deadline" => fact
-            .value_date
-            .as_deref()
-            .map(FormValue::date)
-            .unwrap_or_else(|| FormValue::text(&fact.value)),
-        "amount" => fact
+        TYPED_KIND_DEADLINE => match fact.value_date.as_deref() {
+            Some(date) if NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok() => {
+                FormValue::date(date)
+            }
+            _ => FormValue::text(&fixed::sanitize_line(&fact.value)),
+        },
+        TYPED_KIND_AMOUNT => fact
             .value_number
             .as_deref()
             .and_then(|number| number.parse::<f64>().ok())
             .map(FormValue::number)
-            .unwrap_or_else(|| FormValue::text(&fact.value)),
-        _ => FormValue::text(&fact.value),
+            .unwrap_or_else(|| FormValue::text(&fixed::sanitize_line(&fact.value))),
+        _ => FormValue::text(&fixed::sanitize_line(&fact.value)),
     }
 }
 
@@ -2193,7 +2200,6 @@ mod tests {
                         value_date: Some("2026-11-15".to_string()),
                         value_number: None,
                         value: "November 15".to_string(),
-                        evidence: Some("delivery by November 15".to_string()),
                         source_subject: Some("Entrance fascia project".to_string()),
                         source_date_unix_s: Some(1_740_000_000),
                     }),
@@ -2242,7 +2248,6 @@ mod tests {
                         value_date: None,
                         value_number: Some("1450.00".to_string()),
                         value: "USD 1,450.00".to_string(),
-                        evidence: None,
                         source_subject: None,
                         source_date_unix_s: None,
                     }),

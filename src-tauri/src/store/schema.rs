@@ -3136,7 +3136,9 @@ mod tests {
     /// backfill from their evidence message's conversation, message-
     /// less rows stay NULL, the live fact_matters view resolves facts
     /// to matters through matter_members, and both lookup indexes
-    /// exist.
+    /// exist. A message_id appearing in two conversations backfills
+    /// deterministically from the lowest mail_rowid row — the same
+    /// ORDER BY the forward-write stamp applies.
     #[test]
     fn v28_upgrade_backfills_conversations_and_creates_fact_matters_view() {
         let dir = scratch("v28-upgrade-conversation-facts");
@@ -3163,6 +3165,23 @@ mod tests {
             [],
         )
         .unwrap();
+        // The same message_id in two conversations, the lower
+        // mail_rowid row inserted LAST — the pick must follow
+        // mail_rowid, not insertion order.
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender,
+                                   conversation_id)
+              VALUES (12, 1, 1003, 'duplicate first seen', 'a@example.test', 502)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, sender,
+                                   conversation_id)
+              VALUES (4, 1, 1003, 'duplicate second copy', 'a@example.test', 503)",
+            [],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO facts (kind, subject, predicate, value, status, source,
                                 extraction_version, message_id, created_at_unix_ms)
@@ -3176,6 +3195,14 @@ mod tests {
                                 extraction_version, message_id, created_at_unix_ms)
               VALUES ('role', 'bob@example.test', 'project_role', 'reviewer',
                       'auto_accepted', 'model', 0, 1002, 2)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO facts (kind, subject, predicate, value, status, source,
+                                extraction_version, message_id, created_at_unix_ms)
+              VALUES ('role', 'carol@example.test', 'project_role', 'signer',
+                      'auto_accepted', 'model', 0, 1003, 4)",
             [],
         )
         .unwrap();
@@ -3214,8 +3241,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             stamped,
-            vec![(1, Some(500)), (2, Some(501)), (3, None)],
-            "pre-upgrade rows backfill from the evidence message; message-less rows stay NULL"
+            vec![(1, Some(500)), (2, Some(501)), (3, Some(503)), (4, None)],
+            "pre-upgrade rows backfill from the evidence message; a duplicated \
+             message_id picks the lowest-mail_rowid conversation (503, rowid 4); \
+             message-less rows stay NULL"
         );
 
         conn.execute(
