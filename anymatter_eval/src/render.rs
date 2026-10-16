@@ -1,6 +1,6 @@
 //! The render pipeline: world + frozen bodies -> realified
-//! `corpus.mbox` + `sent.mbox` + `manifest_eval.db`, with round-trip
-//! validation gating the freeze.
+//! `corpus.mbox` + `sent.mbox` + `manifest_eval.db`, with the HTML
+//! fairness door and round-trip validation gating the freeze.
 
 use crate::format::emit::{self, EmissionInputs, FrozenBody};
 use crate::format::roundtrip;
@@ -41,6 +41,8 @@ pub enum RenderError {
     Emit(#[from] emit::EmitError),
     #[error("round-trip validation:\n{0}")]
     Roundtrip(String),
+    #[error("html fairness door:\n{0}")]
+    Door(String),
     #[error("manifest: {0}")]
     Manifest(#[from] manifest::ManifestError),
     #[error("cannot write {path}: {err}")]
@@ -62,6 +64,23 @@ pub fn severity_label(severity: Severity) -> &'static str {
         Severity::Moderate => "moderate",
         Severity::Heavy => "heavy",
     }
+}
+
+/// The freeze gate over a rendered corpus: the HTML fairness door.
+/// The door scopes itself to the html-only mails; a failure is a
+/// template bug, so the freeze is blocked with the mail and fact
+/// named — surfaced as an error, before any artifact is written.
+pub fn door_gate(world: &World, corpus: &emit::EmittedCorpus) -> Result<(), RenderError> {
+    let failures = crate::doorcheck::door_check(world, corpus);
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let detail = failures
+        .iter()
+        .map(|failure| failure.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Err(RenderError::Door(detail))
 }
 
 pub fn severity_from_label(label: &str) -> Option<Severity> {
@@ -104,6 +123,7 @@ pub fn render(
         envelope_senders: BTreeMap::new(),
         shape_overrides,
     })?;
+    door_gate(world, &corpus)?;
     if let Err(failures) = roundtrip::validate(world, &corpus.messages) {
         let detail = failures
             .iter()

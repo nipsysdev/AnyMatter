@@ -45,39 +45,38 @@ const BRAND_COLORS: [&str; 6] = [
 /// The sender local parts whose mail is receipt-desk material.
 const RECEIPT_LOCALS: [&str; 2] = ["invoices", "billing"];
 
-/// The D1 per-mail shape map: email id -> BodyShape override for every
-/// mail the config dresses.
-pub fn shape_overrides(
-    world: &World,
-    bodies: &BTreeMap<String, FrozenBody>,
-) -> BTreeMap<String, BodyShape> {
+/// One mail's resolved HTML dressing before template rendering.
+/// Mails absent from the resolution map stay plain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedShape {
+    pub family: HtmlFamily,
+    pub mode: HtmlMode,
+    pub charset: HtmlShapeCharset,
+}
+
+/// The D1 per-mail resolution: email id -> family/mode/charset for
+/// every mail the config dresses. Shared by the override builder and
+/// freeze-time reporting so both name the same shape set.
+pub fn resolved_shapes(world: &World) -> BTreeMap<String, ResolvedShape> {
     let scenario = world.meta.scenario_id.as_str();
-    let subjects = subject_plan(world, bodies);
-    let composed = composed_bodies(bodies);
     let enabled = world
         .cast
         .organizations
         .iter()
         .any(|org| org.html_shape.is_some());
-    let mut overrides = BTreeMap::new();
+    let mut resolved = BTreeMap::new();
     for email in &world.emails {
         if is_dsn(email) || !email.attachments.is_empty() {
             continue;
         }
-        let subject = planned_subject(&subjects, email);
-        let text = composed.get(&email.id).map(String::as_str).unwrap_or("");
         if email.flags.spam && enabled {
-            let params = org_params(None, sender_domain(&email.sender.address));
-            overrides.insert(
+            resolved.insert(
                 email.id.clone(),
-                dressed_shape(
-                    HtmlFamily::Phishing,
-                    HtmlMode::Only,
-                    HtmlShapeCharset::Utf8,
-                    &subject,
-                    text,
-                    &params,
-                ),
+                ResolvedShape {
+                    family: HtmlFamily::Phishing,
+                    mode: HtmlMode::Only,
+                    charset: HtmlShapeCharset::Utf8,
+                },
             );
             continue;
         }
@@ -90,22 +89,57 @@ pub fn shape_overrides(
         let Some((family, mode, charset)) = resolve_org_mail(email, &shape) else {
             continue;
         };
-        let params = org_params(Some(&org.name), &org.domain);
-        overrides.insert(
+        resolved.insert(
             email.id.clone(),
-            dressed_shape(family, mode, charset, &subject, text, &params),
+            ResolvedShape {
+                family,
+                mode,
+                charset,
+            },
         );
     }
     for email in personal_pick(world, scenario, enabled) {
+        resolved.insert(
+            email.id.clone(),
+            ResolvedShape {
+                family: HtmlFamily::Personal,
+                mode: HtmlMode::Alternative,
+                charset: HtmlShapeCharset::Utf8,
+            },
+        );
+    }
+    resolved
+}
+
+/// The D1 per-mail shape map: email id -> BodyShape override for every
+/// mail the config dresses.
+pub fn shape_overrides(
+    world: &World,
+    bodies: &BTreeMap<String, FrozenBody>,
+) -> BTreeMap<String, BodyShape> {
+    let subjects = subject_plan(world, bodies);
+    let composed = composed_bodies(bodies);
+    let mut overrides = BTreeMap::new();
+    for (email_id, resolved) in resolved_shapes(world) {
+        let Some(email) = world.emails.iter().find(|email| email.id == email_id) else {
+            continue;
+        };
+        let params = match resolved.family {
+            HtmlFamily::Phishing => org_params(None, sender_domain(&email.sender.address)),
+            HtmlFamily::Personal => org_params(None, ""),
+            _ => {
+                let org = org_of(world, email).expect("resolved org mail has its org");
+                org_params(Some(&org.name), &org.domain)
+            }
+        };
         let subject = planned_subject(&subjects, email);
         let text = composed.get(&email.id).map(String::as_str).unwrap_or("");
-        let params = org_params(None, "");
         overrides.insert(
             email.id.clone(),
             dressed_shape(
-                HtmlFamily::Personal,
-                HtmlMode::Alternative,
-                HtmlShapeCharset::Utf8,
+                resolved.family,
+                resolved.mode,
+                resolved.charset,
                 &subject,
                 text,
                 &params,

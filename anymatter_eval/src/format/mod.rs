@@ -50,7 +50,7 @@ pub use mbox_io::{
 pub use message::{fold_header, Address, Message, MultipartSubtype, Part};
 pub use received::{receiver_hosts, sender_zone, trace_for, ReceiverHosts, TraceLayer};
 pub use roundtrip::{validate, validate_mbox_roundtrip, validate_structure, RoundtripFailure};
-pub use selection::shape_overrides;
+pub use selection::{resolved_shapes, shape_overrides, ResolvedShape};
 pub use threading::{
     message_id_for, message_id_from_parts, sender_domain, strip_reply_prefix, subject_plan,
     ThreadMap,

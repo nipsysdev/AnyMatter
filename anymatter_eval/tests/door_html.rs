@@ -12,7 +12,7 @@ use anymatter_eval::format::{
 };
 use anymatter_eval::parse_world;
 use anymatter_eval::realify::Severity;
-use anymatter_eval::render::{render, RenderOptions};
+use anymatter_eval::render::{door_gate, render, RenderError, RenderOptions};
 use anymatter_eval::schema::{
     HtmlFamily, HtmlMode, HtmlShape, HtmlShapeCharset, TypedValue, ValueAt, ValueRef, ValueTable,
     World,
@@ -120,6 +120,29 @@ fn rendered_corpus(world: &World, bodies: &BTreeMap<String, FrozenBody>) -> Emit
     .expect("fixture corpus emits")
 }
 
+fn write_bodies_dir(dir: &std::path::Path, bodies: &BTreeMap<String, FrozenBody>) {
+    let bodies_dir = dir.join("bodies");
+    std::fs::create_dir_all(&bodies_dir).expect("bodies dir");
+    for (id, body) in bodies {
+        let envelope = match body.signature.as_deref() {
+            Some(signature) => serde_json::json!({
+                "subject": body.subject,
+                "body": body.body,
+                "signature": signature,
+            }),
+            None => serde_json::json!({
+                "subject": body.subject,
+                "body": body.body,
+            }),
+        };
+        std::fs::write(
+            bodies_dir.join(format!("{id}.json")),
+            serde_json::to_string(&envelope).expect("body serializes"),
+        )
+        .expect("body written");
+    }
+}
+
 fn html_only_count(corpus: &EmittedCorpus) -> usize {
     corpus
         .messages
@@ -139,29 +162,10 @@ fn html_only_count(corpus: &EmittedCorpus) -> usize {
 fn fixture_world_renders_cleanly() {
     let world = fixture_world();
     let dir = std::env::temp_dir().join(format!("anymatter-door-fixture-{}", std::process::id()));
-    let bodies_dir = dir.join("bodies");
-    std::fs::create_dir_all(&bodies_dir).expect("bodies dir");
-    for (id, body) in fixture_bodies(&world) {
-        let envelope = match body.signature.as_deref() {
-            Some(signature) => serde_json::json!({
-                "subject": body.subject,
-                "body": body.body,
-                "signature": signature,
-            }),
-            None => serde_json::json!({
-                "subject": body.subject,
-                "body": body.body,
-            }),
-        };
-        std::fs::write(
-            bodies_dir.join(format!("{id}.json")),
-            serde_json::to_string(&envelope).expect("body serializes"),
-        )
-        .expect("body written");
-    }
+    write_bodies_dir(&dir, &fixture_bodies(&world));
     let report = render(
         &world,
-        &bodies_dir,
+        &dir.join("bodies"),
         &dir,
         &RenderOptions {
             severity: Severity::None,
@@ -204,13 +208,10 @@ fn every_fact_survives_the_conversion() {
     assert_eq!(door_check(&world, &corpus), Vec::<DoorFailure>::new());
 }
 
-/// The door bites: a mail whose fact is buried where no text node
-/// carries it — an HTML comment, a data attribute — loses the fact in
-/// the converted text, and the failure names the mail and the fact.
-#[test]
-fn buried_fact_fails_the_door() {
-    let world = fixture_world();
-    let bodies = fixture_bodies(&world);
+/// The hand-assembled buried corpus: the composed fact sits only in
+/// an HTML comment and a data attribute, so no text node carries it.
+fn buried_corpus(world: &World) -> EmittedCorpus {
+    let bodies = fixture_bodies(world);
     let composed = bodies.get("E011").expect("E011 body").body.clone();
     let html = "<html><body>\
 <p>Account statement for your Meridian account.</p>\
@@ -227,7 +228,7 @@ fn buried_fact_fails_the_door() {
         charset: "utf-8".to_string(),
         encoding: TransferEncoding::QuotedPrintable,
     });
-    let corpus = EmittedCorpus {
+    EmittedCorpus {
         messages: vec![EmittedMessage {
             email_id: "E011".to_string(),
             subject: "Account statement March".to_string(),
@@ -244,7 +245,16 @@ fn buried_fact_fails_the_door() {
         }],
         mbox: Vec::new(),
         sent_mbox: Vec::new(),
-    };
+    }
+}
+
+/// The door bites: a mail whose fact is buried where no text node
+/// carries it — an HTML comment, a data attribute — loses the fact in
+/// the converted text, and the failure names the mail and the fact.
+#[test]
+fn buried_fact_fails_the_door() {
+    let world = fixture_world();
+    let corpus = buried_corpus(&world);
 
     let failures = door_check(&world, &corpus);
     assert_eq!(failures.len(), 1, "exactly the buried fact fails");
@@ -257,4 +267,31 @@ fn buried_fact_fails_the_door() {
         message.contains("E011") && message.contains("1240.5"),
         "failure names mail and fact: {message}"
     );
+}
+
+/// The gate blocks the freeze: the same buried corpus handed to the
+/// render gate comes back as the door error naming mail and fact.
+#[test]
+fn render_gate_blocks_a_buried_corpus() {
+    let world = fixture_world();
+    let corpus = buried_corpus(&world);
+    let err = door_gate(&world, &corpus).expect_err("a buried fact must block the freeze");
+    let RenderError::Door(detail) = err else {
+        panic!("expected the door error, got: {err}");
+    };
+    assert!(detail.contains("E011"), "failure names the mail: {detail}");
+    assert!(
+        detail.contains("1240.5"),
+        "failure names the lost value: {detail}"
+    );
+}
+
+/// The gate passes the healthy rendered fixture: every fact the
+/// composed texts carry survives the conversion of the full corpus.
+#[test]
+fn render_gate_passes_the_healthy_fixture() {
+    let world = fixture_world();
+    let bodies = fixture_bodies(&world);
+    let corpus = rendered_corpus(&world, &bodies);
+    door_gate(&world, &corpus).expect("the healthy fixture passes the gate");
 }
