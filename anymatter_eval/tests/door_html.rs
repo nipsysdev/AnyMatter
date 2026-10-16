@@ -295,3 +295,41 @@ fn render_gate_passes_the_healthy_fixture() {
     let corpus = rendered_corpus(&world, &bodies);
     door_gate(&world, &corpus).expect("the healthy fixture passes the gate");
 }
+
+/// The committed frozen corpus holds the door on every future change:
+/// the direct emit's corpus passes the check explicitly, and the
+/// freeze render (realified, moderate) gates on the door inside
+/// render(), so CI re-runs the door over the shipped corpus on every
+/// suite run.
+#[test]
+fn door_holds_on_the_committed_frozen_corpus() {
+    let world = parse_world(include_str!("../scenarios/northlight-machine/world.yaml"))
+        .expect("frozen world parses");
+    let scenario =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/northlight-machine");
+    let bodies = emit::load_bodies_dir(&scenario.join("bodies")).expect("frozen bodies load");
+    let overrides = shape_overrides(&world, &bodies);
+    let corpus = emit(&EmissionInputs {
+        world: &world,
+        bodies,
+        envelope_senders: BTreeMap::new(),
+        shape_overrides: overrides,
+    })
+    .expect("frozen corpus emits");
+    assert_eq!(
+        door_check(&world, &corpus),
+        Vec::<DoorFailure>::new(),
+        "every fact the frozen composed texts carry survives the conversion"
+    );
+
+    let dir = std::env::temp_dir().join(format!("anymatter-door-frozen-{}", std::process::id()));
+    let report = render(
+        &world,
+        &scenario.join("bodies"),
+        &dir,
+        &RenderOptions::default(),
+    )
+    .expect("the frozen corpus freezes: the door gate passed inside render");
+    assert_eq!(report.email_count, 175);
+    std::fs::remove_dir_all(&dir).ok();
+}

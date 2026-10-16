@@ -1055,30 +1055,45 @@ cast:
     addresses:
     - info@northlightstudio.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O02
     name: Halcyon Café
     domain: halcyoncafe.example
     addresses:
     - info@halcyoncafe.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O03
     name: Fondation Rivière
     domain: fondationriviere.example
     addresses:
     - info@fondationriviere.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O04
     name: Kestrel Robotics
     domain: kestrelrobotics.example
     addresses:
     - info@kestrelrobotics.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O05
     name: Lumen Health
     domain: lumenhealth.example
     addresses:
     - info@lumenhealth.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O06
     name: Meridian Bank
     domain: meridianbank.example
@@ -1091,6 +1106,9 @@ cast:
     - notices2@meridianbank.example
     - notices3@meridianbank.example
     aliases: []
+    html_shape:
+      family: ops
+      mode: only
   - id: O07
     name: Ledgerly
     domain: ledgerly.example
@@ -1103,6 +1121,9 @@ cast:
     - push@noreply.ledgerly.example
     - billing@ledgerly.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: alternative
   - id: O08
     name: Northbeam
     domain: northbeam.example
@@ -1113,12 +1134,18 @@ cast:
     - review@noreply.northbeam.example
     - ci_activity@noreply.northbeam.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O09
     name: Atelier Presse
     domain: atelierpresse.example
     addresses:
     - info@atelierpresse.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O10
     name: Fieldnotes Weekly
     domain: fieldnotesweekly.example
@@ -1126,6 +1153,9 @@ cast:
     - news@fieldnotesweekly.example
     - bureau@fieldnotesweekly.example
     aliases: []
+    html_shape:
+      family: newsletter
+      mode: alternative
   - id: O11
     name: École de Design de Montréal
     domain: edsmtl.example
@@ -1153,6 +1183,10 @@ cast:
     addresses:
     - notifications@wise.example
     aliases: []
+    html_shape:
+      family: ops
+      mode: only
+      charset: windows-1252
 personas:
 - id: PER01
   facts:

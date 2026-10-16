@@ -480,11 +480,48 @@ fn selection_is_deterministic() {
 }
 
 #[test]
-fn the_committed_frozen_world_yields_zero_overrides() {
+fn the_committed_frozen_world_yields_the_frozen_shape_census() {
     let world = frozen_world();
-    assert!(
-        overrides_for(&world).is_empty(),
-        "no org carries a shape yet, so emission stays byte-identical until the Phase-5 re-freeze"
+    let resolved = anymatter_eval::format::selection::resolved_shapes(&world);
+    let mut census: BTreeMap<String, usize> = BTreeMap::new();
+    let mut charsets: BTreeMap<String, usize> = BTreeMap::new();
+    for shape in resolved.values() {
+        let mode = match shape.mode {
+            anymatter_eval::schema::HtmlMode::Alternative => "alt",
+            anymatter_eval::schema::HtmlMode::Only => "html-only",
+        };
+        *census
+            .entry(format!("{:?}/{mode}", shape.family).to_lowercase())
+            .or_default() += 1;
+        let charset = match shape.charset {
+            anymatter_eval::schema::HtmlShapeCharset::Utf8 => "utf-8",
+            anymatter_eval::schema::HtmlShapeCharset::Windows1252 => "windows-1252",
+        };
+        *charsets.entry(charset.to_string()).or_default() += 1;
+    }
+    let mut expected: BTreeMap<String, usize> = BTreeMap::new();
+    for (key, count) in [
+        ("newsletter/alt", 12),
+        ("ops/html-only", 10),
+        ("otp/html-only", 4),
+        ("personal/alt", 5),
+        ("phishing/html-only", 2),
+        ("receipt/alt", 4),
+        ("receipt/html-only", 1),
+    ] {
+        expected.insert(key.to_string(), count);
+    }
+    assert_eq!(
+        census, expected,
+        "the frozen world's dressed-mail census is pinned; a change here means emission drifted"
+    );
+    assert_eq!(resolved.len(), 38, "137 of the 175 frozen mails stay plain");
+    let mut expected_charsets: BTreeMap<String, usize> = BTreeMap::new();
+    expected_charsets.insert("utf-8".to_string(), 36);
+    expected_charsets.insert("windows-1252".to_string(), 2);
+    assert_eq!(
+        charsets, expected_charsets,
+        "the two legacy-charset mails are pinned"
     );
 }
 
