@@ -1,6 +1,7 @@
 pub mod cast;
 pub mod coverage;
 pub mod emails;
+pub mod html;
 pub mod matters;
 pub mod meta;
 pub mod personas;
@@ -16,6 +17,7 @@ pub use emails::{
     Attachment, CalendarMethod, DsnFacts, Email, EmailClass, Evidence, Flags, Language, OtpFormat,
     OtpPlacement, OtpShape, Participant, StyleSlot, TypedValue, ValueAt, ValueRef, ValueTable,
 };
+pub use html::{HtmlFamily, HtmlMode, HtmlShape, HtmlShapeCharset};
 pub use matters::{EvidenceProfile, Matter, MatterEmail};
 pub use meta::{Calibration, Meta, PerClassFloor, Range, Span};
 pub use personas::{Persona, Relationship};

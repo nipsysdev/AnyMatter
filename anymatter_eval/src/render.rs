@@ -94,11 +94,15 @@ pub fn render(
     })?;
     let bodies = emit::load_bodies_dir(bodies_dir).map_err(RenderError::Bodies)?;
     let realified = degrade(world, &bodies, options.severity);
+    // The per-mail HTML shapes dress the REALIFIED text: the
+    // alternative's plain part and the html's embedded text must be
+    // the same bytes the wire carries.
+    let shape_overrides = crate::format::selection::shape_overrides(world, &realified);
     let corpus = emit::emit(&EmissionInputs {
         world,
         bodies: realified,
         envelope_senders: BTreeMap::new(),
-        shape_overrides: BTreeMap::new(),
+        shape_overrides,
     })?;
     if let Err(failures) = roundtrip::validate(world, &corpus.messages) {
         let detail = failures

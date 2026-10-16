@@ -60,6 +60,7 @@ fn org(id: &str, name: &str, domain: &str, addresses: &[&str]) -> Organization {
         addresses: addresses.iter().map(|a| a.to_string()).collect(),
         aliases: vec![],
         zone: None,
+        html_shape: None,
     }
 }
 

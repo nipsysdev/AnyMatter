@@ -97,6 +97,41 @@ fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
     local.iter().map(|l| format!("{l}@{domain}")).collect()
 }
 
+/// The per-sender HTML dressing config (story #151 D1), minted from
+/// the roster kind: bank/fintech notifications render ops-flat,
+/// receipt desks (saas/client/vendor) split alternative/only per org
+/// by stable hash, newsletter orgs dress their digests. The
+/// windows-1252 band lands on one in four ops orgs. Shapes mint no
+/// fill slots — pure structure, and the D1 map's plain families
+/// (list/school/signage and every person-only sender) stay
+/// unconfigured.
+fn html_shape_for(kind: &str, scenario: &str, domain: &str) -> Option<HtmlShape> {
+    let band = |salt: &str| crate::generate::stable_hash(&[salt, scenario, domain]);
+    let (family, mode) = match kind {
+        "bank" | "fintech" => (HtmlFamily::Ops, HtmlMode::Only),
+        "saas" | "client" | "vendor" => {
+            let mode = if band("receipt-two-format") % 3 == 0 {
+                HtmlMode::Alternative
+            } else {
+                HtmlMode::Only
+            };
+            (HtmlFamily::Receipt, mode)
+        }
+        "newsletter" => (HtmlFamily::Newsletter, HtmlMode::Alternative),
+        _ => return None,
+    };
+    let charset = if family == HtmlFamily::Ops && band("html-charset-1252") % 4 == 0 {
+        HtmlShapeCharset::Windows1252
+    } else {
+        HtmlShapeCharset::Utf8
+    };
+    Some(HtmlShape {
+        family,
+        mode,
+        charset,
+    })
+}
+
 fn person_address(
     person: &PersonHint,
     org_id: Option<&str>,
@@ -154,6 +189,7 @@ pub(super) fn expand_cast(
             addresses,
             aliases: Vec::new(),
             zone: None,
+            html_shape: html_shape_for(&org.kind, &world.meta.scenario_id, &org.domain),
         });
         org_ids.insert(org.name.clone(), id);
     }

@@ -94,7 +94,9 @@ pub fn validate(
         // html that is not world truth); everything else keeps the
         // text-part equality contract.
         if let Some(html) = match &message.shape {
-            BodyShape::HtmlOnly { html } | BodyShape::HtmlAlternative { html } => Some(html),
+            BodyShape::HtmlOnly { html, .. } | BodyShape::HtmlAlternative { html, .. } => {
+                Some(html)
+            }
             _ => None,
         } {
             match parsed.body_html(0) {

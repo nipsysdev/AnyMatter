@@ -1055,30 +1055,45 @@ cast:
     addresses:
     - info@northlightstudio.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O02
     name: '{{k:org_name-2}}'
     domain: halcyoncafe.example
     addresses:
     - info@halcyoncafe.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O03
     name: '{{k:org_name-3}}'
     domain: fondationriviere.example
     addresses:
     - info@fondationriviere.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O04
     name: '{{k:org_name-4}}'
     domain: kestrelrobotics.example
     addresses:
     - info@kestrelrobotics.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O05
     name: '{{k:org_name-5}}'
     domain: lumenhealth.example
     addresses:
     - info@lumenhealth.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O06
     name: '{{k:org_name-6}}'
     domain: meridianbank.example
@@ -1093,6 +1108,9 @@ cast:
     - notices4@meridianbank.example
     - notices5@meridianbank.example
     aliases: []
+    html_shape:
+      family: ops
+      mode: only
   - id: O07
     name: '{{k:org_name-7}}'
     domain: ledgerly.example
@@ -1105,6 +1123,9 @@ cast:
     - push@noreply.ledgerly.example
     - billing@ledgerly.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: alternative
   - id: O08
     name: '{{k:org_name-8}}'
     domain: northbeam.example
@@ -1115,12 +1136,18 @@ cast:
     - review@noreply.northbeam.example
     - ci_activity@noreply.northbeam.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O09
     name: '{{k:org_name-9}}'
     domain: atelierpresse.example
     addresses:
     - info@atelierpresse.example
     aliases: []
+    html_shape:
+      family: receipt
+      mode: only
   - id: O10
     name: '{{k:org_name-10}}'
     domain: fieldnotesweekly.example
@@ -1128,6 +1155,9 @@ cast:
     - news@fieldnotesweekly.example
     - bureau@fieldnotesweekly.example
     aliases: []
+    html_shape:
+      family: newsletter
+      mode: alternative
   - id: O11
     name: '{{k:org_name-11}}'
     domain: edsmtl.example
@@ -1155,6 +1185,10 @@ cast:
     addresses:
     - notifications@wise.example
     aliases: []
+    html_shape:
+      family: ops
+      mode: only
+      charset: windows-1252
 personas:
 - id: PER01
   facts:

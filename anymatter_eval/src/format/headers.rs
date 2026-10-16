@@ -5,7 +5,7 @@
 //! tests/format_headers.rs.
 
 use crate::generate::stable_hash;
-use crate::schema::{CalendarMethod, DsnFacts, Email, EmailClass, World};
+use crate::schema::{CalendarMethod, DsnFacts, Email, EmailClass, HtmlShapeCharset, World};
 use std::collections::BTreeSet;
 
 /// Fictional ESP names an envelope split can pick from.
@@ -51,10 +51,12 @@ pub enum BodyShape {
     /// text and an authored HTML rendering.
     HtmlAlternative {
         html: String,
+        charset: HtmlShapeCharset,
     },
     /// A single text/html part, no multipart.
     HtmlOnly {
         html: String,
+        charset: HtmlShapeCharset,
     },
 }
 

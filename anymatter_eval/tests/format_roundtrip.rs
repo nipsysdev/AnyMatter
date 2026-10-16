@@ -800,6 +800,7 @@ fn emit_with_shape(shape: BodyShape) -> format::EmittedCorpus {
 fn html_alternative_round_trips_text_and_html() {
     let corpus = emit_with_shape(BodyShape::HtmlAlternative {
         html: HTML_SOURCE.to_string(),
+        charset: anymatter_eval::schema::HtmlShapeCharset::Utf8,
     });
     let world = minimal_world();
     validate(&world, &corpus.messages).expect("html shapes round-trip");
@@ -832,6 +833,7 @@ fn html_alternative_round_trips_text_and_html() {
 fn html_only_message_round_trips_byte_exact() {
     let corpus = emit_with_shape(BodyShape::HtmlOnly {
         html: HTML_SOURCE.to_string(),
+        charset: anymatter_eval::schema::HtmlShapeCharset::Utf8,
     });
     let world = minimal_world();
     validate(&world, &corpus.messages).expect("html-only round-trips");
@@ -958,6 +960,7 @@ fn nested_html_alternative_inside_related_uses_distinct_boundary() {
 fn html_shape_render_is_byte_deterministic() {
     let shape = BodyShape::HtmlAlternative {
         html: HTML_SOURCE.to_string(),
+        charset: anymatter_eval::schema::HtmlShapeCharset::Utf8,
     };
     let world = minimal_world();
     let mut overrides = BTreeMap::new();

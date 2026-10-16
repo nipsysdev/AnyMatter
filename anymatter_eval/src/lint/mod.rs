@@ -2,6 +2,7 @@ pub mod calibration;
 pub mod cast;
 pub mod coverage;
 pub mod evidence;
+pub mod html;
 pub mod ids;
 pub mod matters;
 pub mod meta_checks;
@@ -123,6 +124,7 @@ pub fn run(world: &World) -> Vec<Finding> {
     findings.extend(calibration::check(&ctx));
     findings.extend(coverage::check(&ctx));
     findings.extend(meta_checks::check(&ctx));
+    findings.extend(html::check(&ctx));
     findings
 }
 

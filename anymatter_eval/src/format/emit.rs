@@ -15,9 +15,10 @@ use super::ical;
 use super::mbox_io::{write_mboxrd, MboxEntry};
 use super::message::{Address, Message, MultipartSubtype, Part};
 use super::threading::{message_id_for, sender_domain, subject_plan, ThreadMap};
+use crate::format::html::encode_windows_1252;
 use crate::generate::compile::mint_otp;
 use crate::generate::validate::otp_code_present;
-use crate::schema::{CalendarMethod, Email, Participant, World};
+use crate::schema::{CalendarMethod, Email, HtmlShapeCharset, Participant, World};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -342,14 +343,30 @@ fn build_part(
         body: composed.to_string(),
         encoding: transfer,
     };
-    // The one HTML construction point: utf-8 charset, quoted-printable
-    // on the wire (the real-world HTML convention; only `=` needs
-    // escaping and long template lines soft-wrap). The no-trailing-LF
-    // contract trims the source's final newline at render time.
-    let html_part = |source: &str| Part::Html {
-        body: source.as_bytes().to_vec(),
-        charset: "utf-8".to_string(),
-        encoding: TransferEncoding::QuotedPrintable,
+    // The one HTML construction point: quoted-printable on the wire
+    // (the real-world HTML convention; only `=` needs escaping and
+    // long template lines soft-wrap). The requested charset encodes
+    // here; a source a charset cannot hold falls back to utf-8 bytes
+    // under the utf-8 label so decoding always returns the source.
+    // The no-trailing-LF contract trims the source's final newline at
+    // render time.
+    let html_part = |source: &str, requested: HtmlShapeCharset| {
+        let encoded = match requested {
+            HtmlShapeCharset::Windows1252 => encode_windows_1252(source),
+            HtmlShapeCharset::Utf8 => None,
+        };
+        match encoded {
+            Some(bytes) => Part::Html {
+                body: bytes,
+                charset: HtmlShapeCharset::Windows1252.mime_label().to_string(),
+                encoding: TransferEncoding::QuotedPrintable,
+            },
+            None => Part::Html {
+                body: source.as_bytes().to_vec(),
+                charset: HtmlShapeCharset::Utf8.mime_label().to_string(),
+                encoding: TransferEncoding::QuotedPrintable,
+            },
+        }
     };
     let attachment_parts = || {
         email
@@ -391,13 +408,13 @@ fn build_part(
                 parts,
             }
         }
-        BodyShape::HtmlAlternative { html } => Part::Multipart {
+        BodyShape::HtmlAlternative { html, charset } => Part::Multipart {
             subtype: MultipartSubtype::Alternative,
             report_type: None,
             boundary: boundary(scenario, &email.id, "alt"),
-            parts: vec![text(), html_part(html)],
+            parts: vec![text(), html_part(html, *charset)],
         },
-        BodyShape::HtmlOnly { html } => html_part(html),
+        BodyShape::HtmlOnly { html, charset } => html_part(html, *charset),
         BodyShape::DsnReport { wrapped } => {
             let mta_domain = sender_domain(&email.sender.address).to_string();
             let wrapped_email = world

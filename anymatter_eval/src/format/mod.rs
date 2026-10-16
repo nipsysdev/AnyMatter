@@ -8,9 +8,10 @@
 //! and MIME part tree), `threading` (identity + References truth),
 //! then `headers` (the per-type header matrix), `received` (the
 //! receiver trace layer), `ical` (text/calendar), `html` (the
-//! deterministic per-family HTML dressing step), `mbox_io`
-//! (container), `emit` (world -> corpus), and last `roundtrip`
-//! (mail-parser validation).
+//! deterministic per-family HTML dressing step), `selection` (the
+//! per-mail HTML shape resolution over the world's per-org config),
+//! `mbox_io` (container), `emit` (world -> corpus), and last
+//! `roundtrip` (mail-parser validation).
 
 pub mod dates;
 pub mod emit;
@@ -22,6 +23,7 @@ pub mod mbox_io;
 pub mod message;
 pub mod received;
 pub mod roundtrip;
+pub mod selection;
 pub mod threading;
 
 pub use crate::generate::compile::mint_otp;
@@ -48,6 +50,7 @@ pub use mbox_io::{
 pub use message::{fold_header, Address, Message, MultipartSubtype, Part};
 pub use received::{receiver_hosts, sender_zone, trace_for, ReceiverHosts, TraceLayer};
 pub use roundtrip::{validate, validate_mbox_roundtrip, validate_structure, RoundtripFailure};
+pub use selection::shape_overrides;
 pub use threading::{
     message_id_for, message_id_from_parts, sender_domain, strip_reply_prefix, subject_plan,
     ThreadMap,

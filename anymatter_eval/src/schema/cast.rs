@@ -1,3 +1,4 @@
+use super::html::HtmlShape;
 use super::ZoneId;
 
 #[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -42,6 +43,11 @@ pub struct Organization {
     /// Absent = the dense local default (America/Montreal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<ZoneId>,
+    /// Per-sender HTML dressing config (story #151 D1): the family and
+    /// shape this org's machine mail renders as at emission. Absent =
+    /// the org's mail stays plain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html_shape: Option<HtmlShape>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
