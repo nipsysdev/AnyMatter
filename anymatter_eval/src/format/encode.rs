@@ -73,13 +73,25 @@ pub fn choose_transfer(scenario_id: &str, email_id: &str, body: &str) -> Transfe
 }
 
 pub fn encode_body(body: &str, encoding: TransferEncoding) -> String {
+    encode_body_bytes(body.as_bytes(), encoding)
+}
+
+/// Byte-level form of [`encode_body`]: text/html parts may carry
+/// non-UTF-8 charsets (windows-1252), whose bytes are not a valid
+/// Rust `str` at any stage.
+pub fn encode_body_bytes(bytes: &[u8], encoding: TransferEncoding) -> String {
     match encoding {
         TransferEncoding::SevenBit => {
-            debug_assert!(is_seven_bit_safe(body), "7bit-chosen body is not 7bit-safe");
-            body.to_string()
+            debug_assert!(
+                bytes
+                    .iter()
+                    .all(|&b| matches!(b, b'\n' | b'\t' | 0x20..=0x7e)),
+                "7bit-chosen body is not 7bit-safe"
+            );
+            String::from_utf8_lossy(bytes).into_owned()
         }
-        TransferEncoding::QuotedPrintable => quoted_printable(body),
-        TransferEncoding::Base64 => base64_wrap(body.as_bytes()),
+        TransferEncoding::QuotedPrintable => quoted_printable_bytes(bytes),
+        TransferEncoding::Base64 => base64_wrap(bytes),
     }
 }
 
@@ -168,9 +180,15 @@ fn encode_words_q(text: &str) -> String {
 /// `=\n` soft breaks, trailing WSP before a (hard or soft) break
 /// always encoded so no transport can eat it.
 pub fn quoted_printable(body: &str) -> String {
+    quoted_printable_bytes(body.as_bytes())
+}
+
+/// The byte-level quoted-printable encoder behind [`quoted_printable`]:
+/// non-UTF-8 charsets (windows-1252) encode their raw bytes.
+pub fn quoted_printable_bytes(bytes: &[u8]) -> String {
     let mut out = String::new();
     let mut first = true;
-    for line in body.split('\n') {
+    for line in bytes.split(|&b| b == b'\n') {
         if !first {
             out.push('\n');
         }
@@ -180,11 +198,11 @@ pub fn quoted_printable(body: &str) -> String {
     out
 }
 
-fn encode_qp_line(line: &str, out: &mut String) {
+fn encode_qp_line(line: &[u8], out: &mut String) {
     // 75 content chars + the trailing '=' of a soft break = 76 per line.
     let mut col = 0usize;
     let mut pending_ws: Vec<u8> = Vec::new();
-    for &byte in line.as_bytes() {
+    for &byte in line {
         if byte == b' ' || byte == b'\t' {
             pending_ws.push(byte);
             continue;

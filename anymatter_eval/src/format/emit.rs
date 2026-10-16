@@ -347,7 +347,7 @@ fn build_part(
     // escaping and long template lines soft-wrap). The no-trailing-LF
     // contract trims the source's final newline at render time.
     let html_part = |source: &str| Part::Html {
-        body: source.to_string(),
+        body: source.as_bytes().to_vec(),
         charset: "utf-8".to_string(),
         encoding: TransferEncoding::QuotedPrintable,
     };

@@ -870,7 +870,7 @@ fn related_html_with_inline_attachment_round_trips() {
         boundary: boundary("html-probe", "R1", "related"),
         parts: vec![
             Part::Html {
-                body: html.to_string(),
+                body: html.as_bytes().to_vec(),
                 charset: "utf-8".to_string(),
                 encoding: TransferEncoding::QuotedPrintable,
             },
@@ -930,7 +930,7 @@ fn nested_html_alternative_inside_related_uses_distinct_boundary() {
                         encoding: TransferEncoding::SevenBit,
                     },
                     Part::Html {
-                        body: html.to_string(),
+                        body: html.as_bytes().to_vec(),
                         charset: "utf-8".to_string(),
                         encoding: TransferEncoding::QuotedPrintable,
                     },

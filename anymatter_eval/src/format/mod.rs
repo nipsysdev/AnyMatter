@@ -7,7 +7,8 @@
 //! instant->header conversion point), `message` (the explicit builder
 //! and MIME part tree), `threading` (identity + References truth),
 //! then `headers` (the per-type header matrix), `received` (the
-//! receiver trace layer), `ical` (text/calendar), `mbox_io`
+//! receiver trace layer), `ical` (text/calendar), `html` (the
+//! deterministic per-family HTML dressing step), `mbox_io`
 //! (container), `emit` (world -> corpus), and last `roundtrip`
 //! (mail-parser validation).
 
@@ -15,6 +16,7 @@ pub mod dates;
 pub mod emit;
 pub mod encode;
 pub mod headers;
+pub mod html;
 pub mod ical;
 pub mod mbox_io;
 pub mod message;
@@ -37,6 +39,7 @@ pub use headers::{
     attachment_payload, boundary, delivery_status_body, esp_envelope, esp_pick, is_dsn,
     is_esp_mail, is_ooo, pick_wrapped, plan_for, BodyShape, Envelope, MailPlan, SubjectRule,
 };
+pub use html::{encode_windows_1252, render as render_html, HtmlCharset, HtmlFamily, OrgParams};
 pub use ical::{method_word, render as render_ical};
 pub use mbox_io::{
     escape_from_lines, from_line, read_mboxrd, unescape_from_line, write_mboxrd, MboxEntry,

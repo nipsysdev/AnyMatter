@@ -6,8 +6,8 @@
 
 use super::dates;
 use super::encode::{
-    encode_body, encode_words, is_seven_bit_safe, needs_word_encoding, TransferEncoding,
-    HARD_LINE_LIMIT, SOFT_LINE_LIMIT,
+    encode_body, encode_body_bytes, encode_words, is_seven_bit_safe, needs_word_encoding,
+    TransferEncoding, HARD_LINE_LIMIT, SOFT_LINE_LIMIT,
 };
 use crate::schema::ZoneId;
 use chrono::{DateTime, Utc};
@@ -63,8 +63,11 @@ pub enum Part {
         body: String,
         encoding: TransferEncoding,
     },
+    /// Raw bytes of the authored source: utf-8 for the common path,
+    /// windows-1252 when the mail renders through that charset. A
+    /// `String` field cannot hold non-UTF-8 charsets.
     Html {
-        body: String,
+        body: Vec<u8>,
         charset: String,
         encoding: TransferEncoding,
     },
@@ -321,7 +324,7 @@ fn render_part(part: &Part, root: bool) -> String {
                     encoding.header_value().to_string(),
                 ),
             ],
-            encode_body(trim_trailing_lf(body), *encoding),
+            encode_body_bytes(trim_trailing_lf_bytes(body), *encoding),
         ),
         Part::Calendar { body, .. } => {
             // A non-ASCII calendar body under implicit 7bit is invalid
@@ -440,6 +443,14 @@ fn calendar_encoding(body: &str) -> TransferEncoding {
 
 fn trim_trailing_lf(text: &str) -> &str {
     text.trim_end_matches('\n')
+}
+
+fn trim_trailing_lf_bytes(bytes: &[u8]) -> &[u8] {
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == b'\n' {
+        end -= 1;
+    }
+    &bytes[..end]
 }
 
 impl Address {
