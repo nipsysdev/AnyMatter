@@ -18,6 +18,7 @@ mod answers;
 mod tables;
 
 pub use answers::answer_json;
+pub(crate) use tables::{body_mention_rows, resolved_value, text_names_entity};
 pub use tables::{given_name_of, DDL};
 
 use crate::lookup::LookupError;

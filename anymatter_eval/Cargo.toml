@@ -6,6 +6,7 @@ description = "Synthetic email dataset generator and evaluation harness for AnyM
 license = "AGPL-3.0-only"
 
 [dependencies]
+anymatter_body = { path = "../anymatter_body" }
 anymatter_door = { path = "../anymatter_door" }
 chrono = { version = "0.4", features = ["serde"] }
 mail-parser = "=0.11.8"

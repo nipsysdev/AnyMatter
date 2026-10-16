@@ -8,7 +8,7 @@
 //! nothing.
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum FramingError {
+pub enum FramingError {
     NoNewline,
     NotANumber,
     Truncated { claimed: usize, available: usize },
@@ -55,7 +55,7 @@ fn parse_length(line: &[u8]) -> Option<usize> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
-pub(crate) fn split(bytes: &[u8]) -> Result<&[u8], FramingError> {
+pub fn split(bytes: &[u8]) -> Result<&[u8], FramingError> {
     let line_end = bytes
         .iter()
         .position(|&b| b == b'\n')
@@ -69,8 +69,7 @@ pub(crate) fn split(bytes: &[u8]) -> Result<&[u8], FramingError> {
     Ok(&bytes[message_start..message_start + claimed])
 }
 
-#[cfg(test)]
-pub(crate) fn build_emlx(message: &[u8], plist: &[u8]) -> Vec<u8> {
+pub fn build_emlx(message: &[u8], plist: &[u8]) -> Vec<u8> {
     let mut file = Vec::with_capacity(message.len() + plist.len() + 8);
     file.extend_from_slice(format!("{}\n", message.len()).as_bytes());
     file.extend_from_slice(message);

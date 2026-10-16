@@ -19,6 +19,10 @@ name = "anymatter_lib"
 # Sidecar front-door core (claim / adopt-or-spawn, health probes, group
 # teardown) shared with the eval tooling; no Tauri dependency.
 anymatter_door = { path = "../anymatter_door" }
+# Message-body extraction (MIME parse, DOM quote cut, html2text,
+# reply strip) shared with the eval harness so both sides run one
+# HTML→text conversion; no Tauri dependency.
+anymatter_body = { path = "../anymatter_body" }
 # Naive-date parsing for typed answer-form values (ask/form.rs); std
 # only — no clock, no timezone.
 chrono = { version = "0.4", default-features = false, features = ["std"] }

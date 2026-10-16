@@ -1,0 +1,13 @@
+[package]
+name = "anymatter_body"
+version = "0.1.0"
+edition = "2021"
+description = "Shared message-body extraction: MIME parse, DOM quote cut, HTML-to-text conversion, reply stripping"
+license = "AGPL-3.0-only"
+
+[dependencies]
+# Exact pins mirrored from src-tauri/Cargo.toml — the app and the eval
+# harness must convert through byte-identical dependency versions.
+html2text = "=0.17.1"
+mail-parser = "=0.11.8"
+scraper = { version = "0.27.0", default-features = false }

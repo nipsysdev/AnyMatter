@@ -1,6 +1,7 @@
 pub mod census;
 pub mod client;
 pub mod discovery;
+pub mod doorcheck;
 pub mod expand;
 pub mod expected;
 pub mod format;

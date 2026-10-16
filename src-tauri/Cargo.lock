@@ -71,6 +71,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 name = "anymatter"
 version = "0.1.0"
 dependencies = [
+ "anymatter_body",
  "anymatter_door",
  "chrono",
  "fastembed",
@@ -105,6 +106,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "anymatter_body"
+version = "0.1.0"
+dependencies = [
+ "html2text",
+ "mail-parser",
+ "scraper",
 ]
 
 [[package]]

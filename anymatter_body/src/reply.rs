@@ -19,7 +19,7 @@ enum LineKind {
     Text,
 }
 
-pub(crate) fn strip_quoted(text: &str) -> String {
+pub fn strip_quoted(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n");
     let repaired = repair_wrapped_attributions(&normalized);
     let kinds = classify(&repaired);

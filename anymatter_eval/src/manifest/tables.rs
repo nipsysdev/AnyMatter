@@ -1,7 +1,9 @@
 use super::{ManifestError, ManifestMeta};
 use crate::generate::validate::bounded_hits;
 use crate::generate::ParticipantRole;
-use crate::schema::{Email, EmailClass, Participant, Person, TieBreakRule, World};
+use crate::schema::{
+    Email, EmailClass, Participant, Person, TieBreakRule, TypedValue, ValueRef, World,
+};
 use rusqlite::{params, Connection};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -436,13 +438,6 @@ fn insert_email_mentions(
         .filter(|person| person.trap)
         .map(|person| person.id.as_str())
         .collect();
-    let entity_ids: HashSet<&str> = world
-        .cast
-        .people
-        .iter()
-        .map(|person| person.id.as_str())
-        .chain(world.cast.organizations.iter().map(|org| org.id.as_str()))
-        .collect();
     let mut rows: Vec<(String, String, String)> = Vec::new();
     for email in &world.emails {
         let body = bodies
@@ -450,16 +445,7 @@ fn insert_email_mentions(
             .map(String::as_str)
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| ManifestError::MissingBody(email.id.clone()))?;
-        for mention in &email.mentions {
-            if !entity_ids.contains(mention.as_str()) {
-                return Err(ManifestError::Dangling {
-                    what: "entity",
-                    id: mention.clone(),
-                });
-            }
-            push_mention_row(&mut rows, &traps, &email.id, mention, "prose");
-        }
-        for (entity_id, surface) in region_scan_rows(world, email, body)? {
+        for (entity_id, surface) in body_mention_rows(world, email, body)? {
             push_mention_row(&mut rows, &traps, &email.id, entity_id, surface);
         }
         for directive in crate::generate::compile::alias_directives(world, email) {
@@ -520,6 +506,52 @@ const SIGN_OFF_REGION_LINES: usize = 4;
 /// team" carries those rows because the text says so. A surface hit
 /// on someone who is not a region candidate yields nothing — no row,
 /// no error.
+/// The entity surfaces the mail's body text names, as (entity_id,
+/// surface-kind) rows — the body-text half of [`insert_email_mentions`]
+/// (declared prose mentions plus the greeting/sign-off region hits).
+/// Header rows are not derived from body text and are the caller's
+/// business. Shared by the manifest write and the HTML door check so
+/// both sides enumerate facts with one vocabulary.
+pub(crate) fn body_mention_rows<'e>(
+    world: &World,
+    email: &'e Email,
+    body: &str,
+) -> Result<Vec<(&'e str, &'static str)>, ManifestError> {
+    let traps: HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .filter(|person| person.trap)
+        .map(|person| person.id.as_str())
+        .collect();
+    let entity_ids: HashSet<&str> = world
+        .cast
+        .people
+        .iter()
+        .map(|person| person.id.as_str())
+        .chain(world.cast.organizations.iter().map(|org| org.id.as_str()))
+        .collect();
+    let mut rows = Vec::new();
+    for mention in &email.mentions {
+        if !entity_ids.contains(mention.as_str()) {
+            return Err(ManifestError::Dangling {
+                what: "entity",
+                id: mention.clone(),
+            });
+        }
+        if !traps.contains(mention.as_str()) {
+            rows.push((mention.as_str(), "prose"));
+        }
+    }
+    rows.extend(region_scan_rows(world, email, body)?);
+    Ok(rows)
+}
+
+/// One mail's true name occurrences in its body text: 'prose' carries
+/// the world's `mentions` minus trap ids (the trap-host designation is
+/// a refusal probe, never a scored mention); 'greeting' and
+/// 'sign_off' are region scans over the frozen body text — see
+/// [`region_scan_rows`].
 fn region_scan_rows<'e>(
     world: &World,
     email: &'e Email,
@@ -554,7 +586,7 @@ fn push_region_hit<'e>(
     let Some(entity_id) = participant_entity(participant) else {
         return Ok(());
     };
-    if region_names_entity(world, region, entity_id)? {
+    if text_names_entity(world, region, entity_id)? {
         rows.push((entity_id, surface));
     }
     Ok(())
@@ -569,15 +601,20 @@ fn participant_entity(participant: &Participant) -> Option<&str> {
         .or(participant.organization.as_deref())
 }
 
-fn region_names_entity(
+/// Whether the text names the entity with any of its declared
+/// surfaces (case-insensitive, word-bounded) or its given-name form.
+/// The matcher behind the greeting/sign-off region scan; the HTML
+/// door check reuses it so both sides match facts with one
+/// vocabulary.
+pub(crate) fn text_names_entity(
     world: &World,
-    region: &str,
+    text: &str,
     entity_id: &str,
 ) -> Result<bool, ManifestError> {
     let surfaces = crate::generate::compile::entity_surfaces(world, entity_id, false);
     if surfaces
         .iter()
-        .any(|surface| bounded_hits(region, surface, true) > 0)
+        .any(|surface| bounded_hits(text, surface, true) > 0)
     {
         return Ok(true);
     }
@@ -593,7 +630,7 @@ fn region_names_entity(
         return Ok(false);
     };
     let from_given = !surfaces.iter().any(|surface| surface.as_str() == given)
-        && bounded_hits(region, given, false) > 0;
+        && bounded_hits(text, given, false) > 0;
     if from_given && is_role_account(world, person) {
         return Err(ManifestError::RoleAccountGivenName {
             entity: person.id.clone(),
@@ -701,12 +738,15 @@ fn insert_value_tables(
 /// derivation defect — refused, never silently dropped. Position-0
 /// statements (the opening email's baseline) carry no value_refs by
 /// the compile rule, so they correctly mint no rows.
-fn insert_fact_gold(
-    conn: &Connection,
-    world: &World,
-    thread_ids: &HashSet<&str>,
-) -> Result<(), ManifestError> {
-    let entries: HashMap<(&str, &str, usize), &crate::schema::TypedValue> = world
+/// The value-table entry a reference names: ISO dates, verbatim text,
+/// or numbers by (thread, key, position). A dangling reference is a
+/// derivation defect and fails loudly — the manifest write and the
+/// HTML door check share this resolution.
+pub(crate) fn resolved_value<'w>(
+    world: &'w World,
+    value_ref: &ValueRef,
+) -> Result<&'w TypedValue, ManifestError> {
+    let entries: HashMap<(&str, &str, usize), &TypedValue> = world
         .value_tables
         .iter()
         .flat_map(|table| {
@@ -718,6 +758,27 @@ fn insert_fact_gold(
             })
         })
         .collect();
+    entries
+        .get(&(
+            value_ref.thread.as_str(),
+            value_ref.key.as_str(),
+            value_ref.position,
+        ))
+        .copied()
+        .ok_or_else(|| ManifestError::Dangling {
+            what: "value table entry",
+            id: format!(
+                "{}/{}@{}",
+                value_ref.thread, value_ref.key, value_ref.position
+            ),
+        })
+}
+
+fn insert_fact_gold(
+    conn: &Connection,
+    world: &World,
+    thread_ids: &HashSet<&str>,
+) -> Result<(), ManifestError> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO fact_gold (email_id, thread_id, position, key, kind, value)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -730,19 +791,7 @@ fn insert_fact_gold(
                     id: value_ref.thread.clone(),
                 });
             }
-            let value = entries
-                .get(&(
-                    value_ref.thread.as_str(),
-                    value_ref.key.as_str(),
-                    value_ref.position,
-                ))
-                .ok_or_else(|| ManifestError::Dangling {
-                    what: "value table entry",
-                    id: format!(
-                        "{}/{}@{}",
-                        value_ref.thread, value_ref.key, value_ref.position
-                    ),
-                })?;
+            let value = resolved_value(world, value_ref)?;
             stmt.execute(params![
                 email.id,
                 value_ref.thread,
