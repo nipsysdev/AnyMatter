@@ -2,7 +2,7 @@
 //! markup. Text nodes escape the three markup-significant characters;
 //! attribute values additionally escape the double quote.
 
-pub(crate) fn escape_text(text: &str) -> String {
+pub(crate) fn html_escape_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -16,5 +16,5 @@ pub(crate) fn escape_text(text: &str) -> String {
 }
 
 pub(crate) fn escape_attr(text: &str) -> String {
-    escape_text(text).replace('"', "&quot;")
+    html_escape_text(text).replace('"', "&quot;")
 }

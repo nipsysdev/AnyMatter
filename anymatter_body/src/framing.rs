@@ -69,6 +69,8 @@ pub fn split(bytes: &[u8]) -> Result<&[u8], FramingError> {
     Ok(&bytes[message_start..message_start + claimed])
 }
 
+/// Assemble an `.emlx` file from message bytes and a plist trailer —
+/// a synthetic-fixture helper for tests, not a production API.
 pub fn build_emlx(message: &[u8], plist: &[u8]) -> Vec<u8> {
     let mut file = Vec::with_capacity(message.len() + plist.len() + 8);
     file.extend_from_slice(format!("{}\n", message.len()).as_bytes());

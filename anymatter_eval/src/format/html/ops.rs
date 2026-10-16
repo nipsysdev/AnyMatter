@@ -3,11 +3,12 @@
 //! meta charset, and a small sender footer. Authored lines map one to
 //! one onto paragraphs.
 
-use super::escape::escape_text;
-use super::{authored_blocks, OrgParams};
+use super::authored_blocks;
+use super::escape::html_escape_text;
+use super::OrgParams;
 
 pub(super) fn render(subject: &str, body: &str, org: &OrgParams, charset_label: &str) -> String {
-    let org_name = escape_text(&org.display_name);
+    let org_name = html_escape_text(&org.display_name);
     let mut out = String::with_capacity(4 * 1024);
     out.push_str("<!DOCTYPE html>\n<html>\n<head>\n");
     out.push_str(&format!(
@@ -15,14 +16,14 @@ pub(super) fn render(subject: &str, body: &str, org: &OrgParams, charset_label: 
     ));
     out.push_str(&format!(
         "<title>{}</title>\n</head>\n",
-        escape_text(subject)
+        html_escape_text(subject)
     ));
     out.push_str("<body style=\"margin:0;padding:0;background-color:#ffffff;\">\n");
     out.push_str("<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:24px 16px;color:#222222;font-size:14px;line-height:1.6;\">\n");
     for line in authored_blocks(body) {
         out.push_str(&format!(
             "<p style=\"margin:0 0 14px;\">{}</p>\n",
-            escape_text(line)
+            html_escape_text(line)
         ));
     }
     out.push_str(&format!(

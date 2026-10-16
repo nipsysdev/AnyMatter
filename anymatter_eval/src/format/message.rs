@@ -365,11 +365,14 @@ fn render_part(part: &Part, root: bool) -> String {
         } => leaf_part(
             root,
             vec![
-                ("Content-Type", format!("{mime}; name=\"{filename}\"")),
+                (
+                    "Content-Type",
+                    format!("{mime}; name={}", quoted_filename(filename)),
+                ),
                 ("Content-Transfer-Encoding", "base64".to_string()),
                 (
                     "Content-Disposition",
-                    format!("attachment; filename=\"{filename}\""),
+                    format!("attachment; filename={}", quoted_filename(filename)),
                 ),
             ],
             trim_trailing_lf(&super::encode::base64_wrap(payload)).to_string(),
@@ -382,12 +385,15 @@ fn render_part(part: &Part, root: bool) -> String {
         } => leaf_part(
             root,
             vec![
-                ("Content-Type", format!("{mime}; name=\"{filename}\"")),
+                (
+                    "Content-Type",
+                    format!("{mime}; name={}", quoted_filename(filename)),
+                ),
                 ("Content-Transfer-Encoding", "base64".to_string()),
                 ("Content-ID", format!("<{cid}>")),
                 (
                     "Content-Disposition",
-                    format!("inline; filename=\"{filename}\""),
+                    format!("inline; filename={}", quoted_filename(filename)),
                 ),
             ],
             trim_trailing_lf(&super::encode::base64_wrap(payload)).to_string(),
@@ -411,6 +417,27 @@ fn render_part(part: &Part, root: bool) -> String {
             out
         }
     }
+}
+
+/// The filename as a quoted-string parameter value: embedded quotes
+/// and backslashes are escaped, and line breaks become spaces (a
+/// break inside the value would otherwise ride fold_header's
+/// sanitizer out of the quoted-string and into the header structure).
+fn quoted_filename(name: &str) -> String {
+    let mut quoted = String::with_capacity(name.len() + 2);
+    quoted.push('"');
+    for c in name.chars() {
+        match c {
+            '\r' | '\n' => quoted.push(' '),
+            '"' | '\\' => {
+                quoted.push('\\');
+                quoted.push(c);
+            }
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 /// Leaf part frame: per-part headers, blank line, body — unless the

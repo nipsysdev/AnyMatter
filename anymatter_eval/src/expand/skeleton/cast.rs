@@ -87,9 +87,8 @@ fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
         "newsletter" => vec!["news", "bureau"],
         "list" => vec!["list"],
         "school" => vec!["communications", "cantine"],
-        // Story-planted org kinds (spec #112 §5): the signage vendor
-        // confirms from its orders desk, the transfer service from
-        // its notifications desk.
+        // The signage vendor confirms from its orders desk, the
+        // transfer service from its notifications desk.
         "signage" => vec!["orders"],
         "fintech" => vec!["notifications"],
         _ => vec!["info"],
@@ -97,14 +96,13 @@ fn org_addresses(kind: &str, domain: &str) -> Vec<String> {
     local.iter().map(|l| format!("{l}@{domain}")).collect()
 }
 
-/// The per-sender HTML dressing config (story #151 D1), minted from
-/// the roster kind: bank/fintech notifications render ops-flat,
-/// receipt desks (saas/client/vendor) split alternative/only per org
-/// by stable hash, newsletter orgs dress their digests. The
-/// windows-1252 band lands on one in four ops orgs. Shapes mint no
-/// fill slots — pure structure, and the D1 map's plain families
-/// (list/school/signage and every person-only sender) stay
-/// unconfigured.
+/// The per-sender HTML dressing config, minted from the roster kind:
+/// bank/fintech notifications render ops-flat, receipt desks
+/// (saas/client/vendor) split alternative/only per org by stable
+/// hash, newsletter orgs dress their digests. The windows-1252 band
+/// lands on one in four ops orgs. Shapes mint no fill slots — pure
+/// structure, and the plain families (list/school/signage and every
+/// person-only sender) stay unconfigured.
 fn html_shape_for(kind: &str, scenario: &str, domain: &str) -> Option<HtmlShape> {
     let band = |salt: &str| crate::generate::stable_hash(&[salt, scenario, domain]);
     let (family, mode) = match kind {

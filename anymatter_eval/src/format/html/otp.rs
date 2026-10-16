@@ -5,7 +5,7 @@
 //! the expected duplication of real code mails.
 
 use super::authored_blocks;
-use super::escape::escape_text;
+use super::escape::html_escape_text;
 
 pub(super) fn render(subject: &str, body: &str, charset_label: &str) -> String {
     let mut out = String::with_capacity(2 * 1024);
@@ -15,19 +15,20 @@ pub(super) fn render(subject: &str, body: &str, charset_label: &str) -> String {
     ));
     out.push_str(&format!(
         "<title>{}</title>\n</head>\n",
-        escape_text(subject)
+        html_escape_text(subject)
     ));
     out.push_str("<body style=\"margin:0;padding:0;background-color:#ffffff;\">\n");
     out.push_str("<div style=\"font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px 16px;color:#222222;font-size:14px;line-height:1.6;\">\n");
     for line in authored_blocks(body) {
         out.push_str(&format!(
             "<p style=\"margin:0 0 14px;\">{}</p>\n",
-            escape_text(line)
+            html_escape_text(line)
         ));
     }
     if let Some(code) = code_in(body) {
         out.push_str(&format!(
-            "<div style=\"margin:20px 0;padding:18px 24px;background-color:#f2f2f2;border:1px solid #dddddd;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#111111;\">{code}</div>\n"
+            "<div style=\"margin:20px 0;padding:18px 24px;background-color:#f2f2f2;border:1px solid #dddddd;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#111111;\">{}</div>\n",
+            html_escape_text(&code)
         ));
     }
     out.push_str("</div>\n</body>\n</html>");

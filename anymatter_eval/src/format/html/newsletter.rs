@@ -4,10 +4,10 @@
 //! between them, bulletproof-style button, unsubscribe/view-online
 //! footer, and a 1x1 tracking pixel. Real specimens carry 30-60+
 //! tables; the scaffold reproduces that density programmatically —
-//! the fixed chrome contributes 17 tables and each authored section
+//! the fixed chrome contributes 18 tables and each authored section
 //! adds three (spacer, wrapper, inner content).
 
-use super::escape::{escape_attr, escape_text};
+use super::escape::{escape_attr, html_escape_text};
 use super::{authored_blocks, campaign_token, preheader, OrgParams};
 
 const DOCTYPE: &str = "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">";
@@ -16,7 +16,7 @@ pub(super) fn render(subject: &str, body: &str, org: &OrgParams, charset_label: 
     let blocks = authored_blocks(body);
     let brand = escape_attr(&org.brand_color);
     let domain = escape_attr(&org.link_domain);
-    let org_name = escape_text(&org.display_name);
+    let org_name = html_escape_text(&org.display_name);
     let view_token = campaign_token("view", subject, &org.link_domain);
     let unsub_token = campaign_token("unsub", subject, &org.link_domain);
     let pixel_token = campaign_token("pixel", subject, &org.link_domain);
@@ -31,12 +31,12 @@ pub(super) fn render(subject: &str, body: &str, org: &OrgParams, charset_label: 
     out.push_str("<meta name=\"viewport\" content=\"width=device-width\">\n");
     out.push_str(&format!(
         "<title>{}</title>\n</head>\n",
-        escape_text(subject)
+        html_escape_text(subject)
     ));
     out.push_str("<body style=\"margin:0;padding:0;background-color:#f4f4f4;\">\n");
     out.push_str(&format!(
         "<div style=\"display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:#f4f4f4;\">{}</div>\n",
-        escape_text(&preheader(subject, body))
+        html_escape_text(&preheader(subject, body))
     ));
 
     out.push_str("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background-color:#f4f4f4;\">\n<tr><td align=\"center\" style=\"padding:24px 12px;\">\n");
@@ -90,7 +90,7 @@ fn nav_block(brand: &str, domain: &str) -> String {
 }
 
 fn lead_block(text: Option<&str>) -> String {
-    let content = text.map(escape_text).unwrap_or_default();
+    let content = text.map(html_escape_text).unwrap_or_default();
     format!(
         "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n<tr><td style=\"padding:20px 24px;font-size:16px;line-height:1.5;color:#333333;\">{content}</td></tr>\n</table>\n"
     )
@@ -103,7 +103,7 @@ fn spacer_table() -> String {
 fn section_block(text: &str) -> String {
     format!(
         "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">\n<tr><td style=\"padding:0 24px;\">\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #dddddd;\">\n<tr><td style=\"padding:14px 16px;font-size:14px;line-height:1.5;color:#333333;\">{}</td></tr>\n</table>\n</td></tr>\n</table>\n",
-        escape_text(text)
+        html_escape_text(text)
     )
 }
 

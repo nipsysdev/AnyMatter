@@ -830,6 +830,27 @@ fn html_alternative_round_trips_text_and_html() {
 }
 
 #[test]
+fn alternative_shape_plain_part_is_the_apps_first_plain_text() {
+    let corpus = emit_with_shape(BodyShape::HtmlAlternative {
+        html: HTML_SOURCE.to_string(),
+        charset: anymatter_eval::schema::HtmlShapeCharset::Utf8,
+    });
+    let message = corpus
+        .messages
+        .iter()
+        .find(|m| m.email_id == "E001")
+        .unwrap();
+    let parsed = MessageParser::default()
+        .parse(&message.bytes)
+        .expect("alternative parses");
+    assert_eq!(
+        anymatter_body::first_plain_text(&parsed).as_deref(),
+        Some(message.body.as_str()),
+        "the app's plain-first branch reads exactly the composed body off the wire"
+    );
+}
+
+#[test]
 fn html_only_message_round_trips_byte_exact() {
     let corpus = emit_with_shape(BodyShape::HtmlOnly {
         html: HTML_SOURCE.to_string(),
@@ -901,6 +922,45 @@ fn related_html_with_inline_attachment_round_trips() {
         .find(|part| part.is_content_type("image", "png"))
         .expect("inline image present");
     assert_eq!(inline.contents(), payload.as_slice());
+}
+
+#[test]
+fn attachment_filenames_survive_as_escaped_quoted_strings() {
+    let mut message = Message::new();
+    message.from(&Address::new("Nora Vex", "nora@loopworks.example"));
+    message.to(&[Address::bare("sam@northlight.studio")]);
+    message.subject("Statement with a hostile filename");
+    message.message_id("<r3@loopworks.example>");
+    message.body_part(Part::Multipart {
+        subtype: MultipartSubtype::Mixed,
+        report_type: None,
+        boundary: boundary("html-probe", "R3", "mixed"),
+        parts: vec![
+            Part::Text {
+                body: "The statement follows.".to_string(),
+                encoding: TransferEncoding::SevenBit,
+            },
+            Part::Attachment {
+                filename: "re\"port\r\nv2.pdf".to_string(),
+                mime: "application/pdf".to_string(),
+                payload: b"pdf".to_vec(),
+            },
+        ],
+    });
+    let bytes = message.render();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("filename=\"re\\\"port v2.pdf\""),
+        "the quote is escaped and the break becomes a space: {text}"
+    );
+    assert!(
+        text.contains("name=\"re\\\"port v2.pdf\""),
+        "the name param carries the same escaping: {text}"
+    );
+    assert!(
+        !text.contains("\r\nv2.pdf"),
+        "the raw break never reaches the wire: {text}"
+    );
 }
 
 #[test]

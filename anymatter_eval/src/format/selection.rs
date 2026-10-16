@@ -1,22 +1,22 @@
-//! The per-mail HTML-selection phase (story #151 D1): the world's
-//! per-org `html_shape` config resolved per mail into emission
-//! `BodyShape` overrides. Keys on observable truth only — class,
-//! flags, otp, sender kind/address — never on notes.
+//! The per-mail HTML-selection phase: the world's per-org
+//! `html_shape` config resolved per mail into emission `BodyShape`
+//! overrides. Keys on observable truth only — class, flags, otp,
+//! sender kind/address — never on notes.
 //!
 //! Resolution, in order (DSNs and attachment-bearing mail never
-//! override; the HTML+PDF pair is #153):
+//! override; the HTML+attachment pair has no shape yet):
 //! 1. spam-flagged mail -> phishing, html-only (fake action button).
 //! 2. org-sent mail whose org carries a shape: OTP mail -> otp,
-//!    newsletter-class -> newsletter/alternative (D1 pins digests to
+//!    newsletter-class -> newsletter/alternative (digests stay
 //!    two-format regardless of the org's base mode), receipt-desk
 //!    senders (invoices/billing local parts) -> receipt with the
 //!    org's mode (the sender-level split — one desk, one mode),
 //!    ops-family orgs -> ops html-only. The org's charset rides only
-//!    onto its own base family, so the windows-1252 band stays
-//!    "within family=ops" as D1 scoped it.
+//!    onto its own base family, so the windows-1252 band stays within
+//!    the ops family.
 //! 3. a small deterministic pick of personal mail from org-domain
 //!    personas -> personal/alternative (Gmail-style wrapper). The
-//!    pick is mail-level (3..=5 mails) per D1's "a few mails" band.
+//!    pick is mail-level (3..=5 mails), a few mails per world.
 //!
 //! Everything else — personal mail, DSNs, calendar, mailing lists,
 //! school/signage machine mail — stays plain. The two rule-driven
@@ -30,7 +30,7 @@
 
 use super::emit::{composed_bodies, FrozenBody};
 use super::headers::{is_dsn, BodyShape};
-use super::html::{self, OrgParams};
+use super::html::{self, encode_windows_1252, OrgParams};
 use super::threading::{sender_domain, subject_plan};
 use crate::generate::stable_hash;
 use crate::schema::{Email, EmailClass, HtmlFamily, HtmlMode, HtmlShape, HtmlShapeCharset, World};
@@ -54,8 +54,8 @@ pub struct ResolvedShape {
     pub charset: HtmlShapeCharset,
 }
 
-/// The D1 per-mail resolution: email id -> family/mode/charset for
-/// every mail the config dresses. Shared by the override builder and
+/// The per-mail resolution: email id -> family/mode/charset for every
+/// mail the config dresses. Shared by the override builder and
 /// freeze-time reporting so both name the same shape set.
 pub fn resolved_shapes(world: &World) -> BTreeMap<String, ResolvedShape> {
     let scenario = world.meta.scenario_id.as_str();
@@ -111,7 +111,7 @@ pub fn resolved_shapes(world: &World) -> BTreeMap<String, ResolvedShape> {
     resolved
 }
 
-/// The D1 per-mail shape map: email id -> BodyShape override for every
+/// The per-mail shape map: email id -> BodyShape override for every
 /// mail the config dresses.
 pub fn shape_overrides(
     world: &World,
@@ -186,8 +186,11 @@ fn org_of<'a>(world: &'a World, email: &Email) -> Option<&'a crate::schema::Orga
 
 /// The personal pick: 3..=5 personal-class mails from cast persons
 /// writing on a cast org's domain (corporate personas), owner excluded
-/// (her mail lives in sent.mbox). Deterministic: the count and the
-/// member set are stable-hash draws over the scenario.
+/// (her mail lives in sent.mbox). The org loop's guard applies here
+/// too: mail with attachments, a calendar method, or a DSN never
+/// dresses — those shapes belong to their own families. Deterministic:
+/// the count and the member set are stable-hash draws over the
+/// scenario.
 fn personal_pick<'a>(world: &'a World, scenario: &str, enabled: bool) -> Vec<&'a Email> {
     if !enabled {
         return Vec::new();
@@ -205,6 +208,9 @@ fn personal_pick<'a>(world: &'a World, scenario: &str, enabled: bool) -> Vec<&'a
         .filter(|email| {
             email.class == EmailClass::Personal
                 && !email.flags.spam
+                && !is_dsn(email)
+                && email.attachments.is_empty()
+                && email.method.is_none()
                 && email.sender.person.is_some()
                 && email.sender.person.as_deref() != owner
                 && email.sender.organization.is_none()
@@ -241,19 +247,29 @@ fn dressed_shape(
         HtmlFamily::Phishing => html::HtmlFamily::Phishing,
         HtmlFamily::Personal => html::HtmlFamily::Personal,
     };
-    let template_charset = match charset {
+    let mut shape_charset = charset;
+    let mut template_charset = match charset {
         HtmlShapeCharset::Utf8 => html::HtmlCharset::Utf8,
         HtmlShapeCharset::Windows1252 => html::HtmlCharset::Windows1252,
     };
-    let source = html::render(template_family, subject, composed, params, template_charset);
+    let mut source = html::render(template_family, subject, composed, params, template_charset);
+    if template_charset == html::HtmlCharset::Windows1252 && encode_windows_1252(&source).is_none()
+    {
+        // The source holds a character windows-1252 cannot encode:
+        // downgrade before the render so the encoded bytes, the MIME
+        // label, and the in-document meta all declare utf-8.
+        shape_charset = HtmlShapeCharset::Utf8;
+        template_charset = html::HtmlCharset::Utf8;
+        source = html::render(template_family, subject, composed, params, template_charset);
+    }
     match mode {
         HtmlMode::Alternative => BodyShape::HtmlAlternative {
             html: source,
-            charset,
+            charset: shape_charset,
         },
         HtmlMode::Only => BodyShape::HtmlOnly {
             html: source,
-            charset,
+            charset: shape_charset,
         },
     }
 }

@@ -1,7 +1,7 @@
-//! Per-sender HTML dressing config (story #151 D1): the world declares
-//! WHICH senders render HTML and as WHAT family, emission resolves the
-//! per-mail shapes from it. The skeleton mints the field; hand-authored
-//! worlds may set it; absent = the org's mail stays plain.
+//! Per-sender HTML dressing config: the world declares WHICH senders
+//! render HTML and as WHAT family, emission resolves the per-mail
+//! shapes from it. The skeleton mints the field; hand-authored worlds
+//! may set it; absent = the org's mail stays plain.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

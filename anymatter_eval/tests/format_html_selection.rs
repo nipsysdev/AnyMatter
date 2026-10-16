@@ -1,8 +1,8 @@
-//! The Phase-3 wiring end to end (story #151): the synthesized
-//! world's per-org html_shape config resolves per mail into emission
-//! shapes, and the emitted RFC 5322 bytes carry the right multipart
-//! shape and family fingerprints. Zero API: the roster is the
-//! scenario's committed one, bodies are fabricated envelopes.
+//! The selection wiring end to end: the synthesized world's per-org
+//! html_shape config resolves per mail into emission shapes, and the
+//! emitted RFC 5322 bytes carry the right multipart shape and family
+//! fingerprints. Zero API: the roster is the scenario's committed one,
+//! bodies are fabricated envelopes.
 
 mod common;
 
@@ -13,7 +13,10 @@ use anymatter_eval::format::headers::BodyShape;
 use anymatter_eval::format::selection::shape_overrides;
 use anymatter_eval::generate::compile::mint_otp;
 use anymatter_eval::lint;
-use anymatter_eval::schema::{Email, World};
+use anymatter_eval::schema::{
+    Attachment, CalendarMethod, Email, EmailClass, HtmlShapeCharset, World,
+};
+use mail_parser::MessageParser;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -298,8 +301,9 @@ fn otp_mail_renders_html_only_with_the_code_box() {
 fn spam_renders_phishing_html_only() {
     let world = northlight();
     let overrides = overrides_for(&world);
-    // Attachment-bearing spam (the suspicious-zip phish) stays for
-    // #153's HTML+attachment pair; the unattached trio dresses.
+    // Attachment-bearing spam (the suspicious-zip phish) stays plain
+    // until the HTML+attachment pair has its own shape; the unattached
+    // trio dresses.
     let dressed = world
         .emails
         .iter()
@@ -324,7 +328,7 @@ fn spam_renders_phishing_html_only() {
     });
     assert!(
         !overrides.contains_key(&attached_spam.id),
-        "attached spam waits for #153"
+        "attached spam stays plain: the HTML+attachment pair has no shape yet"
     );
 }
 
@@ -395,7 +399,7 @@ fn the_personal_pick_is_small_and_gmail_shaped() {
     assert_eq!(
         picked.len(),
         expected_count as usize,
-        "the pick lands in the D1 band: {picked:?}"
+        "the pick lands in its band: {picked:?}"
     );
     for (id, shape) in &picked {
         let email = world.emails.iter().find(|email| &email.id == *id).unwrap();
@@ -440,7 +444,7 @@ fn d1_boundaries_stay_plain() {
     });
     assert!(
         !overrides.contains_key(&attached_receipt.id),
-        "attached receipts stay for #153's HTML+PDF pair"
+        "attached receipts stay plain: the HTML+attachment pair has no shape yet"
     );
     let saas_notice = find_email(&world, |email| {
         email.sender.address.starts_with("notifications@ledgerly")
@@ -522,6 +526,149 @@ fn the_committed_frozen_world_yields_the_frozen_shape_census() {
     assert_eq!(
         charsets, expected_charsets,
         "the two legacy-charset mails are pinned"
+    );
+}
+
+#[test]
+fn the_personal_pick_skips_attachment_and_calendar_mail() {
+    let personal_pick_ids = |world: &World| -> Vec<String> {
+        shape_overrides(world, &fabricate_bodies(world))
+            .into_iter()
+            .filter(|(id, shape)| {
+                matches!(shape, BodyShape::HtmlAlternative { .. })
+                    && world
+                        .emails
+                        .iter()
+                        .any(|email| &email.id == id && email.class == EmailClass::Personal)
+            })
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let baseline = personal_pick_ids(&northlight());
+    assert!(
+        baseline.len() >= 3,
+        "the pick band holds on the synthesized world"
+    );
+
+    let mut world = northlight();
+    let member = baseline.first().expect("a picked mail").clone();
+    let email = world
+        .emails
+        .iter_mut()
+        .find(|email| email.id == member)
+        .expect("picked mail present");
+    email.attachments.push(Attachment {
+        filename: "photo-jardin.jpg".to_string(),
+        mime: "image/jpeg".to_string(),
+        size_kb: 180,
+        suspicious: false,
+    });
+    let after = personal_pick_ids(&world);
+    assert!(
+        !after.contains(&member),
+        "an attachment-bearing mail never dresses personal: {after:?}"
+    );
+    assert_eq!(
+        after.len(),
+        baseline.len(),
+        "the pick keeps its band, re-drawn from the remaining pool"
+    );
+
+    let mut world = northlight();
+    let member = baseline.first().expect("a picked mail").clone();
+    let email = world
+        .emails
+        .iter_mut()
+        .find(|email| email.id == member)
+        .expect("picked mail present");
+    email.method = Some(CalendarMethod::Request);
+    let after = personal_pick_ids(&world);
+    assert!(
+        !after.contains(&member),
+        "a calendar-method mail never dresses personal: {after:?}"
+    );
+    assert_eq!(
+        after.len(),
+        baseline.len(),
+        "the pick keeps its band, re-drawn from the remaining pool"
+    );
+}
+
+#[test]
+fn an_unencodable_body_downgrades_the_1252_shape_to_utf8_everywhere() {
+    let world = northlight();
+    let wise_shape = world
+        .cast
+        .organizations
+        .iter()
+        .find(|org| org.domain == "wise.example")
+        .and_then(|org| org.html_shape)
+        .expect("the legacy-charset org carries a shape");
+    assert_eq!(
+        wise_shape.charset,
+        HtmlShapeCharset::Windows1252,
+        "the transfer service draws the 1252 band"
+    );
+    let email_id = world
+        .emails
+        .iter()
+        .find(|email| {
+            email.attachments.is_empty()
+                && email.otp.is_none()
+                && email.class != EmailClass::Newsletter
+                && email.sender.address.ends_with("@wise.example")
+        })
+        .map(|email| email.id.clone())
+        .expect("a dressed wise ops mail");
+
+    // U+202F (narrow no-break space) has no windows-1252 byte: the
+    // shape must downgrade to utf-8 before the render so bytes, MIME
+    // label, and meta all agree.
+    let mut bodies = fabricate_bodies(&world);
+    let envelope = bodies.get_mut(&email_id).expect("body envelope");
+    envelope.body = "Montant confirmé\u{202F}: 125,50 EUR".to_string();
+
+    let overrides = shape_overrides(&world, &bodies);
+    let BodyShape::HtmlOnly { html, charset } = overrides.get(&email_id).expect("dressed") else {
+        panic!("wise ops mail must be html-only");
+    };
+    assert_eq!(
+        *charset,
+        HtmlShapeCharset::Utf8,
+        "the unencodable character downgrades the shape"
+    );
+    assert!(
+        html.contains("charset=UTF-8"),
+        "the meta agrees with the downgraded label: {html}"
+    );
+    assert!(!html.contains("windows-1252"), "{html}");
+    let html = html.clone();
+
+    let corpus = emit(&EmissionInputs {
+        world: &world,
+        bodies,
+        envelope_senders: BTreeMap::new(),
+        shape_overrides: overrides,
+    })
+    .expect("emits");
+    let text = wire(&corpus, &email_id);
+    assert!(
+        text.contains("Content-Type: text/html; charset=utf-8"),
+        "{text}"
+    );
+    assert!(!text.contains("charset=windows-1252"), "{text}");
+    let message = corpus
+        .messages
+        .iter()
+        .find(|message| message.email_id == email_id)
+        .expect("emitted message");
+    let parsed = MessageParser::default()
+        .parse(&message.bytes)
+        .expect("parses");
+    assert_eq!(
+        parsed.body_html(0).as_deref(),
+        Some(html.as_str()),
+        "the utf-8 bytes decode to the re-rendered source"
     );
 }
 

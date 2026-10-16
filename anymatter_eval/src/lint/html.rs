@@ -1,16 +1,16 @@
 use super::{error, Ctx, Finding};
 
-/// The per-org HTML dressing config (story #151): structural checks
-/// only — the field is Option-typed so absence cannot violate.
+/// The per-org HTML dressing config: structural checks only — the
+/// field is Option-typed so absence cannot violate.
 pub fn check(ctx: &Ctx) -> Vec<Finding> {
     let mut findings = Vec::new();
     for org in &ctx.world.cast.organizations {
         let Some(shape) = &org.html_shape else {
             continue;
         };
-        // The windows-1252 charset is D1-scoped to the html-only
-        // subset: a two-format mail's plain part stays us-ascii/utf-8,
-        // so dressing it 1252 would mislabel the part pair.
+        // The windows-1252 charset is scoped to the html-only subset:
+        // a two-format mail's plain part stays us-ascii/utf-8, so
+        // dressing it 1252 would mislabel the part pair.
         if shape.charset == crate::schema::HtmlShapeCharset::Windows1252
             && shape.mode == crate::schema::HtmlMode::Alternative
         {

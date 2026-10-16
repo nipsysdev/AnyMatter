@@ -305,4 +305,23 @@ mod tests {
         let body = extract_clean_body(&file).expect("html fallback used");
         assert!(body.contains("HTML body here."), "{body}");
     }
+
+    #[test]
+    fn windows_1252_labeled_html_decodes_accented_french() {
+        let html = "<html><body><p>Résumé du compte: café à côté.</p></body></html>";
+        let bytes: Vec<u8> = html
+            .chars()
+            .map(|ch| u8::try_from(ch as u32).expect("latin-1 range"))
+            .collect();
+        let mut raw = "Content-Type: text/html; charset=windows-1252\r\n\r\n"
+            .as_bytes()
+            .to_vec();
+        raw.extend_from_slice(&bytes);
+        let file = build_emlx(&raw, PLIST);
+        let cleaned = extract_clean_body(&file).expect("1252 html converts");
+        assert!(
+            cleaned.contains("Résumé du compte: café à côté."),
+            "accents survive the 1252 decode: {cleaned}"
+        );
+    }
 }

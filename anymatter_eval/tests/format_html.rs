@@ -201,6 +201,28 @@ fn receipt_summary_rows_split_on_colon() {
 }
 
 #[test]
+fn receipt_time_colons_stay_full_width_cells() {
+    let body = "Reçu de paiement\nRendez-vous 14:30 — agence Saint-Denis\nMontant: 42,00 EUR\nMerci de votre confiance.";
+    let html = render_html(
+        HtmlFamily::Receipt,
+        "Votre reçu Meridian",
+        body,
+        &org(),
+        HtmlCharset::Utf8,
+    );
+    assert!(
+        html.contains(">Rendez-vous 14:30 — agence Saint-Denis</td>")
+            && html.contains("colspan=\"2\""),
+        "a time inside the line is body text, one spanning cell: {html}"
+    );
+    assert!(
+        html.contains(">Montant:</td>") && html.contains("> 42,00 EUR</td>"),
+        "a clean label still splits into two cells"
+    );
+    assert_preserves_tokens(&html, body);
+}
+
+#[test]
 fn otp_code_gets_prominent_box() {
     let html = render_html(
         HtmlFamily::Otp,
@@ -301,6 +323,36 @@ fn personal_gmail_shape() {
     );
     assert_preserves_tokens(&html, "Le relevé est corrigé, merci pour la relecture.");
     assert!(html.contains("--"), "signature line survives");
+}
+
+#[test]
+fn personal_consecutive_quotes_share_one_blockquote_per_level() {
+    let body = "Salut Marc,\n\n> D'accord pour vendredi.\n> Je confirme l'heure aussi.\n\n>> Reporté à lundi, désolé.\nÀ vendredi alors.";
+    let html = render_html(
+        HtmlFamily::Personal,
+        "Re: planning",
+        body,
+        &org(),
+        HtmlCharset::Utf8,
+    );
+    assert_eq!(
+        html.matches("gmail_quote").count(),
+        2,
+        "the quoted run is ONE blockquote, the deeper line nests one inner: {html}"
+    );
+    let pair = html
+        .find(">D'accord pour vendredi.</div>")
+        .expect("first quoted line");
+    let between = &html[pair..pair + 200];
+    assert!(
+        between.contains("<div dir=\"ltr\">Je confirme l'heure aussi.</div><blockquote"),
+        "consecutive quoted lines are siblings inside one blockquote: {between}"
+    );
+    assert!(
+        html.contains("border-left:1px solid #cccccc;padding-left:1ex;"),
+        "gmail quote styling on every level"
+    );
+    assert_preserves_tokens(&html, body);
 }
 
 #[test]

@@ -345,9 +345,10 @@ fn build_part(
     };
     // The one HTML construction point: quoted-printable on the wire
     // (the real-world HTML convention; only `=` needs escaping and
-    // long template lines soft-wrap). The requested charset encodes
-    // here; a source a charset cannot hold falls back to utf-8 bytes
-    // under the utf-8 label so decoding always returns the source.
+    // long template lines soft-wrap). Selection resolves encodability
+    // before the template render, so the requested charset always
+    // encodes here; the utf-8 fallback is the safety net that keeps
+    // bytes, MIME label, and meta in agreement for direct callers.
     // The no-trailing-LF contract trims the source's final newline at
     // render time.
     let html_part = |source: &str, requested: HtmlShapeCharset| {
@@ -408,13 +409,29 @@ fn build_part(
                 parts,
             }
         }
-        BodyShape::HtmlAlternative { html, charset } => Part::Multipart {
-            subtype: MultipartSubtype::Alternative,
-            report_type: None,
-            boundary: boundary(scenario, &email.id, "alt"),
-            parts: vec![text(), html_part(html, *charset)],
-        },
-        BodyShape::HtmlOnly { html, charset } => html_part(html, *charset),
+        BodyShape::HtmlAlternative { html, charset } => {
+            debug_assert!(
+                email.attachments.is_empty(),
+                "html shapes never dress attachment mail: {} carries {} attachments",
+                email.id,
+                email.attachments.len()
+            );
+            Part::Multipart {
+                subtype: MultipartSubtype::Alternative,
+                report_type: None,
+                boundary: boundary(scenario, &email.id, "alt"),
+                parts: vec![text(), html_part(html, *charset)],
+            }
+        }
+        BodyShape::HtmlOnly { html, charset } => {
+            debug_assert!(
+                email.attachments.is_empty(),
+                "html shapes never dress attachment mail: {} carries {} attachments",
+                email.id,
+                email.attachments.len()
+            );
+            html_part(html, *charset)
+        }
         BodyShape::DsnReport { wrapped } => {
             let mta_domain = sender_domain(&email.sender.address).to_string();
             let wrapped_email = world
