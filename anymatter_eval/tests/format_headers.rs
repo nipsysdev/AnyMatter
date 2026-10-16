@@ -468,6 +468,7 @@ fn table_corpus() -> format::EmittedCorpus {
         world: &world,
         bodies: table_bodies(),
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .expect("fixture table emits")
 }
@@ -717,6 +718,7 @@ fn otp_body_injection_fires_when_the_body_lost_the_code() {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .unwrap();
     let by_id = by_id(&corpus);
@@ -1033,6 +1035,7 @@ fn frozen_corpus() -> format::EmittedCorpus {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .unwrap()
 }

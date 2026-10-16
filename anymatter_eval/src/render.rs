@@ -98,6 +98,7 @@ pub fn render(
         world,
         bodies: realified,
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })?;
     if let Err(failures) = roundtrip::validate(world, &corpus.messages) {
         let detail = failures

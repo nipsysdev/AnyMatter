@@ -47,6 +47,15 @@ pub enum BodyShape {
     DsnReport {
         wrapped: String,
     },
+    /// Two-format mail: multipart/alternative over the composed plain
+    /// text and an authored HTML rendering.
+    HtmlAlternative {
+        html: String,
+    },
+    /// A single text/html part, no multipart.
+    HtmlOnly {
+        html: String,
+    },
 }
 
 #[derive(Debug, Clone)]

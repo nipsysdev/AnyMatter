@@ -1,8 +1,9 @@
 mod common;
 
 use anymatter_eval::format::{
-    self, emit, load_bodies_dir, validate, validate_mbox_roundtrip, validate_structure,
-    EmissionInputs, EmitError, FrozenBody, TransferEncoding,
+    self, boundary, emit, load_bodies_dir, validate, validate_mbox_roundtrip, validate_structure,
+    Address, BodyShape, EmissionInputs, EmitError, FrozenBody, Message, MultipartSubtype, Part,
+    TransferEncoding,
 };
 use anymatter_eval::parse_world;
 use anymatter_eval::schema::{ThreadKind, World};
@@ -152,6 +153,7 @@ fn emit_fixture() -> format::EmittedCorpus {
         world: &world,
         bodies: fixture_bodies(),
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     };
     emit(&inputs).expect("fixture emission succeeds")
 }
@@ -346,6 +348,7 @@ fn missing_body_is_an_error_naming_the_email() {
         world: &world,
         bodies: BTreeMap::new(),
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     };
     match emit(&inputs) {
         Err(EmitError::MissingBody(id)) => assert_eq!(id, "E001"),
@@ -362,6 +365,7 @@ fn envelope_sender_override_reaches_the_from_line() {
         world: &world,
         bodies: fixture_bodies(),
         envelope_senders,
+        shape_overrides: BTreeMap::new(),
     };
     let corpus = emit(&inputs).expect("emits");
     let read = format::read_mboxrd(&corpus.mbox).unwrap();
@@ -408,6 +412,7 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     };
     let corpus = emit(&inputs).expect("frozen scenario emits");
     assert_eq!(corpus.messages.len(), 175);
@@ -765,7 +770,215 @@ fn frozen_world_holds_matrix_structure_too() {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .expect("frozen scenario emits");
     validate_structure(&world, &corpus.messages).expect("frozen matrix structure holds");
+}
+
+// ---- HTML part plumbing ----
+
+/// Authored HTML source without a trailing LF (the no-trailing-LF
+/// contract trims one at render time). Carries accents, entities, and
+/// an attribute `=` so the quoted-printable path is exercised.
+const HTML_SOURCE: &str = "<html>\n<body>\n<h1>Récap mensuel</h1>\n<p>Bonjour — voici le <b>café</b> du récap: 5 &lt; 10 &amp; plus.</p>\n<a href=\"https://example.test/x?a=1&b=2\">le lien</a>\n</body>\n</html>";
+
+fn emit_with_shape(shape: BodyShape) -> format::EmittedCorpus {
+    let world = minimal_world();
+    let mut overrides = BTreeMap::new();
+    overrides.insert("E001".to_string(), shape);
+    emit(&EmissionInputs {
+        world: &world,
+        bodies: fixture_bodies(),
+        envelope_senders: BTreeMap::new(),
+        shape_overrides: overrides,
+    })
+    .expect("emits with the html shape override")
+}
+
+#[test]
+fn html_alternative_round_trips_text_and_html() {
+    let corpus = emit_with_shape(BodyShape::HtmlAlternative {
+        html: HTML_SOURCE.to_string(),
+    });
+    let world = minimal_world();
+    validate(&world, &corpus.messages).expect("html shapes round-trip");
+    validate_structure(&world, &corpus.messages).expect("matrix structure holds");
+
+    let message = corpus
+        .messages
+        .iter()
+        .find(|m| m.email_id == "E001")
+        .unwrap();
+    assert!(matches!(&message.shape, BodyShape::HtmlAlternative { .. }));
+    let text = String::from_utf8_lossy(&message.bytes);
+    assert!(text.contains("Content-Type: multipart/alternative; boundary=\"----=_Part_"));
+    assert!(text.contains("Content-Type: text/html; charset=utf-8"));
+    assert!(text.contains("Content-Transfer-Encoding: quoted-printable"));
+    assert!(text.contains("=C3=A9"), "accents are QP-escaped: {text}");
+
+    let parsed = MessageParser::default()
+        .parse(&message.bytes)
+        .expect("alternative parses");
+    assert_eq!(
+        parsed.body_text(0).as_deref(),
+        Some(message.body.as_str()),
+        "the text part stays the decoded body_text(0)"
+    );
+    assert_eq!(parsed.body_html(0).as_deref(), Some(HTML_SOURCE));
+}
+
+#[test]
+fn html_only_message_round_trips_byte_exact() {
+    let corpus = emit_with_shape(BodyShape::HtmlOnly {
+        html: HTML_SOURCE.to_string(),
+    });
+    let world = minimal_world();
+    validate(&world, &corpus.messages).expect("html-only round-trips");
+
+    let message = corpus
+        .messages
+        .iter()
+        .find(|m| m.email_id == "E001")
+        .unwrap();
+    let text = String::from_utf8_lossy(&message.bytes);
+    assert!(text.contains("Content-Type: text/html; charset=utf-8"));
+    assert!(!text.contains("multipart/"), "no multipart wrapper: {text}");
+    assert!(text.contains("Content-Transfer-Encoding: quoted-printable"));
+
+    let parsed = MessageParser::default()
+        .parse(&message.bytes)
+        .expect("html-only parses");
+    assert_eq!(parsed.body_html(0).as_deref(), Some(HTML_SOURCE));
+    // mail-parser synthesizes a text rendering of the html for
+    // body_text(0); the decoded html part is the only world truth.
+    assert_ne!(parsed.body_text(0).as_deref(), Some(HTML_SOURCE));
+}
+
+#[test]
+fn related_html_with_inline_attachment_round_trips() {
+    let html = "<html>\n<body>\n<p>Dashboard mock inline below.</p>\n<img src=\"cid:logo-1\" alt=\"logo\">\n</body>\n</html>";
+    let payload = b"\x89PNG-bytes-for-the-inline-image".to_vec();
+    let mut message = Message::new();
+    message.from(&Address::new("Nora Vex", "nora@loopworks.example"));
+    message.to(&[Address::bare("sam@northlight.studio")]);
+    message.subject("New dashboard look");
+    message.message_id("<r1@loopworks.example>");
+    message.body_part(Part::Multipart {
+        subtype: MultipartSubtype::Related,
+        report_type: None,
+        boundary: boundary("html-probe", "R1", "related"),
+        parts: vec![
+            Part::Html {
+                body: html.to_string(),
+                charset: "utf-8".to_string(),
+                encoding: TransferEncoding::QuotedPrintable,
+            },
+            Part::InlineAttachment {
+                cid: "logo-1".to_string(),
+                filename: "logo.png".to_string(),
+                mime: "image/png".to_string(),
+                payload: payload.clone(),
+            },
+        ],
+    });
+    let bytes = message.render();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("Content-Type: multipart/related; boundary=\"----=_Part_"));
+    // fold_header wraps past the soft limit; the param survives unfolded.
+    assert!(text.contains("type=\"text/html\""), "{text}");
+    assert!(text.contains("Content-ID: <logo-1>"));
+    assert!(text.contains("Content-Disposition: inline; filename=\"logo.png\""));
+
+    let parsed = MessageParser::default()
+        .parse(&bytes)
+        .expect("related parses");
+    assert_eq!(parsed.body_html(0).as_deref(), Some(html));
+    let inline = parsed
+        .attachments()
+        .find(|part| part.is_content_type("image", "png"))
+        .expect("inline image present");
+    assert_eq!(inline.contents(), payload.as_slice());
+}
+
+#[test]
+fn nested_html_alternative_inside_related_uses_distinct_boundary() {
+    let html = "<html>\n<body>\n<p>Two-format inside a related tree.</p>\n</body>\n</html>";
+    let text_body = "Two-format inside a related tree.";
+    let alt_boundary = boundary("html-probe", "R2", "html");
+    let related_boundary = boundary("html-probe", "R2", "related");
+    assert_ne!(alt_boundary, related_boundary, "path labels diverge");
+    let (alt_line, related_line) = (format!("--{alt_boundary}"), format!("--{related_boundary}"));
+
+    let mut message = Message::new();
+    message.from(&Address::new("Nora Vex", "nora@loopworks.example"));
+    message.to(&[Address::bare("sam@northlight.studio")]);
+    message.subject("Two-format inline");
+    message.message_id("<r2@loopworks.example>");
+    message.body_part(Part::Multipart {
+        subtype: MultipartSubtype::Related,
+        report_type: None,
+        boundary: related_boundary,
+        parts: vec![
+            Part::Multipart {
+                subtype: MultipartSubtype::Alternative,
+                report_type: None,
+                boundary: alt_boundary,
+                parts: vec![
+                    Part::Text {
+                        body: text_body.to_string(),
+                        encoding: TransferEncoding::SevenBit,
+                    },
+                    Part::Html {
+                        body: html.to_string(),
+                        charset: "utf-8".to_string(),
+                        encoding: TransferEncoding::QuotedPrintable,
+                    },
+                ],
+            },
+            Part::InlineAttachment {
+                cid: "logo-2".to_string(),
+                filename: "logo.png".to_string(),
+                mime: "image/png".to_string(),
+                payload: b"png".to_vec(),
+            },
+        ],
+    });
+    let bytes = message.render();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains(&alt_line));
+    assert!(text.contains(&related_line));
+
+    let parsed = MessageParser::default().parse(&bytes).expect("parses");
+    assert_eq!(parsed.body_text(0).as_deref(), Some(text_body));
+    assert_eq!(parsed.body_html(0).as_deref(), Some(html));
+}
+
+#[test]
+fn html_shape_render_is_byte_deterministic() {
+    let shape = BodyShape::HtmlAlternative {
+        html: HTML_SOURCE.to_string(),
+    };
+    let world = minimal_world();
+    let mut overrides = BTreeMap::new();
+    overrides.insert("E001".to_string(), shape);
+    let inputs = || EmissionInputs {
+        world: &world,
+        bodies: fixture_bodies(),
+        envelope_senders: BTreeMap::new(),
+        shape_overrides: overrides.clone(),
+    };
+    let first = emit(&inputs()).expect("first render");
+    let second = emit(&inputs()).expect("second render");
+    assert_eq!(first.mbox, second.mbox);
+    assert_eq!(first.sent_mbox, second.sent_mbox);
+
+    let message = first
+        .messages
+        .iter()
+        .find(|m| m.email_id == "E001")
+        .unwrap();
+    // The alternative boundary is the stable hash over the "alt" path.
+    let expected = boundary("minimal-fixture", "E001", "alt");
+    assert!(String::from_utf8_lossy(&message.bytes).contains(&format!("boundary=\"{expected}\"")));
 }

@@ -382,6 +382,7 @@ fn trace_corpus() -> format::EmittedCorpus {
         world: &world,
         bodies: trace_bodies(&world),
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .expect("trace fixture emits")
 }
@@ -702,6 +703,7 @@ fn delivered_to_is_omitted_when_no_address_resolves() {
         world: &world,
         bodies: trace_bodies(&world),
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .expect("fixture emits");
     let by_id = by_id(&corpus);
@@ -724,6 +726,7 @@ fn an_authored_provider_brand_stamps_the_trace() {
         world: &world,
         bodies: trace_bodies(&world),
         envelope_senders: BTreeMap::new(),
+        shape_overrides: BTreeMap::new(),
     })
     .expect("fixture emits");
     let by_id = by_id(&corpus);

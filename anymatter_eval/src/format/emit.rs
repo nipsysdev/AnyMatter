@@ -6,7 +6,7 @@
 //! envelope senders) comes from the headers matrix.
 
 use super::dates;
-use super::encode::choose_transfer;
+use super::encode::{choose_transfer, TransferEncoding};
 use super::headers::{
     self, attachment_payload, boundary, delivery_status_body, is_dsn, BodyShape, Envelope,
     MailPlan, SubjectRule,
@@ -95,6 +95,10 @@ pub struct EmissionInputs<'a> {
     /// email_id -> envelope sender override; emails absent from the
     /// map use their From address.
     pub envelope_senders: BTreeMap<String, String>,
+    /// email_id -> body-shape override; emails absent from the map
+    /// use their plan-derived shape. This is the seam the later
+    /// per-mail HTML-selection phase plugs into.
+    pub shape_overrides: BTreeMap<String, BodyShape>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -137,6 +141,9 @@ pub struct EmittedMessage {
     pub body: String,
     pub message_id: String,
     pub transfer: super::encode::TransferEncoding,
+    /// The MIME shape actually rendered (plan-derived or overridden):
+    /// what the round-trip layer compares the wire against.
+    pub shape: BodyShape,
     pub zone_offset_secs: i32,
     /// Full RFC 5322 message bytes, LF endings.
     pub bytes: Vec<u8>,
@@ -169,7 +176,10 @@ pub fn emit(inputs: &EmissionInputs) -> Result<EmittedCorpus, EmitError> {
             .bodies
             .get(&email.id)
             .ok_or_else(|| EmitError::MissingBody(email.id.clone()))?;
-        let plan = headers::plan_for(world, email);
+        let mut plan = headers::plan_for(world, email);
+        if let Some(shape) = inputs.shape_overrides.get(&email.id) {
+            plan.shape = shape.clone();
+        }
         let envelope_sender = inputs
             .envelope_senders
             .get(&email.id)
@@ -308,6 +318,7 @@ fn build_planned(
         body: composed,
         message_id,
         transfer,
+        shape: plan.shape.clone(),
         zone_offset_secs: dates::local_offset_at(email.date, zone).local_minus_utc(),
         bytes: message.render(),
         mailbox: mailbox_of(world, email),
@@ -330,6 +341,15 @@ fn build_part(
     let text = || Part::Text {
         body: composed.to_string(),
         encoding: transfer,
+    };
+    // The one HTML construction point: utf-8 charset, quoted-printable
+    // on the wire (the real-world HTML convention; only `=` needs
+    // escaping and long template lines soft-wrap). The no-trailing-LF
+    // contract trims the source's final newline at render time.
+    let html_part = |source: &str| Part::Html {
+        body: source.to_string(),
+        charset: "utf-8".to_string(),
+        encoding: TransferEncoding::QuotedPrintable,
     };
     let attachment_parts = || {
         email
@@ -371,6 +391,13 @@ fn build_part(
                 parts,
             }
         }
+        BodyShape::HtmlAlternative { html } => Part::Multipart {
+            subtype: MultipartSubtype::Alternative,
+            report_type: None,
+            boundary: boundary(scenario, &email.id, "alt"),
+            parts: vec![text(), html_part(html)],
+        },
+        BodyShape::HtmlOnly { html } => html_part(html),
         BodyShape::DsnReport { wrapped } => {
             let mta_domain = sender_domain(&email.sender.address).to_string();
             let wrapped_email = world

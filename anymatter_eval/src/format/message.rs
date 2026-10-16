@@ -40,6 +40,7 @@ pub enum MultipartSubtype {
     Mixed,
     Alternative,
     Report,
+    Related,
 }
 
 impl MultipartSubtype {
@@ -48,6 +49,7 @@ impl MultipartSubtype {
             MultipartSubtype::Mixed => "mixed",
             MultipartSubtype::Alternative => "alternative",
             MultipartSubtype::Report => "report",
+            MultipartSubtype::Related => "related",
         }
     }
 }
@@ -61,6 +63,11 @@ pub enum Part {
         body: String,
         encoding: TransferEncoding,
     },
+    Html {
+        body: String,
+        charset: String,
+        encoding: TransferEncoding,
+    },
     Calendar {
         body: String,
         method: String,
@@ -72,6 +79,12 @@ pub enum Part {
         bytes: Vec<u8>,
     },
     Attachment {
+        filename: String,
+        mime: String,
+        payload: Vec<u8>,
+    },
+    InlineAttachment {
+        cid: String,
         filename: String,
         mime: String,
         payload: Vec<u8>,
@@ -94,12 +107,13 @@ impl Part {
                     _ => "utf-8",
                 }
             ),
+            Part::Html { charset, .. } => format!("text/html; charset={charset}"),
             Part::Calendar { method, .. } => {
                 format!("text/calendar; charset=utf-8; method={method}")
             }
             Part::DeliveryStatus { .. } => "message/delivery-status".to_string(),
             Part::Rfc822 { .. } => "message/rfc822".to_string(),
-            Part::Attachment { mime, .. } => mime.clone(),
+            Part::Attachment { mime, .. } | Part::InlineAttachment { mime, .. } => mime.clone(),
             Part::Multipart {
                 subtype,
                 report_type,
@@ -110,8 +124,29 @@ impl Part {
                 if let Some(report_type) = report_type {
                     value.push_str(&format!("; report-type=\"{report_type}\""));
                 }
+                if *subtype == MultipartSubtype::Related {
+                    // RFC 2387 names the root part's type; the `start`
+                    // param is omitted because the root is the first
+                    // part.
+                    value.push_str("; type=\"text/html\"");
+                }
                 value
             }
+        }
+    }
+
+    /// CTE for a leaf part rendered as the message root: its headers
+    /// live in the message header block, so the encoding must be
+    /// pushed there too (`body_part`). Multipart roots carry none.
+    fn root_transfer_encoding(&self) -> Option<&'static str> {
+        match self {
+            Part::Text { encoding, .. } | Part::Html { encoding, .. } => {
+                Some(encoding.header_value())
+            }
+            Part::Calendar { body, .. } => Some(calendar_encoding(body).header_value()),
+            Part::DeliveryStatus { .. } | Part::Rfc822 { .. } => Some("7bit"),
+            Part::Attachment { .. } | Part::InlineAttachment { .. } => Some("base64"),
+            Part::Multipart { .. } => None,
         }
     }
 }
@@ -219,7 +254,9 @@ impl Message {
 
     /// Attach a MIME part tree as the message body. Replaces the
     /// single-part text body; mutually exclusive with `text_body` +
-    /// `mime_text`, which keep their exact legacy byte output.
+    /// `mime_text`, which keep their exact legacy byte output. A leaf
+    /// root part also gets its Content-Transfer-Encoding pushed into
+    /// the header block, where `render` expects to find it.
     pub fn body_part(&mut self, part: Part) -> &mut Self {
         assert!(
             self.body.is_empty() && self.encoding == TransferEncoding::SevenBit,
@@ -227,6 +264,9 @@ impl Message {
         );
         self.raw_header("MIME-Version", "1.0");
         self.raw_header("Content-Type", &part.content_type());
+        if let Some(cte) = part.root_transfer_encoding() {
+            self.raw_header("Content-Transfer-Encoding", cte);
+        }
         self.root_part = Some(Box::new(part));
         self
     }
@@ -256,61 +296,99 @@ impl Message {
 /// ends with a trailing LF — the enclosing multipart (or the message
 /// container) supplies the line terminator that precedes the next
 /// boundary, which keeps decoded bodies byte-exact. The root part's
-/// Content-Type lives in the message header block (pushed by
-/// `body_part`), so `root` suppresses the duplicate MIME-preamble
-/// copy a real MTA never emits.
+/// headers live in the message header block (pushed by `body_part`),
+/// so the root suppresses its duplicate MIME-preamble copy a real MTA
+/// never emits.
 fn render_part(part: &Part, root: bool) -> String {
     match part {
-        Part::Text { body, encoding } => format!(
-            "{}\n{}\n\n{}",
-            fold_header("Content-Type", &part.content_type()),
-            fold_header("Content-Transfer-Encoding", encoding.header_value()),
-            encode_body(body, *encoding)
+        Part::Text { body, encoding } => leaf_part(
+            root,
+            vec![
+                ("Content-Type", part.content_type()),
+                (
+                    "Content-Transfer-Encoding",
+                    encoding.header_value().to_string(),
+                ),
+            ],
+            encode_body(body, *encoding),
+        ),
+        Part::Html { body, encoding, .. } => leaf_part(
+            root,
+            vec![
+                ("Content-Type", part.content_type()),
+                (
+                    "Content-Transfer-Encoding",
+                    encoding.header_value().to_string(),
+                ),
+            ],
+            encode_body(trim_trailing_lf(body), *encoding),
         ),
         Part::Calendar { body, .. } => {
             // A non-ASCII calendar body under implicit 7bit is invalid
             // (RFC 2045 §6.1), so the encoding follows the content.
-            let encoding = if is_seven_bit_safe(body) {
-                TransferEncoding::SevenBit
-            } else {
-                TransferEncoding::QuotedPrintable
-            };
-            format!(
-                "{}\n{}\n\n{}",
-                fold_header("Content-Type", &part.content_type()),
-                fold_header("Content-Transfer-Encoding", encoding.header_value()),
-                encode_body(trim_trailing_lf(body), encoding)
+            let encoding = calendar_encoding(body);
+            leaf_part(
+                root,
+                vec![
+                    ("Content-Type", part.content_type()),
+                    (
+                        "Content-Transfer-Encoding",
+                        encoding.header_value().to_string(),
+                    ),
+                ],
+                encode_body(trim_trailing_lf(body), encoding),
             )
         }
-        Part::DeliveryStatus { body } => format!(
-            "{}\n{}\n\n{}",
-            fold_header("Content-Type", "message/delivery-status"),
-            fold_header("Content-Transfer-Encoding", "7bit"),
-            trim_trailing_lf(body)
+        Part::DeliveryStatus { body } => leaf_part(
+            root,
+            vec![
+                ("Content-Type", "message/delivery-status".to_string()),
+                ("Content-Transfer-Encoding", "7bit".to_string()),
+            ],
+            trim_trailing_lf(body).to_string(),
         ),
-        Part::Rfc822 { bytes } => format!(
-            "{}\n{}\n\n{}",
-            fold_header("Content-Type", "message/rfc822"),
-            fold_header("Content-Transfer-Encoding", "7bit"),
-            trim_trailing_lf(&String::from_utf8_lossy(bytes))
+        Part::Rfc822 { bytes } => leaf_part(
+            root,
+            vec![
+                ("Content-Type", "message/rfc822".to_string()),
+                ("Content-Transfer-Encoding", "7bit".to_string()),
+            ],
+            trim_trailing_lf(&String::from_utf8_lossy(bytes)).to_string(),
         ),
         Part::Attachment {
             filename,
             mime,
             payload,
-        } => {
-            let encoded = super::encode::base64_wrap(payload);
-            format!(
-                "{}\n{}\n{}\n\n{}",
-                fold_header("Content-Type", &format!("{mime}; name=\"{filename}\"")),
-                fold_header("Content-Transfer-Encoding", "base64"),
-                fold_header(
+        } => leaf_part(
+            root,
+            vec![
+                ("Content-Type", format!("{mime}; name=\"{filename}\"")),
+                ("Content-Transfer-Encoding", "base64".to_string()),
+                (
                     "Content-Disposition",
-                    &format!("attachment; filename=\"{filename}\"")
+                    format!("attachment; filename=\"{filename}\""),
                 ),
-                trim_trailing_lf(&encoded)
-            )
-        }
+            ],
+            trim_trailing_lf(&super::encode::base64_wrap(payload)).to_string(),
+        ),
+        Part::InlineAttachment {
+            cid,
+            filename,
+            mime,
+            payload,
+        } => leaf_part(
+            root,
+            vec![
+                ("Content-Type", format!("{mime}; name=\"{filename}\"")),
+                ("Content-Transfer-Encoding", "base64".to_string()),
+                ("Content-ID", format!("<{cid}>")),
+                (
+                    "Content-Disposition",
+                    format!("inline; filename=\"{filename}\""),
+                ),
+            ],
+            trim_trailing_lf(&super::encode::base64_wrap(payload)).to_string(),
+        ),
         Part::Multipart {
             boundary, parts, ..
         } => {
@@ -329,6 +407,34 @@ fn render_part(part: &Part, root: bool) -> String {
             out.push_str(&format!("--{boundary}--"));
             out
         }
+    }
+}
+
+/// Leaf part frame: per-part headers, blank line, body — unless the
+/// leaf IS the root, whose headers were pushed into the message
+/// header block by `body_part`.
+fn leaf_part(root: bool, headers: Vec<(&str, String)>, body: String) -> String {
+    if root {
+        return body;
+    }
+    let mut frame = String::new();
+    for (name, value) in &headers {
+        frame.push_str(&fold_header(name, value));
+        frame.push('\n');
+    }
+    frame.push('\n');
+    frame.push_str(&body);
+    frame
+}
+
+/// The one calendar-encoding decision point: 7bit when the body is
+/// 7bit-safe, quoted-printable otherwise (a non-ASCII body under
+/// implicit 7bit is invalid, RFC 2045 §6.1).
+fn calendar_encoding(body: &str) -> TransferEncoding {
+    if is_seven_bit_safe(body) {
+        TransferEncoding::SevenBit
+    } else {
+        TransferEncoding::QuotedPrintable
     }
 }
 

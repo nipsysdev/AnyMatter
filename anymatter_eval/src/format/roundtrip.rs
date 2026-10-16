@@ -10,7 +10,7 @@
 
 use super::emit::EmittedCorpus;
 use super::emit::EmittedMessage;
-use super::headers::{is_dsn, is_esp_mail, is_ooo, pick_wrapped};
+use super::headers::{is_dsn, is_esp_mail, is_ooo, pick_wrapped, BodyShape};
 use super::mbox_io::read_mboxrd;
 use super::threading::{message_id_for, sender_domain, ThreadMap};
 use crate::generate::validate::otp_code_present;
@@ -88,16 +88,40 @@ pub fn validate(
                 ),
             ));
         }
-        match parsed.body_text(0) {
-            Some(text) if text == message.body => {}
-            other => failures.push(failure(
-                &message.email_id,
-                format!(
-                    "decoded body {:?} != composed body {:?}",
-                    other.map(|text| text.into_owned()),
-                    message.body
-                ),
-            )),
+        // HTML-bearing shapes decode an authored html part byte-exact;
+        // html-only mail has no plain part, so the text comparison is
+        // skipped (mail-parser synthesizes a text rendering of the
+        // html that is not world truth); everything else keeps the
+        // text-part equality contract.
+        if let Some(html) = match &message.shape {
+            BodyShape::HtmlOnly { html } | BodyShape::HtmlAlternative { html } => Some(html),
+            _ => None,
+        } {
+            match parsed.body_html(0) {
+                Some(decoded) if decoded.as_ref() == html.as_str() => {}
+                other => failures.push(failure(
+                    &message.email_id,
+                    format!(
+                        "decoded html {:?} != authored html {:?}",
+                        other.map(|h| h.into_owned()),
+                        html
+                    ),
+                )),
+            }
+        }
+        match &message.shape {
+            BodyShape::HtmlOnly { .. } => {}
+            _ => match parsed.body_text(0) {
+                Some(text) if text == message.body => {}
+                other => failures.push(failure(
+                    &message.email_id,
+                    format!(
+                        "decoded body {:?} != composed body {:?}",
+                        other.map(|text| text.into_owned()),
+                        message.body
+                    ),
+                )),
+            },
         }
 
         let in_reply_to = raw_msg_ids(parsed.header_raw("In-Reply-To"));
