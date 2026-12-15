@@ -15,9 +15,9 @@ concurrency:
   group: app-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Jobs run on GitHub-hosted macOS ARM runners (free on this public repo, no
-# waiting on a shared machine). Deno is the only toolchain not preinstalled
-# there, so each job sets it up explicitly.
+# Jobs run on GitHub-hosted macOS ARM runners. mise.toml owns the deno and
+# rust versions for local dev and CI alike; the mise action installs both
+# from it on each runner.
 
 # Job names are app-lint / app-test (not lint / test) so branch-protection
 # required checks stay unambiguous against eval-ci's identically named jobs.
@@ -27,9 +27,9 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          deno-version: v2.9.9
+          cache: true
       - name: App TypeScript
         run: |
           # Root deps are deno-managed (deno.lock, no package-lock) — deno
@@ -43,9 +43,9 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          deno-version: v2.9.9
+          cache: true
       # Hosted runners start with a cold cargo cache; rust-cache persists the
       # src-tauri workspace across runs. Distinct prefix-key per job so the
       # app and eval workspaces never poison each other's caches.
