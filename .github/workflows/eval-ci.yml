@@ -21,13 +21,13 @@ concurrency:
 permissions:
   contents: read
 
-# Jobs run on GitHub-hosted macOS ARM runners (free on this public repo, no
-# waiting on a shared machine). The hosted image ships a stable Rust
-# toolchain and Node; Deno is the only extra toolchain each job sets up.
+# Jobs run on GitHub-hosted macOS ARM runners, with toolchains installed by
+# the mise action from mise.toml (why mise is the single owner: see app-ci).
 # Hosted runners start with a cold cargo cache, so every Rust-building job
-# persists its workspaces via rust-cache with a distinct prefix-key per job
-# (the eval has two Rust workspaces, and they must never share cache keys
-# with the app workflow).
+# persists its workspaces via rust-cache. The per-job prefix-key keeps cache
+# names readable; cache separation comes from each job scoping its own key,
+# not from the prefix itself.
+
 jobs:
   lint:
     runs-on: macos-15

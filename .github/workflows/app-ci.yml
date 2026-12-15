@@ -50,8 +50,9 @@ jobs:
         with:
           cache: true
       # Hosted runners start with a cold cargo cache; rust-cache persists the
-      # src-tauri workspace across runs. Distinct prefix-key per job so the
-      # app and eval workspaces never poison each other's caches.
+      # src-tauri workspace across runs. The prefix-key keeps the cache name
+      # readable; cache separation comes from each job scoping its own key,
+      # not from the prefix itself.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
