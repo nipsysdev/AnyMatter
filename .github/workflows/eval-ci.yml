@@ -18,35 +18,41 @@ concurrency:
   group: eval-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# All jobs run on the owner's Mac Mini via a self-hosted runner (free,
-# unlimited minutes; the machine is the runtime of record anyway). The
-# runner takes one job at a time; when the machine is busy with a model
-# workload, each job's first step parks until the host is genuinely free.
+# Jobs run on GitHub-hosted macOS ARM runners (free on this public repo, no
+# waiting on a shared machine). The hosted image ships a stable Rust
+# toolchain and Node; Deno is the only extra toolchain each job sets up.
+# Hosted runners start with a cold cargo cache, so every Rust-building job
+# persists its workspaces via rust-cache with a distinct prefix-key per job
+# (the eval has two Rust workspaces, and they must never share cache keys
+# with the app workflow).
 jobs:
   lint:
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: macos-14
     timeout-minutes: 75
     defaults:
       run:
         working-directory: anymatter_eval
     steps:
-      # Toolchain is machine-owned (rustup stable on the runner host).
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - name: Wait for the host to be free
-        timeout-minutes: 65
-        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.9.9
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            anymatter_eval
+            anymatter_eval/gui/src-tauri
+          prefix-key: eval-lint
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: GUI Rust lint
         working-directory: anymatter_eval/gui/src-tauri
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
       - name: GUI TypeScript
         working-directory: anymatter_eval/gui
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
           deno task check
           ./node_modules/.bin/eslint .
@@ -56,13 +62,19 @@ jobs:
     # library including macOS-only window/AX code — it cannot build on
     # Linux. Integration tests compile everywhere (lint job) but only
     # run here, after the CLI binary is built.
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: macos-14
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - name: Wait for the host to be free
-        timeout-minutes: 65
-        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.9.9
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            anymatter_eval
+            anymatter_eval/gui/src-tauri
+          prefix-key: eval-test
       # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
       # gitignored and machine-local, but tauri-build validates its
       # existence even for plain bin builds. The eval never uses bundled
@@ -78,12 +90,9 @@ jobs:
         working-directory: anymatter_eval
       - name: GUI Rust tests
         working-directory: anymatter_eval/gui/src-tauri
-        run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
-          cargo test
+        run: cargo test
       - name: GUI frontend tests
         working-directory: anymatter_eval/gui
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
           deno task test
