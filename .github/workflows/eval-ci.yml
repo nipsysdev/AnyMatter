@@ -27,7 +27,7 @@ concurrency:
 # with the app workflow).
 jobs:
   lint:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 75
     defaults:
       run:
@@ -62,7 +62,7 @@ jobs:
     # library including macOS-only window/AX code — it cannot build on
     # Linux. Integration tests compile everywhere (lint job) but only
     # run here, after the CLI binary is built.
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0

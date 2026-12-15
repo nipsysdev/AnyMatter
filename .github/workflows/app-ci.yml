@@ -23,7 +23,7 @@ concurrency:
 # required checks stay unambiguous against eval-ci's identically named jobs.
 jobs:
   app-lint:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -39,7 +39,7 @@ jobs:
           ./node_modules/.bin/eslint .
 
   app-test:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
