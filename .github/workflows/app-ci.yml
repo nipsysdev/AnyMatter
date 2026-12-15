@@ -18,15 +18,20 @@ concurrency:
 permissions:
   contents: read
 
-# Jobs run on GitHub-hosted macOS ARM runners. mise.toml owns the deno and
-# rust versions for local dev and CI alike; the mise action installs both
-# from it on each runner.
+# Jobs run on GitHub-hosted macOS ARM runners. mise is the single owner of
+# tool versions because they live once, in mise.toml, for local dev and CI
+# alike; the mise action installs deno and rust from it on each runner.
+# The two cache layers compose: mise-action's cache persists toolchains
+# across runs, rust-cache persists build artifacts — and a rust version
+# bump in mise.toml invalidates rust-cache keys via the compiler version.
 
 # Job names are app-lint / app-test (not lint / test) so branch-protection
 # required checks stay unambiguous against eval-ci's identically named jobs.
 jobs:
   app-lint:
     runs-on: macos-15
+    # Timeouts are sized for cold first runs (empty caches); warm runs
+    # measure well under.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -50,9 +55,10 @@ jobs:
         with:
           cache: true
       # Hosted runners start with a cold cargo cache; rust-cache persists the
-      # src-tauri workspace across runs. The prefix-key keeps the cache name
-      # readable; cache separation comes from each job scoping its own key,
-      # not from the prefix itself.
+      # src-tauri workspace across runs. The prefix-key is readable naming;
+      # separation comes from each job scoping its own key AND from
+      # rust-cache deliberately sharing one dependencies cache across jobs
+      # (that cache is keyed on Cargo.lock + the rustc version).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
