@@ -18,6 +18,9 @@ concurrency:
   group: eval-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 # Jobs run on GitHub-hosted macOS ARM runners (free on this public repo, no
 # waiting on a shared machine). The hosted image ships a stable Rust
 # toolchain and Node; Deno is the only extra toolchain each job sets up.
@@ -28,7 +31,7 @@ concurrency:
 jobs:
   lint:
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: anymatter_eval
@@ -63,7 +66,7 @@ jobs:
     # Linux. Integration tests compile everywhere (lint job) but only
     # run here, after the CLI binary is built.
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
