@@ -1,6 +1,6 @@
 //! The fairness-law gate: every strict-count answer must be
-//! reader-derivable from the mail itself, through varied evidence
-//! (docs/spec-112-corpus-v2.md §7). A counted matter whose members
+//! reader-derivable from the mail itself, through varied evidence.
+//! A counted matter whose members
 //! carry no sanctioned anchoring never freezes.
 
 use super::{error, Ctx, Finding};

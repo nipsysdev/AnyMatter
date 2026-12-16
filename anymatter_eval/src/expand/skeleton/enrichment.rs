@@ -544,8 +544,7 @@ pub(super) fn complete_matter_mentions(
     }
 }
 
-// -- corpus-v2 evidence dial (docs/spec-112-corpus-v2.md §5, docs/
-//    style-guide-realism.md §2) --
+// -- corpus-v2 evidence dial (docs/style-guide-realism.md §2) --
 
 /// Shares of the matters per evidence profile. The mix sits inside the
 /// style guide's §2 bands; the small-matter rounding (a one-member

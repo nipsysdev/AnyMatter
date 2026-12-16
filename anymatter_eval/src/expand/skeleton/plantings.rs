@@ -1,4 +1,4 @@
-//! Story-decided corpus-v2 plantings (docs/spec-112-corpus-v2.md §5):
+//! Story-decided corpus-v2 plantings:
 //! the relation-bearing machine mail inside a matter,
 //! subject-anchored human one-offs, the thin-subject reveal seed,
 //! gesture gold and the yearly-series matter pair, and the
