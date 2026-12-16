@@ -1,6 +1,6 @@
 # Expander architecture synthesis — three-perspective review
 
-Inputs: architectural review of `src/expand.rs` (internal), structured-output
+Inputs: architectural review of `src/expand/` (internal), structured-output
 research (`structured-output-options.md`), synthetic-corpus prior art
 (`synthetic-corpus-patterns.md`), plus direct API probes. All three
 perspectives converge on the same verdict.
@@ -71,7 +71,7 @@ already proved the pipeline once (law-validation, 122 emails, lint-clean
 — with honest scars: 0/2 traps, synthetic extra-N@ senders, reference
 domain leakage).
 
-- **Freeze** `expand.rs` as-is (tag on the branch); no further patches —
+- **Freeze** `src/expand/` as-is (tag on the branch); no further patches —
   every patch so far added a loop that interacts with the others.
 - **Close out** the reference scenario + format + lint.
 - **Open a follow-up story**: "Expander v2 — skeleton by code" (~the
