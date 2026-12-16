@@ -865,7 +865,7 @@ fn write_report(model: &str, results: &[(CellSpec, CellMetrics)], repeats: usize
 
     let pct = |r: Option<f64>| r.map(|v| format!("{:.2}", v)).unwrap_or("-".to_string());
     let mut md = String::new();
-    md.push_str("# Sectioned-selection stress battery (story #116)\n\n");
+    md.push_str("# Sectioned-selection stress battery\n\n");
     md.push_str(&format!(
         "Instrument: `src-tauri/src/ask/pick_stress/mod.rs` — `#[ignore]`d live test\n\
          (`PICK_STRESS_SIDECAR_CMD=... cargo test --lib pick_stress_run -- --ignored --nocapture`\n\
