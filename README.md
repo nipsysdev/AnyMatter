@@ -5,7 +5,7 @@ AnyMatter reads your mail locally, builds a knowledge base — matters, entities
 relationships, action items — and answers questions about it through an
 ask-only UI. It never composes, sends, or replies. All inference runs locally
 on Apple Silicon via [SwiftLM](https://github.com/SharpAI/SwiftLM) (MLX) — no
-cloud, no telemetry. Open-source core, AGPL-3.0.
+cloud, no telemetry. Open-source core, MIT.
 
 ## Status
 

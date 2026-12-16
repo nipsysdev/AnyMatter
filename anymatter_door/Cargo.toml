@@ -3,7 +3,7 @@ name = "anymatter_door"
 version = "0.1.0"
 edition = "2021"
 description = "Portable sidecar front-door core: claim, adopt-or-spawn, health probes, process-group teardown"
-license = "AGPL-3.0-only"
+license = "MIT"
 
 [dependencies]
 libc = "0.2"
