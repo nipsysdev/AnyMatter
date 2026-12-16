@@ -3,7 +3,7 @@ name = "anymatter-cli"
 version = "0.1.0"
 edition = "2021"
 description = "Headless MCP server exposing AnyMatter's store pipeline over stdio"
-license = "AGPL-3.0-only"
+license = "MIT"
 
 [dependencies]
 anymatter = { path = "../.." }

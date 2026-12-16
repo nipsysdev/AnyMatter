@@ -3,7 +3,7 @@ name = "anymatter_eval"
 version = "0.1.0"
 edition = "2021"
 description = "Synthetic email dataset generator and evaluation harness for AnyMatter"
-license = "AGPL-3.0-only"
+license = "MIT"
 
 [dependencies]
 anymatter_door = { path = "../anymatter_door" }

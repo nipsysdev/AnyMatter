@@ -3,7 +3,7 @@ name = "anymatter-eval-gui"
 version = "0.1.0"
 edition = "2021"
 description = "Owner-facing dashboard app for the AnyMatter eval harness"
-license = "AGPL-3.0-only"
+license = "MIT"
 default-run = "anymatter-eval-gui"
 
 [lib]
