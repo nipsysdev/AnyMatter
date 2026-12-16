@@ -1,64 +1,58 @@
 name: app-ci
 
-# The app's own gates (repo root + src-tauri). Deliberately its own workflow,
-# not steps inside eval-ci: the codebase splits into separate repos (#104),
-# and each workflow file follows its future repo out unchanged.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-# Same lane discipline as eval-ci: a new push to the same ref supersedes its
-# in-flight run; the event name keeps PR runs and main runs in separate lanes.
+# The event name keeps PR runs and main runs in separate lanes so one never cancels the other.
 concurrency:
   group: app-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Same self-hosted runner + host-busy discipline as eval-ci (the runner takes
-# one job at a time; jobs park while model workloads hold the 16GB machine).
+permissions:
+  contents: read
 
-# Job names are app-lint / app-test (not lint / test) so branch-protection
-# required checks stay unambiguous against eval-ci's identically named jobs.
+# Prefixed job names keep branch-protection required checks distinct from eval-ci's lint and test.
 jobs:
   app-lint:
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 75
+    runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - name: Wait for the host to be free
-        timeout-minutes: 65
-        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+      # Root deps are deno-managed (deno.lock, no package-lock); deno install provisions node_modules.
       - name: App TypeScript
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
-          # Root deps are deno-managed (deno.lock, no package-lock) — deno
-          # install provisions node_modules; npm ci has no lockfile to read.
           deno install
           ./node_modules/.bin/tsc
           ./node_modules/.bin/eslint .
 
   app-test:
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 75
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - name: Wait for the host to be free
-        timeout-minutes: 65
-        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
-      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
-      # gitignored and machine-local, but tauri-build validates its
-      # existence even for plain bin builds. Empty stubs satisfy the check.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          prefix-key: app-test
+      # tauri-build validates src-tauri/resources/ existence even for plain bin builds;
+      # those files are gitignored and machine-local, so empty stubs satisfy the check.
       - run: |
           mkdir -p resources/swiftlm
           touch resources/mlx.metallib
         working-directory: src-tauri
       - name: App Rust tests
-        # The lib + cli_mcp suites (the check-local cargo leg).
         working-directory: src-tauri
         run: cargo test --workspace
       - name: App frontend tests
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           deno install
           deno task test

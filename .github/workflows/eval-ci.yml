@@ -1,73 +1,72 @@
 name: eval-ci
 
-# push covers direct-to-main (the squash commit is a new commit); every PR
-# targeting main runs the same suite BEFORE merge — branch protection treats
-# the lint/test jobs as required checks, so no paths filter here: a filtered
-# workflow leaves required checks forever "pending" on PRs that touch only
-# unrelated files, blocking the merge.
+# No paths filter: a filtered workflow leaves required checks forever pending
+# on PRs that touch only unrelated files, blocking the merge.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-# A new push to the same ref supersedes its in-flight run instead of queueing
-# behind it. The event name in the group keeps PR runs and main runs in
-# separate lanes so one can never cancel the other.
+# The event name keeps PR runs and main runs in separate lanes so one never cancels the other.
 concurrency:
   group: eval-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# All jobs run on the owner's Mac Mini via a self-hosted runner (free,
-# unlimited minutes; the machine is the runtime of record anyway). The
-# runner takes one job at a time; when the machine is busy with a model
-# workload, each job's first step parks until the host is genuinely free.
+permissions:
+  contents: read
+
 jobs:
   lint:
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 75
+    runs-on: macos-15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: anymatter_eval
     steps:
-      # Toolchain is machine-owned (rustup stable on the runner host).
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - name: Wait for the host to be free
-        timeout-minutes: 65
-        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            anymatter_eval
+            anymatter_eval/gui/src-tauri
+          prefix-key: eval-lint
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: GUI Rust lint
         working-directory: anymatter_eval/gui/src-tauri
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
       - name: GUI TypeScript
         working-directory: anymatter_eval/gui
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
           deno task check
           ./node_modules/.bin/eslint .
 
   test:
-    # The eval drives the real anymatter-cli, which links the full app
-    # library including macOS-only window/AX code — it cannot build on
-    # Linux. Integration tests compile everywhere (lint job) but only
-    # run here, after the CLI binary is built.
-    runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 75
+    # The eval drives anymatter-cli, which links macOS-only native code (window/AX layer);
+    # that keeps this suite on macos-15.
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - name: Wait for the host to be free
-        timeout-minutes: 65
-        run: ${{ github.workspace }}/scripts/ci/host-gate.sh
-      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
-      # gitignored and machine-local, but tauri-build validates its
-      # existence even for plain bin builds. The eval never uses bundled
-      # resources — model endpoints come from env — so empty stubs satisfy
-      # the check.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri
+            anymatter_eval
+            anymatter_eval/gui/src-tauri
+          prefix-key: eval-test
+      # tauri-build validates src-tauri/resources/ existence even for plain bin builds;
+      # those files are gitignored and machine-local, so empty stubs satisfy the check.
       - run: |
           mkdir -p resources/swiftlm
           touch resources/mlx.metallib
@@ -78,12 +77,9 @@ jobs:
         working-directory: anymatter_eval
       - name: GUI Rust tests
         working-directory: anymatter_eval/gui/src-tauri
-        run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
-          cargo test
+        run: cargo test
       - name: GUI frontend tests
         working-directory: anymatter_eval/gui
         run: |
-          export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
           npm ci --no-fund --no-audit
           deno task test
