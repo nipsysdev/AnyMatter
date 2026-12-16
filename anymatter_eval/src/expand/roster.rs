@@ -48,8 +48,8 @@ pub struct OrgHint {
     pub name: String,
     pub domain: String,
     /// bank | saas | newsletter | list | school | client | vendor |
-    /// signage | fintech. The last two are story-planted kinds (corpus
-    /// spec §5): their mail mints in the skeleton plantings pass, not
+    /// signage | fintech. The last two are deliberately planted kinds:
+    /// their mail mints in the skeleton plantings pass, not
     /// the generic service-purpose loop.
     pub kind: String,
     #[serde(default = "default_language")]

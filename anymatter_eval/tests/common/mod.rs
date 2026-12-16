@@ -295,7 +295,7 @@ pub fn assert_enrichment_axes(world: &World) {
     );
 }
 
-/// The corpus-v2 story plantings (corpus spec §5): the relation-bearing
+/// The corpus-v2 authored plantings: the relation-bearing
 /// machine-mail shapes, gesture gold and yearly-series pair, and the
 /// Wise event mail.
 /// Shared by the northlight skeleton tests only — the FROZEN world

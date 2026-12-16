@@ -1,6 +1,6 @@
 # Expander architecture synthesis — three-perspective review
 
-Inputs: architectural review of `src/expand/` (internal), structured-output
+Inputs: architectural review of `src/expand/`, structured-output
 research (`structured-output-options.md`), synthetic-corpus prior art
 (`synthetic-corpus-patterns.md`), plus direct API probes. All three
 perspectives converge on the same verdict.
@@ -74,13 +74,13 @@ domain leakage).
 - **Freeze** `src/expand/` as-is (tag on the branch); no further patches —
   every patch so far added a loop that interacts with the others.
 - **Close out** the reference scenario + format + lint.
-- **Open a follow-up story**: "Expander v2 — skeleton by code" (~the
+- **Follow-up item**: "Expander v2 — skeleton by code" (~the
   400-line stages-5-8 rewrite the review sketches, plus the append-only
   log). Admission ticket: one clean second machine scenario — traps
   intact, no synthetic addresses, no manual surgery. The follow-up then reuses
   the fragment-fill client for email bodies.
 
-## Process lesson (for the skill library)
+## Lesson recorded for future maintenance
 
 The multi-minute live-run loop was a methodology failure: each run
 surfaced one failure class at ~5-minute cost. The fix — turning

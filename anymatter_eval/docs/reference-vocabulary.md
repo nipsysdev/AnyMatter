@@ -1,12 +1,12 @@
 # Reference vocabulary — how corpus-v2 mail refers to ongoing work
 
-Status: Sanctioned cross-reference vocabulary for corpus v2 · EN shapes mined (m) from the 2026-10-07 real-mail study, FR shapes authored (adj). Consumed by the generator's fill notes (`expand/skeleton/filler.rs::extend_note_context`), the subject brief (`generate/compile.rs::subject_brief` + matter fallback), question wording (spec §6), and the evidence gate's sanctioned-forms list (spec §7).
+Status: Sanctioned cross-reference vocabulary for corpus v2 · EN shapes mined (m) from the 2026-10-07 real-mail study, FR shapes authored (adj). Consumed by the generator's fill notes (`expand/skeleton/filler.rs::extend_note_context`), the subject brief (`generate/compile.rs::subject_brief` + matter fallback), question wording, and the evidence gate's sanctioned-forms list.
 
 ## 1. Purpose and laws
 
 Corpus-v2 human mail refers to ongoing work the way real people do. A reader meets a matter through THESE forms — a name woven into a typed phrase, or a back-reference that carries no name at all.
 
-- **Realism law** (spec §2 law 2): no form stamps a label. Never "matter:", "re: M01", "[M03]", or any id-shaped token. A matter surfaces as its name, a sanctioned short form, or not at all.
+- **Realism law**: no form stamps a label. Never "matter:", "re: M01", "[M03]", or any id-shaped token. A matter surfaces as its name, a sanctioned short form, or not at all.
 - **One-anchor law** (the Q03 lesson): a shape instance carries at most ONE anchor. "the <X> deal" names one thing — never "the <X> rebrand announcement" or any form that demands two terms at once.
 - **Band law**: MATTER-REFERRING forms are the body-anchor evidence route; CHAIN-REFERRING forms are the thread-connection route. Together they land inside D1's member-evidence band (0.65–0.88 overall; per-matter profiles in D1 §2). Chain forms are a rare save, never a uniform crutch: back-reference compensation ≤0.10.
 - **Typeable law**: every shape reads as something a person types. RE:/FW: prefixes are thread machinery (D1 subject shapes), not vocabulary; vocabulary shapes are typed words in bodies and fresh-send subjects, never mid-thread subject rewrites.
@@ -22,7 +22,7 @@ Slot grammar: `<X>` = a matter-name token — the full matter name or its sancti
 | `the <X> contract` | MATTER-REFERRING | Negotiation and legal arcs |
 | `the <X> proposal` | MATTER-REFERRING | Bid and offer arcs |
 | `the <X> case` | MATTER-REFERRING | Legal/regulatory-flavored matters only |
-| `about <X>` | MATTER-REFERRING | Most neutral reference; also the sanctioned question-wording form (spec §6) |
+| `about <X>` | MATTER-REFERRING | Most neutral reference; also the sanctioned question-wording form |
 | `regarding <X>` | MATTER-REFERRING | Stiffer register; same family as the row below |
 | `in regard to <X>` | MATTER-REFERRING | Mined variant of regarding; distinct surface structure, so separately listed |
 | `following up on <X>` | MATTER-REFERRING | Chase and nudge beats |

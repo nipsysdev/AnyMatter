@@ -1,4 +1,4 @@
-//! Story-decided corpus-v2 plantings:
+//! Deliberately planted corpus-v2 mail:
 //! the relation-bearing machine mail inside a matter,
 //! subject-anchored human one-offs, the thin-subject reveal seed,
 //! gesture gold and the yearly-series matter pair, and the

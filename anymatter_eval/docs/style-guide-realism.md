@@ -6,19 +6,19 @@ This doc is the contract between the measured study and the mail generator. Corp
 
 ## 1. Target table
 
-Provenance marks: **m** = measured in the study (with n); **adj** = 2026 era adjustment, direction stated; **der** = derived from measured numbers (discretization or ratio). Where the spec table and the study outputs disagree, the spec table wins; both disagreements are listed in §4.
+Provenance marks: **m** = measured in the study (with n); **adj** = 2026 era adjustment, direction stated; **der** = derived from measured numbers (discretization or ratio). Where the target table and the study outputs disagree, the target table wins; both disagreements are listed in §4.
 
 | Metric | Measured anchor (n) | Era adjustment (2026 direction) | Target range (conformance-enforced) | Notes |
 |---|---|---|---|---|
 | Greeting mix | 83.8% open with nothing; of the 16.2% greeted: bare vocative 63.7%, dear 10.6%, hi 10.5%, hey 5.0% (m, Enron interpersonal n=224,402). Ours: 82% greet, "hi" top at 39% | 2001–03 bare-vocative culture runs higher than 2026 norms; 2026 personal mail leans hi/hey, dear stays rare | nothing+bare vocative 0.45–0.60; hi+hey 0.25–0.40; dear ≤0.05 (adj) | Family weights in §2 |
-| Sign-off mix | 70.7% none; of the 29.3% that sign off: bare name 52.5%, thanks-family ~32%, regards 5.1% (m, n=224,402). Ours: 77% sign off | 2026 uses short closers (thanks/best/cheers) more, bare-name closers less | none+bare-name 0.55–0.70; short closers 0.30–0.45 (adj) | Spec's "71%" is the none-only rate; see §4 |
-| Subject shapes | ≤2 words 21.8%; mean 4.7 words; RE: 31.6%; FW: 9.7%; empty 1.6% per spec (m, Enron full n=249,239) | Throwaway subjects and RE: semantics era-stable; keep ~1 in 5 short | empty 0.01–0.03; ≤2-word 0.15–0.25; 3–5-word 0.40–0.55; 6+-word 0.22–0.35; mean 4.2–5.2 words (der) | enron_full reports empty 3.5%; spec wins — §4 |
+| Sign-off mix | 70.7% none; of the 29.3% that sign off: bare name 52.5%, thanks-family ~32%, regards 5.1% (m, n=224,402). Ours: 77% sign off | 2026 uses short closers (thanks/best/cheers) more, bare-name closers less | none+bare-name 0.55–0.70; short closers 0.30–0.45 (adj) | The 71% figure is the none-only rate; see §4 |
+| Subject shapes | ≤2 words 21.8%; mean 4.7 words; RE: 31.6%; FW: 9.7%; empty 1.6% (m, Enron full n=249,239) | Throwaway subjects and RE: semantics era-stable; keep ~1 in 5 short | empty 0.01–0.03; ≤2-word 0.15–0.25; 3–5-word 0.40–0.55; 6+-word 0.22–0.35; mean 4.2–5.2 words (der) | enron_full reports empty 3.5%; target table wins — §4 |
 | Length, originals | New-content words: median 85, p25 36, p75 210, p90 515, mean 248.5 (m, n=124,430). Ours: median 57, p10–p90 33–119 | Substance length era-stable; 2026 phone-terseness lives in persona spread, not in the median | Histogram in §2 (der); originals median 70–100; ≥500-word share 0.07–0.15 | Buckets discretize the measured percentiles |
 | Replies vs originals | Replies median 117 vs originals 85 (m, replies n=77,055) — replies longer; ours matches in direction (106 vs 57) | Stable | Reply/original median ratio 1.2–1.6 (der from 117/85 ≈ 1.38) | Multiplier rule in §2 |
 | Messiness budget | Slang/typo markers on 6.6% of Enron mail, 13.9% of SA ham (m). Ours: 0% (typo_budget pinned 0) | No era shift; the two corpora bracket the target | Overall marker share 0.05–0.07; ≥30% of personas at exactly 0 (der mechanism) | Uneven per persona — some never |
 | Per-persona voice | Per-sender median length p10=42 / median=104 / p90=307, ~7.3× spread (m, 1,339 senders ≥20 msgs); exclam 0.0–0.85 and questions 0.11–1.44 per 100 words (p10–p90, m) | Spread is a human constant; fingerprints restyled for 2026 (no emoji required) | Persona-median p90/p10 ≥4.0; ≥3 distinct punctuation fingerprints (der floor, toward 7×) | Fingerprint rates in §2 |
 | Anchoring band | Member emails: 65% body-anchored + 2% descriptive-original + 23% chain-only + 10% none (m, n=200 sampled over 17,831 multi-message conversations of 126,366 threads) | Deal-number anchoring and RE: semantics era-stable | Overall member-evidence 0.65–0.88; per-matter profiles in §2; strict-count matters 1.00 via varied evidence | Ours 94% = over-anchored |
-| French share | ~19% of personal mail (corpus invariant, spec law — not study-measured; calendar is institution machine mail and never counts) | n/a — unchanged | 0.17–0.21 of personal mail | Study corpora are EN; FR texture authored in D2 |
+| French share | ~19% of personal mail (corpus invariant by design — not study-measured; calendar is institution machine mail and never counts) | n/a — unchanged | 0.17–0.21 of personal mail | Study corpora are EN; FR texture authored in D2 |
 | Thread-subject law | Carried subjects verbatim 100% (m, n=110 prefixed); mid-thread rewrites 0% (m); fresh same-topic sends without RE: 29.5% (m); back-reference compensation 6% of anchor-poor, 4/66 (m) | Era-stable | Mid-thread rewrites 0; fresh same-topic 0.25–0.35 restated in body; back-ref compensation ≤0.10 | The body-side restatement law feeds D3 |
 
 ## 2. Machine-facing targets
@@ -69,13 +69,13 @@ Subject-shape shares (sum = 1.0) plus reply-prefix share:
 
 ```yaml
 subject_shapes:
-  empty: 0.02            # spec anchor 1.6% (m-spec); enron_full 3.5% (m) — §4
+  empty: 0.02            # target anchor 1.6% (m); enron_full 3.5% (m) — §4
   le_2_words: 0.20       # measured 0.218 (m)
   words_3_5: 0.48        # der; positions mean at 4.7 words (m)
   words_6_plus: 0.30     # der
 ```
 
-Reply share (measured RE: 0.316) is thread TOPOLOGY, frozen by the texture-only realism boundary (spec §5: topology unchanged) — the corpus keeps its existing thread structure, so reply share is not a v2 knob and is excluded from v2 conformance; revisit only alongside a topology-era change.
+Reply share (measured RE: 0.316) is thread TOPOLOGY, frozen by the texture-only realism boundary (thread topology stays unchanged) — the corpus keeps its existing thread structure, so reply share is not a v2 knob and is excluded from v2 conformance; revisit only alongside a topology-era change.
 
 Messiness rule: `typo_rate: 0.06` overall (email-level marker share). Mechanism: persona informality classes assigned at roster build — messy ≈20% of personas (markers land on ~25–30% of their mail), occasional ≈45% (markers on ~3–5% of their mail), never ≥30% (budget 0 always) (der; calibrated so the email-level share = 0.20×0.27 + 0.45×0.04 ≈ 0.07). The email-level marker share must land 0.05–0.07; markers are never spread uniformly across personas.
 
@@ -115,8 +115,8 @@ Principle: the corpus must sit inside these ranges, and the check compares again
 
 ## 4. Provenance
 
-Era caveat: the Enron corpus is 2001–03 corporate plaintext culture — Outlook/PST habits, no HTML quoting, no chat-influenced terseness. The bare-vocative opener and no-signoff rates likely run higher than 2026 norms; RE: semantics, deal-number anchoring ("the <X> deal"), and body-side topic restatement look era-stable. Every target above takes direction from the data with a stated 2026 adjustment — never an era clone (spec §3, ruling 12.3).
+Era caveat: the Enron corpus is 2001–03 corporate plaintext culture — Outlook/PST habits, no HTML quoting, no chat-influenced terseness. The bare-vocative opener and no-signoff rates likely run higher than 2026 norms; RE: semantics, deal-number anchoring ("the <X> deal"), and body-side topic restatement look era-stable. Every target above takes direction from the data with a stated 2026 adjustment — never an era clone.
 
-Disagreements (spec table wins): (1) empty-subject share — spec 1.6% vs enron_full 3.5%; the 1.6% matches the 1,581-message role-diverse sample. Anchor 1.6%; the 0.01–0.03 band brackets both. (2) The spec's sign-off row "71% nothing / bare name" quotes the none-only rate (report.md: 71% none); none+bare-name measures ≈86% of all mail. The spec direction ("majority bare-name or none") governs, and the adjusted 2026 band (0.55–0.70) deliberately sits below the measured era rate.
+Disagreements (target table wins): (1) empty-subject share — target 1.6% vs enron_full 3.5%; the 1.6% matches the 1,581-message role-diverse sample. Anchor 1.6%; the 0.01–0.03 band brackets both. (2) The original sign-off row "71% nothing / bare name" quotes the none-only rate (report.md: 71% none); none+bare-name measures ≈86% of all mail. That direction ("majority bare-name or none") governs, and the adjusted 2026 band (0.55–0.70) deliberately sits below the measured era rate.
 
 Study artifacts: raw corpora, per-mailbox splits, and mined phrase counts live in `.study-realmail/` (gitignored, local-only). Aggregate numbers may be cited with provenance; verbatim real-email text and real names never enter the repo; phrase examples stay placeholder-anonymized ("the <X> deal", "your <note> of <date>", "per our <call>").

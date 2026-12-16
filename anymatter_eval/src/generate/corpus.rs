@@ -150,7 +150,7 @@ fn strict_evidence_surfaces(world: &World, envelopes: &BTreeMap<String, BodyEnve
             } else {
                 format!(": {}", offenders.join("; "))
             },
-            "(spec-112 §7 evidence gate)"
+            "(evidence gate)"
         ),
     }
 }

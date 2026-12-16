@@ -529,7 +529,7 @@ pub(super) fn build_org_purposes(
                     ));
                 }
             }
-            // Story-planted org kinds (corpus spec §5): their mail is
+            // Org kinds with authored plantings: their mail is
             // minted by the plantings pass after the last numbered
             // email, so this loop must never add early purposes under
             // their ids — the frozen E-numbering and the gold key over
