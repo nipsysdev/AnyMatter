@@ -1,16 +1,12 @@
 name: app-ci
 
-# The app's own gates (repo root + src-tauri). Deliberately its own workflow,
-# not steps inside eval-ci: the codebase splits into separate repos (#104),
-# and each workflow file follows its future repo out unchanged.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-# Same lane discipline as eval-ci: a new push to the same ref supersedes its
-# in-flight run; the event name keeps PR runs and main runs in separate lanes.
+# The event name keeps PR runs and main runs in separate lanes so one never cancels the other.
 concurrency:
   group: app-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -18,30 +14,19 @@ concurrency:
 permissions:
   contents: read
 
-# Jobs run on GitHub-hosted macOS ARM runners. mise is the single owner of
-# tool versions because they live once, in mise.toml, for local dev and CI
-# alike; the mise action installs deno and rust from it on each runner.
-# The two cache layers compose: mise-action's cache persists toolchains
-# across runs, rust-cache persists build artifacts — and a rust version
-# bump in mise.toml invalidates rust-cache keys via the compiler version.
-
-# Job names are app-lint / app-test (not lint / test) so branch-protection
-# required checks stay unambiguous against eval-ci's identically named jobs.
+# Prefixed job names keep branch-protection required checks distinct from eval-ci's lint and test.
 jobs:
   app-lint:
     runs-on: macos-15
-    # Timeouts are sized for cold first runs (empty caches); warm runs
-    # measure well under.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           cache: true
+      # Root deps are deno-managed (deno.lock, no package-lock); deno install provisions node_modules.
       - name: App TypeScript
         run: |
-          # Root deps are deno-managed (deno.lock, no package-lock) — deno
-          # install provisions node_modules; npm ci has no lockfile to read.
           deno install
           ./node_modules/.bin/tsc
           ./node_modules/.bin/eslint .
@@ -54,24 +39,17 @@ jobs:
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           cache: true
-      # Hosted runners start with a cold cargo cache; rust-cache persists the
-      # src-tauri workspace across runs. The prefix-key is readable naming;
-      # separation comes from each job scoping its own key AND from
-      # rust-cache deliberately sharing one dependencies cache across jobs
-      # (that cache is keyed on Cargo.lock + the rustc version).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           prefix-key: app-test
-      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
-      # gitignored and machine-local, but tauri-build validates its
-      # existence even for plain bin builds. Empty stubs satisfy the check.
+      # tauri-build validates src-tauri/resources/ existence even for plain bin builds;
+      # those files are gitignored and machine-local, so empty stubs satisfy the check.
       - run: |
           mkdir -p resources/swiftlm
           touch resources/mlx.metallib
         working-directory: src-tauri
       - name: App Rust tests
-        # The lib + cli_mcp suites (the check-local cargo leg).
         working-directory: src-tauri
         run: cargo test --workspace
       - name: App frontend tests

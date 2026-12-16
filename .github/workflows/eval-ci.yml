@@ -1,19 +1,14 @@
 name: eval-ci
 
-# push covers direct-to-main (the squash commit is a new commit); every PR
-# targeting main runs the same suite BEFORE merge — branch protection treats
-# the lint/test jobs as required checks, so no paths filter here: a filtered
-# workflow leaves required checks forever "pending" on PRs that touch only
-# unrelated files, blocking the merge.
+# No paths filter: a filtered workflow leaves required checks forever pending
+# on PRs that touch only unrelated files, blocking the merge.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-# A new push to the same ref supersedes its in-flight run instead of queueing
-# behind it. The event name in the group keeps PR runs and main runs in
-# separate lanes so one can never cancel the other.
+# The event name keeps PR runs and main runs in separate lanes so one never cancels the other.
 concurrency:
   group: eval-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -21,22 +16,9 @@ concurrency:
 permissions:
   contents: read
 
-# Jobs run on GitHub-hosted macOS ARM runners, with toolchains installed by
-# the mise action from mise.toml (why mise is the single owner: see app-ci).
-# The two cache layers compose: mise-action's cache persists toolchains
-# across runs, rust-cache persists build artifacts — and a rust version
-# bump in mise.toml invalidates rust-cache keys via the compiler version.
-# Hosted runners start with a cold cargo cache, so every Rust-building job
-# persists its workspaces via rust-cache. The per-job prefix-key is readable
-# naming; separation comes from each job scoping its own key AND from
-# rust-cache deliberately sharing one dependencies cache across jobs (that
-# cache is keyed on Cargo.lock + the rustc version).
-
 jobs:
   lint:
     runs-on: macos-15
-    # Timeouts are sized for cold first runs (empty caches); warm runs
-    # measure well under.
     timeout-minutes: 20
     defaults:
       run:
@@ -67,11 +49,8 @@ jobs:
           ./node_modules/.bin/eslint .
 
   test:
-    # The eval drives the real anymatter-cli, which links the full app
-    # library including macOS-only native code (window/AX layer) — that
-    # macOS-only native code keeps this suite on macos-15. Integration
-    # tests compile everywhere (lint job) but only run here, after the
-    # CLI binary is built.
+    # The eval drives anymatter-cli, which links macOS-only native code (window/AX layer);
+    # that keeps this suite on macos-15.
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -86,11 +65,8 @@ jobs:
             anymatter_eval
             anymatter_eval/gui/src-tauri
           prefix-key: eval-test
-      # src-tauri/resources/ (SwiftLM sidecar, mlx.metallib) is
-      # gitignored and machine-local, but tauri-build validates its
-      # existence even for plain bin builds. The eval never uses bundled
-      # resources — model endpoints come from env — so empty stubs satisfy
-      # the check.
+      # tauri-build validates src-tauri/resources/ existence even for plain bin builds;
+      # those files are gitignored and machine-local, so empty stubs satisfy the check.
       - run: |
           mkdir -p resources/swiftlm
           touch resources/mlx.metallib
