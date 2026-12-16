@@ -1,6 +1,6 @@
 # Structured-output options for the AnyMatter expander (z.ai GLM API)
 
-Research date: 2026-09-08. Scope: making GLM 5.3 via the z.ai API
+Scope: making GLM 5.3 via the z.ai API
 (`https://api.z.ai/api/coding/paas/v4/chat/completions`) emit large,
 strictly-valid structured JSON (fictional email universes: cast, threads,
 emails with ~15 fields each, staged calls). Observed failure classes:

@@ -1,7 +1,7 @@
 //! Story-decided corpus-v2 plantings (docs/spec-112-corpus-v2.md §5):
-//! the #18 shapes (a relation-bearing machine mail inside a matter,
-//! subject-anchored human one-offs, the thin-subject reveal seed),
-//! #131's gesture gold and the yearly-series matter pair, and #119's
+//! the relation-bearing machine mail inside a matter,
+//! subject-anchored human one-offs, the thin-subject reveal seed,
+//! gesture gold and the yearly-series matter pair, and the
 //! Wise money-in/out event mail, plus the dated gold families —
 //! promises, invoice/balance mail, and the signage status stream —
 //! whose value tables feed the query layer. Every ruling that puts
@@ -112,7 +112,7 @@ pub(super) fn mint_story_plantings(
             .and_then(|date| date.and_hms_opt(12, 0, 0))
             .ok_or_else(|| format!("plantings: invalid date {year}-{month:02}-{day:02}"))
     };
-    // -- #18: relation-bearing machine mail inside a matter. The
+    // -- Relation-bearing machine mail inside a matter. The
     // signage vendor's order confirmation names the Halcyon rebrand
     // work the way a vendor would; the gold files it under M01 and
     // the dial name-evidences it from this note. --
@@ -148,7 +148,7 @@ pub(super) fn mint_story_plantings(
         email.mentions.push(halcyon_org.id.clone());
     }
 
-    // -- #18: E036 is gold M03 (the kickoff confirmation ruling) but
+    // -- E036 is gold M03 (the kickoff confirmation ruling) but
     // its written body never stated the tie. The receipt's charge line
     // now names the work it pays for, machine-class-appropriately. --
     extend_email_note(
@@ -186,13 +186,13 @@ pub(super) fn mint_story_plantings(
         email.mentions.sort();
     }
 
-    // -- #18: subject-anchored human one-offs. Their subject IS the
+    // -- Subject-anchored human one-offs. Their subject IS the
     // nameable thing; the pin holds the matter-named form verbatim
     // and the note names the work so the dial marks the Name form. --
     pin_oneoff_subject(world, slots, "T123", "Brochure proof approval")?;
     pin_oneoff_subject(world, slots, "T095", "Outstanding invoice follow-up")?;
 
-    // -- #132's re-file seed. The thin-subject email (E010, "Planning
+    // -- Re-file seed. The thin-subject email (E010, "Planning
     // meeting Thursday") keeps its own gold and its thin subject; a
     // LATER email from the same correspondent reveals the relation in
     // the writing, and the gold files the reveal under M01. The
@@ -239,7 +239,7 @@ pub(super) fn mint_story_plantings(
         );
     }
 
-    // -- #131 gesture gold: pure-gesture replies inside evidenced
+    // -- Gesture gold: pure-gesture replies inside evidenced
     // matter threads. The body adds nothing but the gesture, so the
     // chain is the evidence — preset, and the dial counts it as
     // already-evidenced without minting any anchor directive. --
@@ -301,7 +301,7 @@ pub(super) fn mint_story_plantings(
          nouveau, aucune question, aucune tâche)",
     )?;
 
-    // -- #131 yearly-series pair. The school's studio visit recurs
+    // -- Yearly-series pair. The school's studio visit recurs
     // every September; next year's occurrence is its OWN matter (the
     // occasion detector groups the pair by year-stripped name stem
     // and a 300-430 day representative-date gap). Calendar mail keeps

@@ -1,6 +1,6 @@
-# Story #170 — implementation spec (eval GUI ask answers live)
+# Implementation spec — eval GUI ask answers live
 
-Story: Taiga #170, shape locked with Xav 2026-10-15. Single "last-answered pair" slot, overwritten only when the NEXT answer lands; never switches to the in-flight question (the #159 now-line already shows what's being worked). Run records remain the history; the card dies at run end per the #158 lifecycle. The main app is UNTOUCHED — the router tool already rides the AskEnvelope wire and the eval reader tolerates-and-drops it (client/docs.rs:730); this story keeps it instead.
+Shape: a single "last-answered pair" slot, overwritten only when the NEXT answer lands; never switches to the in-flight question (the existing now-line already shows what's being worked). Run records remain the history; the card dies at run end per the run-card lifecycle. The main app is UNTOUCHED — the router tool already rides the AskEnvelope wire and the eval reader tolerates-and-drops it (client/docs.rs:730); this story keeps it instead.
 
 ## Slice 1 — eval engine (files: anymatter_eval/src/run_card.rs, anymatter_eval/src/client/runner.rs, anymatter_eval/src/client/docs.rs)
 

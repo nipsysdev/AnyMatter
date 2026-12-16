@@ -1,6 +1,6 @@
 # Realism style guide — corpus v2 human-mail texture
 
-Status: Source of truth for corpus v2 human-mail texture · story #112 · derives from the 2026-10-07 real-mail study (Enron n=224k interpersonal + SpamAssassin ham n=850).
+Status: Source of truth for corpus v2 human-mail texture · derives from the 2026-10-07 real-mail study (Enron n=224k interpersonal + SpamAssassin ham n=850).
 
 This doc is the contract between the measured study and the mail generator. Corpus v2 keeps the northlight world unchanged — roster, matters, threads, story arcs, machine classes, traps, French share, query skeleton — and rewrites only human-class bodies. The realism boundary is texture-only: the distributions below are what regenerated mail must hit, and realism defects are fixed writing-side (regeneration toward these targets), never question-side or check-side. D2 exemplar packs are authored to these shapes, D3 supplies the sanctioned vocabulary, and the realism conformance checks enforce the ranges in §3 against this yardstick.
 

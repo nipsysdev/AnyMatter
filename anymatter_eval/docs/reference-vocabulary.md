@@ -1,6 +1,6 @@
 # Reference vocabulary — how corpus-v2 mail refers to ongoing work
 
-Status: Sanctioned cross-reference vocabulary for corpus v2 · story #112 deliverable D3 · EN shapes mined (m) from the 2026-10-07 real-mail study, FR shapes authored (adj). Consumed by the generator's fill notes (`expand/skeleton/filler.rs::extend_note_context`), the subject brief (`generate/compile.rs::subject_brief` + matter fallback), question wording (spec §6), and the evidence gate's sanctioned-forms list (spec §7).
+Status: Sanctioned cross-reference vocabulary for corpus v2 · EN shapes mined (m) from the 2026-10-07 real-mail study, FR shapes authored (adj). Consumed by the generator's fill notes (`expand/skeleton/filler.rs::extend_note_context`), the subject brief (`generate/compile.rs::subject_brief` + matter fallback), question wording (spec §6), and the evidence gate's sanctioned-forms list (spec §7).
 
 ## 1. Purpose and laws
 

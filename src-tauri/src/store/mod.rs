@@ -16,7 +16,7 @@ pub(crate) mod kb;
 // test-pinned; the type floor writes its rules rows through the same
 // guarded upsert inline inside its own transactions (a nested
 // transaction cannot ride the caller's), so the API itself stays
-// unwired until triage (#13) becomes its first consumer.
+// unwired until the triage surface becomes its first consumer.
 #[allow(dead_code)]
 pub(crate) mod ledger;
 // The occasions detector runs from the rebuild funnel; the

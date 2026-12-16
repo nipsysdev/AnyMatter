@@ -1,8 +1,8 @@
 # Exemplar pack
 
-Few-shot reference material for the eval content-generation layer
-(story #84): one real-looking email per file, so generated mail looks
-like mail instead of LLM-default prose. Assembled by story #91.
+Few-shot reference material for the eval content-generation layer:
+one real-looking email per file, so generated mail looks
+like mail instead of LLM-default prose.
 
 ## Layout and format
 
@@ -15,7 +15,7 @@ make the pack traceable and are never prompt material.
 
 Cast names and products are consistent *within* a directory but not
 across directories; exemplars ground per-type style, not the scenario
-cast — the world file (story #83) owns that.
+cast — the world file owns that.
 
 | Type | Count | Sourced from | License | Safe-usage |
 |---|---|---|---|---|
@@ -60,7 +60,7 @@ encodings. Provenance header lines are exempt from the domain scans —
 they are the citation, and they are stripped before prompt use.
 
 What the gate deliberately cannot see, and therefore relies on manual
-review (as done in the 2026-09-08 audit): person names, phone
+review (as done in the earlier audit): person names, phone
 numbers, and brand mentions. Two documented blind spots: dotless
 fragments of spaced/broken phishing URLs are skipped on purpose (the
 spaced-URL tell is teaching material), and single-label spaced URLs

@@ -295,8 +295,9 @@ pub fn assert_enrichment_axes(world: &World) {
     );
 }
 
-/// The corpus-v2 story plantings (spec #112 §5): the #18 shapes, #131's
-/// gesture gold and yearly-series pair, and #119's Wise event mail.
+/// The corpus-v2 story plantings (corpus spec §5): the relation-bearing
+/// machine-mail shapes, gesture gold and yearly-series pair, and the
+/// Wise event mail.
 /// Shared by the northlight skeleton tests only — the FROZEN world
 /// predates the plantings, so the frozen ratchet must not call this
 /// until the combined v2 re-freeze lands.
@@ -337,7 +338,7 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
         "the occurrence shares the recurring series' name stem"
     );
 
-    // #18 shape: relation-bearing machine mail inside a matter. M01
+    // Relation-bearing machine-mail shape: machine mail inside a matter. M01
     // carries the signage vendor's Transactional confirmation, and its
     // note names the work — the tie is visible in the writing. The
     // gold linkage grows it again with the signage status stream.
@@ -368,7 +369,7 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
         })
         .expect("M01 carries a relation-bearing Transactional member (the signage confirmation)");
 
-    // #18 shape: subject-anchored human one-offs — the pinned subject
+    // Subject-anchored human one-offs — the pinned subject
     // IS the matter's name.
     let pinned_oneoffs = world
         .matters
@@ -386,7 +387,7 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
         "{pinned_oneoffs} one-off matters titled by their matter name, need >= 2"
     );
 
-    // #132's re-file seed: a later email reveals the thin-subject
+    // Re-file seed: a later email reveals the thin-subject
     // email's relation in the writing; the thin subject itself stays
     // thin (a fill slot, never re-titled).
     let reveal = world
@@ -425,7 +426,7 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
         "the reveal email files under M01 (the underlying project matter)"
     );
 
-    // #131 gesture gold: pure-gesture replies, chain-evidenced, inside
+    // Gesture gold: pure-gesture replies, chain-evidenced, inside
     // matter threads; at most one is French.
     let gestures: Vec<&anymatter_eval::schema::Email> = world
         .emails
@@ -468,7 +469,7 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
     assert_eq!(e036.evidence, Some(anymatter_eval::schema::Evidence::Name));
     assert!(note_context(e036).contains("kestrel brand refresh"));
 
-    // #131 yearly-series pair: same year-stripped stem, ~1-year
+    // Yearly-series pair: same year-stripped stem, ~1-year
     // representative-date gap across distinct calendar years — the
     // occasion detector's strict evidence.
     let stem = |name: &str| -> String {
@@ -515,7 +516,7 @@ pub fn assert_planting_axes(world: &World, slots: &[(String, String, String)]) {
         "a yearly-series matter pair satisfies the occasion detector's strict evidence"
     );
 
-    // #119 corpus side: Wise money-in/out event mail — digit-grounded,
+    // Wise event mail, corpus side — digit-grounded,
     // relation-less, tags-only by the rulebook.
     let wise: Vec<&anymatter_eval::schema::Email> = world
         .emails
