@@ -1,4 +1,4 @@
-//! Contract for the exemplar pack (story #91): every file under
+//! Contract for the exemplar pack: every file under
 //! exemplars/ is a self-describing, prompt-safe reference email.
 //! Provenance must be recorded in X-AnyMatter-Exemplar-* headers,
 //! safe-usage must be one of the three legal modes, and no real

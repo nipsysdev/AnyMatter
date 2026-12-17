@@ -1716,7 +1716,7 @@ mod tests {
         );
     }
 
-    // ---- hybrid fusion (story #78) ----
+    // ---- hybrid fusion ----
 
     /// A mirror message outside the fixture, dated explicitly —
     /// vector-arm tests control both sender scope and recency. The

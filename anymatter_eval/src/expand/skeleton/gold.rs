@@ -14,7 +14,7 @@
 //! one-offs earn subject-matters; meetings are subjects; a bare
 //! social gesture stays tags-only (E126). The mint's type-flavored
 //! bucket M04 is dissolved and its id reused as the yearly-series
-//! occurrence matter (#131); M05 stays dissolved.
+//! occurrence matter; M05 stays dissolved.
 
 use crate::schema::{Matter, MatterEmail, World};
 

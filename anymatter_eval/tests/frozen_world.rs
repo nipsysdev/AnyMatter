@@ -5,7 +5,7 @@ use anymatter_eval::lint;
 use anymatter_eval::parse_world;
 
 /// The frozen machine world must hold every enrichment axis the
-/// eval-design review demanded (story #83), the lint gate, and the full
+/// eval-design review demanded, the lint gate, and the full
 /// census. This is the ratchet: regeneration may move the numbers up,
 /// never below these floors.
 #[test]

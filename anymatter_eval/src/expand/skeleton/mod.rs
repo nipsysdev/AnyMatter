@@ -505,7 +505,8 @@ pub fn synthesize(roster: &Roster, name: &str) -> Result<Skeleton, String> {
     // Runs after every enrichment pass — the pair joins no matter,
     // carries no anchors, and mints only its own note slots.
     mint_recent_service_mail(roster, &mut world, &mut mint, &mut slots);
-    // The story plantings (#18 shapes, #131 gold, #119 events) append
+    // The story plantings (relation-bearing machine-mail shapes, gesture
+    // gold, event mail) append
     // after the last numbered email so the frozen ids stay put, and
     // BEFORE the gold layer so the planted memberships ride along.
     plantings::mint_story_plantings(name, roster, &mut world, &mut mint, &mut slots)?;

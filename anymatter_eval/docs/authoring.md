@@ -56,7 +56,7 @@ Three subcommands:
 
 **Gate: human review of the world file.** The linter proves internal
 consistency, not interestingness: the author confirms the world is worth
-100+ emails before content generation (#84) freezes anything.
+100+ emails before content generation freezes anything.
 
 ## Content generation
 

@@ -46,3 +46,7 @@ golden/
 kilo.jsonc
 
 .study-realmail/
+
+# Stress-battery output (src-tauri/src/ask/pick_stress writes these at repo root)
+/PICK-STRESS.md
+/PICK-STRESS.json

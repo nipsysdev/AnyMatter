@@ -35,7 +35,7 @@ pub struct Email {
     /// for the invite/cancel classification pair.
     #[serde(default)]
     pub method: Option<CalendarMethod>,
-    /// Structured OTP code shape — the material #84 must render (code
+    /// Structured OTP code shape — the material the generator must render (code
     /// format and where it appears); requires flags.is_otp.
     #[serde(default)]
     pub otp: Option<OtpShape>,

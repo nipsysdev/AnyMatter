@@ -1,4 +1,4 @@
-# Reference scenario outline — Northlight Studio (v1 draft, for review)
+# Reference scenario outline — Northlight Studio (v1)
 
 One page of world before any schema: cast, matters, threads, timeline,
 calibration. Everything here expands into `world.yaml` (~120 emails).

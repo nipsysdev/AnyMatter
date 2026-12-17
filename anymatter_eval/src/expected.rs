@@ -5,7 +5,7 @@
 //!
 //! # Trap questions and the hybrid refusal answer
 //!
-//! (2026-10-07, spec-112-corpus-v2.md §6, ruling 1.) A trap query's
+//! A trap query's
 //! expected shape — `refusal: true` on the query row plus the prose
 //! annex the model appends ("I don't have any messages with Bob Reyes
 //! that mention…") — is intended honest behavior, not a scorer defect:

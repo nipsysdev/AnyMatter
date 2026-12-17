@@ -1,6 +1,6 @@
-# Expander architecture synthesis — three-perspective review (2026-09-08)
+# Expander architecture synthesis — three-perspective review
 
-Inputs: architectural review of `src/expand.rs` (internal), structured-output
+Inputs: architectural review of `src/expand/`, structured-output
 research (`structured-output-options.md`), synthetic-corpus prior art
 (`synthetic-corpus-patterns.md`), plus direct API probes. All three
 perspectives converge on the same verdict.
@@ -49,8 +49,8 @@ Applied here — **invert stage 2**:
    because the surgery target is regenerated; the three sidecars
    (plan.tsv, batches-done, trap-hosts.json) disappear.
 
-This is also the #84 architecture (spec cards → one email per call →
-validators). The v2 expander is a special case of #84's generator —
+This is also the spec-card architecture (spec cards → one email per call →
+validators). The v2 expander is a special case of that generator —
 build once, share.
 
 ## Measured API facts (coding endpoint, verified)
@@ -62,25 +62,25 @@ build once, share.
 - glm-5.3-flash ≈ 35% faster than glm-5.3; transient bare-500s need
   5xx retry; long structured outputs are a known GLM malformation class.
 
-## Scope decision (proposed)
+## Scope decision
 
-Story #83's ACs are met and were met before the expander work: schema,
+The reference scenario's acceptance criteria are met and were met before the expander work: schema,
 lint, authoring flow, calibration card + coverage grid, and the
 hand-built 134-email reference scenario, lint-clean. The expander
 already proved the pipeline once (law-validation, 122 emails, lint-clean
 — with honest scars: 0/2 traps, synthetic extra-N@ senders, reference
 domain leakage).
 
-- **Freeze** `expand.rs` as-is (tag on the branch); no further patches —
+- **Freeze** `src/expand/` as-is (tag on the branch); no further patches —
   every patch so far added a loop that interacts with the others.
-- **Close #83** on the reference scenario + format + lint.
-- **Open a follow-up story**: "Expander v2 — skeleton by code" (~the
+- **Close out** the reference scenario + format + lint.
+- **Follow-up item**: "Expander v2 — skeleton by code" (~the
   400-line stages-5-8 rewrite the review sketches, plus the append-only
   log). Admission ticket: one clean second machine scenario — traps
-  intact, no synthetic addresses, no manual surgery. #84 then reuses
+  intact, no synthetic addresses, no manual surgery. The follow-up then reuses
   the fragment-fill client for email bodies.
 
-## Process lesson (for the skill library)
+## Lesson recorded for future maintenance
 
 The multi-minute live-run loop was a methodology failure: each run
 surfaced one failure class at ~5-minute cost. The fix — turning

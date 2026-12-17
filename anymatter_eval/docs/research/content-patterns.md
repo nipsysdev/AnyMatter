@@ -1,4 +1,4 @@
-# Content patterns for the synthetic inbox (eval scenario #83)
+# Content patterns for the synthetic inbox
 
 Reference patterns and calibration numbers for authoring the fictional ~10-person design studio inbox.
 All names/domains are fictional (example.com / studio-fictional names). No real persons quoted.

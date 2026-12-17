@@ -1,6 +1,6 @@
 # Research: synthetic corpus generation patterns for extraction/classification evals
 
-Compiled 2026-09-08 (web research session; Brave search + direct fetches, all sources
+Compiled from web research (Brave search + direct fetches, all sources
 visited). Scope: how practitioners generate synthetic email/text corpora with full
 ground truth, and what that implies for AnyMatter's world-file harness.
 
