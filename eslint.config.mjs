@@ -10,14 +10,23 @@ export default [
     ignores: ['dist/', 'src-tauri/', 'node_modules/', 'anymatter_eval/', 'skills/'],
   },
   js.configs.recommended,
-  sonarjs.configs.recommended,
+  // Vendored shadcn/ui registry source stays verbatim upstream; the
+  // opinionated house rule sets are scoped off it instead of patching
+  // the vendored files.
+  {
+    ...sonarjs.configs.recommended,
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/components/ui/**'],
+  },
   ...tseslint.configs.strictTypeChecked.map((config) => ({
     ...config,
     files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/components/ui/**'],
   })),
   {
     files: ['src/**/*.{ts,tsx}'],
     languageOptions: {
+      parser: tseslint.parser,
       globals: globals.browser,
       parserOptions: {
         projectService: true,

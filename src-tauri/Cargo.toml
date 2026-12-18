@@ -51,6 +51,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 ureq = { version = "2", features = ["json"] }
+tauri-plugin-dialog = "2.9.0"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
