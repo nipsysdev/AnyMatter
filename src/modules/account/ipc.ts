@@ -31,10 +31,16 @@ export type AccountProgress = {
  * its branching (wipe before re-choose, error copy) on these. */
 export const ACCOUNT_ERROR_CODES = [
   "source_exists",
+  "store_unavailable",
+  "source_store",
+  "store_reset_failed",
+  "import_failed",
+  "import_not_mbox",
   "import_read",
   "import_too_large",
   "import_leading_garbage",
   "import_no_messages",
+  "import_superseded",
   "import_store_inactive",
   "import_store",
 ] as const;

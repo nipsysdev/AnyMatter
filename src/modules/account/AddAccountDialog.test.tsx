@@ -9,6 +9,12 @@ import AddAccountDialog, {
 import { $accountStatus } from "./store";
 import { $jobs } from "../jobs/store";
 import { $ingestStatus } from "../ingest/store";
+import {
+  errorIngest,
+  needsPermissionIngest,
+  readingIngest,
+  unavailableIngest,
+} from "../ingest/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
 import { jobsStatus } from "../jobs/fixtures";
@@ -50,6 +56,20 @@ function loggingHandler(
     log.push({ cmd, payload });
     const answer = answers[cmd];
     return answer === undefined ? null : answer(payload);
+  };
+}
+
+// The dialog reads the file label through the Tauri path API; answer
+// it the way the real command would.
+function withBasename(
+  answers: Partial<Record<string, (payload?: unknown) => unknown>>,
+): Partial<Record<string, (payload?: unknown) => unknown>> {
+  return {
+    ...answers,
+    "plugin:path|basename": (payload?: unknown) => {
+      const path = (payload as { path: string }).path;
+      return path.slice(path.lastIndexOf("/") + 1);
+    },
   };
 }
 
@@ -132,6 +152,7 @@ describe("apple path", () => {
 
     expect(log.some((c) => c.cmd === "account_choose_apple_mail")).toBe(true);
     expect(screen.getByText("Reading Apple Mail")).toBeDefined();
+    expect(screen.getByText("Counting your mail...")).toBeDefined();
 
     $mlxStatus.set(readyStatus);
     await flush();
@@ -140,6 +161,88 @@ describe("apple path", () => {
         jobsStatus({
           mirror_sync: { phase: "done", processed: 12400, total: 12400, updatedAtUnixMs: 1 },
         }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("Connected")).toBeDefined();
+    expect(screen.queryByText("Reading Apple Mail")).toBeNull();
+    await flush(CONNECTED_SCREEN_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("moves to the error step when the first mirror pass fails", async () => {
+    mockCommands(
+      loggingHandler([], {
+        account_check_access: () => ({ access: "granted" }),
+        account_choose_apple_mail: () => appleStatus,
+      }),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/Apple Mail/);
+
+    expect(screen.getByText("Reading Apple Mail")).toBeDefined();
+    await act(async () => {
+      $jobs.set(
+        jobsStatus({ mirror_sync: { phase: "error", updatedAtUnixMs: 1 } }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("Syncing your mail failed. Try again.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+    expect(screen.queryByText("Something went wrong.")).toBeNull();
+  });
+
+  it.each([
+    ["error", "Reading your mail failed. Try again.", () => errorIngest("mailbox vanished")],
+    [
+      "needs_permission",
+      "AnyMatter lost Full Disk Access. Grant it again in System Settings.",
+      () => needsPermissionIngest(),
+    ],
+    [
+      "unavailable",
+      "Apple Mail isn't available right now. Try again.",
+      () => unavailableIngest("mail dir gone"),
+    ],
+  ])("moves to the error step when ingest reports %s", async (_phase, title, setStatus) => {
+    mockCommands(
+      loggingHandler([], {
+        account_check_access: () => ({ access: "granted" }),
+        account_choose_apple_mail: () => appleStatus,
+      }),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/Apple Mail/);
+
+    expect(screen.getByText("Reading Apple Mail")).toBeDefined();
+    await act(async () => {
+      $ingestStatus.set(setStatus());
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText(title)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+    expect(screen.queryByText("Something went wrong.")).toBeNull();
+  });
+
+  it("closes on an empty mailbox: reading with a zero count counts as read", async () => {
+    mockCommands(
+      loggingHandler([], {
+        account_check_access: () => ({ access: "granted" }),
+        account_choose_apple_mail: () => appleStatus,
+      }),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/Apple Mail/);
+
+    expect(screen.getByText("Reading Apple Mail")).toBeDefined();
+    await act(async () => {
+      $ingestStatus.set(
+        readingIngest({ messageCount: 0, mailboxCount: 0, conversationCount: 0, addressCount: 0 }),
       );
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -218,27 +321,32 @@ describe("mbox path", () => {
     const log: InvokeLog[] = [];
     let resolveImport: (status: AccountStatus) => void = () => {};
     mockCommands(
-      loggingHandler(log, {
-        account_import_mbox: () =>
-          new Promise<AccountStatus>((resolve) => {
-            resolveImport = (status) => {
-              void emit("account://progress", { phase: "importing", done: 400, total: 2000 });
-              void emit("account://progress", {
-                phase: "import_done",
-                messages: 2000,
-                conversations: 1900,
-                bodiesReady: 1990,
-                bodiesUnavailable: 10,
-              });
-              resolve(status);
-            };
-          }),
-      }),
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () =>
+            new Promise<AccountStatus>((resolve) => {
+              resolveImport = (status) => {
+                void emit("account://progress", { phase: "importing", done: 400, total: 2000 });
+                void emit("account://progress", {
+                  phase: "import_done",
+                  messages: 2000,
+                  conversations: 1900,
+                  bodiesReady: 1990,
+                  bodiesUnavailable: 10,
+                });
+                resolve(status);
+              };
+            }),
+        }),
+      ),
     );
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
-    expect(screen.getByRole("button", { name: "Drop your .mbox file here" })).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Drop your .mbox file or exported mailbox here" }),
+    ).toBeDefined();
     await act(async () => {
       void emit("tauri://drag-drop", {
         paths: ["/Users/x/Mail/Archive.mbox"],
@@ -264,6 +372,53 @@ describe("mbox path", () => {
     expect(screen.getByText("Connected")).toBeDefined();
     await flush(CONNECTED_SCREEN_MS);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("accepts an exported Apple Mail mailbox dropped as a .mbox folder", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => new Promise<AccountStatus>(() => {}),
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+
+    await act(async () => {
+      void emit("tauri://drag-drop", {
+        paths: ["/Users/x/Mail/Export.mbox"],
+        position: { x: 0, y: 0 },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const importCall = log.find((c) => c.cmd === "account_import_mbox");
+    expect(importCall).toBeDefined();
+    expect(
+      (importCall?.payload as { path: string }).path,
+    ).toBe("/Users/x/Mail/Export.mbox");
+    expect(screen.getByText("Importing Export.mbox")).toBeDefined();
+  });
+
+  it("rejects a folder that is not a .mbox export with an inline message and never calls the backend", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(loggingHandler(log, {}));
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+
+    await act(async () => {
+      void emit("tauri://drag-drop", {
+        paths: ["/Users/x/Notes"],
+        position: { x: 0, y: 0 },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText(/That's not a \.mbox file/)).toBeDefined();
+    expect(log.some((c) => c.cmd === "account_import_mbox")).toBe(false);
   });
 
   it("rejects a non-mbox drop with an inline message and never calls the backend", async () => {
@@ -305,11 +460,14 @@ describe("mbox path", () => {
   it("maps import failures to their copy and recovers through Try again", async () => {
     const log: InvokeLog[] = [];
     mockCommands(
-      loggingHandler(log, {
-        account_import_mbox: () => {
-          throw new Error("import_no_messages");
-        },
-      }),
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => {
+            throw new Error("import_no_messages");
+          },
+        }),
+      ),
     );
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
@@ -323,11 +481,80 @@ describe("mbox path", () => {
     });
 
     expect(screen.getByText("That file contains no messages.")).toBeDefined();
+    expect(screen.queryByText("Something went wrong.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
-    expect(screen.getByRole("button", { name: "Drop your .mbox file here" })).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Drop your .mbox file or exported mailbox here" }),
+    ).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("dialog", { name: "Connect a mail source" })).toBeDefined();
+  });
+
+  it("shows an unknown rejection as the generic title with its detail", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => {
+            throw new Error("disk full");
+          },
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+
+    await act(async () => {
+      void emit("tauri://drag-drop", {
+        paths: ["/Users/x/Archive.mbox"],
+        position: { x: 0, y: 0 },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("Something went wrong.")).toBeDefined();
+    expect(screen.getByText("disk full")).toBeDefined();
+  });
+
+  it.each([
+    ["import_not_mbox", "That isn't a mailbox file or an Apple Mail export."],
+    ["import_superseded", "The source changed during the import. Try again."],
+    ["store_unavailable", "The local archive isn't available. Try again."],
+    ["source_store", "The local archive isn't available. Try again."],
+    [
+      "store_reset_failed",
+      "The wipe didn't complete. Nothing was changed. Try again.",
+    ],
+    ["import_failed", "The import didn't complete. Try again."],
+  ])("maps %s to its specific copy without the generic line", async (code, copy) => {
+    const log: InvokeLog[] = [];
+    mockCommands(
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => {
+            throw new Error(code);
+          },
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+
+    await act(async () => {
+      void emit("tauri://drag-drop", {
+        paths: ["/Users/x/Archive.mbox"],
+        position: { x: 0, y: 0 },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText(copy)).toBeDefined();
+    expect(screen.queryByText("Something went wrong.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
   });
 });
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useStore } from "@nanostores/react";
+import { basename } from "@tauri-apps/api/path";
 import {
   Alert,
   AlertDescription,
@@ -26,9 +27,9 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import JobsRow from "../jobs/JobsRow";
-import { $jobs } from "../jobs/store";
+import { $jobs, type JobsStatus } from "../jobs/store";
 import { openFullDiskAccessSettings } from "../ingest/store";
-import { $ingestStatus } from "../ingest/store";
+import { $ingestStatus, type IngestStatus } from "../ingest/store";
 import IngestRow from "../ingest/IngestRow";
 import NoticeRow from "../store/NoticeRow";
 import { toError } from "../ipc";
@@ -49,7 +50,12 @@ import {
   type AccountErrorCode,
   type SourceKind,
 } from "./ipc";
-import { ACCOUNT_CLOSE_CONDITION, closeConditionMet } from "./closeCondition";
+import {
+  ACCOUNT_CLOSE_CONDITION,
+  closeConditionMet,
+  progressFailure,
+  type ProgressFailureCause,
+} from "./closeCondition";
 import MboxDropZone from "./MboxDropZone";
 
 export const ACCESS_POLL_INTERVAL_MS = 1500;
@@ -63,11 +69,17 @@ const GENERIC_ERROR_TITLE = "Something went wrong.";
 
 const ERROR_COPY: Record<AccountErrorCode, string> = {
   source_exists: "Another source is already active.",
+  store_unavailable: "The local archive isn't available. Try again.",
+  source_store: "The local archive isn't available. Try again.",
+  store_reset_failed: "The wipe didn't complete. Nothing was changed. Try again.",
+  import_failed: "The import didn't complete. Try again.",
+  import_not_mbox: "That isn't a mailbox file or an Apple Mail export.",
   import_read: "That file could not be read.",
   import_too_large: "That file is too large to import.",
   import_leading_garbage: "That file does not look like an .mbox export.",
   import_no_messages: "That file contains no messages.",
-  import_store_inactive: "The local store is not available. Try again.",
+  import_superseded: "The source changed during the import. Try again.",
+  import_store_inactive: "The local archive isn't available. Try again.",
   import_store: "Saving the import failed. Try again.",
 };
 
@@ -85,6 +97,47 @@ type Step =
   | { name: "closed" }
   | { name: "error"; source: SourceKind; title: string; detail: string | null };
 
+const APPLE_MIRROR_ERROR_TITLE = "Syncing your mail failed. Try again.";
+
+const APPLE_INGEST_ERROR_TITLES: Record<
+  "error" | "needs_permission" | "unavailable",
+  string
+> = {
+  error: "Reading your mail failed. Try again.",
+  needs_permission:
+    "AnyMatter lost Full Disk Access. Grant it again in System Settings.",
+  unavailable: "Apple Mail isn't available right now. Try again.",
+};
+
+function progressFailureTitle(cause: ProgressFailureCause): string {
+  if (cause.kind === "mirror_sync_failed") return APPLE_MIRROR_ERROR_TITLE;
+  return APPLE_INGEST_ERROR_TITLES[cause.phase];
+}
+
+// The Apple Mail progress step never sits on a failed first pass: the
+// error screen is derived from the live job/ingest stores, so it
+// appears without a state transition and Try again returns into the
+// same progress step it came from.
+function appleProgressFailureView(
+  jobs: JobsStatus | null,
+  ingest: IngestStatus | null,
+): Step | null {
+  const failure = progressFailure({
+    importDone: false,
+    mirrorSync: jobs?.jobs.find((job) => job.id === "mirror_sync") ?? null,
+    embedding: null,
+    ingestPhase: ingest?.phase ?? null,
+    ingestMessageCount: ingest?.messageCount ?? null,
+  });
+  if (failure === null) return null;
+  return {
+    name: "error",
+    source: "apple",
+    title: progressFailureTitle(failure),
+    detail: null,
+  };
+}
+
 function progressLine(
   source: SourceKind,
   done: number,
@@ -95,9 +148,22 @@ function progressLine(
     return `${formatCount(done)} of ${formatCount(total)} messages`;
   }
   if (ingestMessageCount === null) {
-    return "Waiting for Full Disk Access...";
+    return "Counting your mail...";
   }
   return `${formatCount(ingestMessageCount)} messages`;
+}
+
+function appleIngestMessageCount(
+  ingest: IngestStatus | null,
+): number | null {
+  if (
+    ingest === null ||
+    ingest.phase === "off" ||
+    ingest.phase === "needs_permission"
+  ) {
+    return null;
+  }
+  return ingest.messageCount;
 }
 
 function sourceName(source: SourceKind | null): string {
@@ -174,9 +240,11 @@ export default function AddAccountDialog({
   );
 
   const importFile = useCallback((path: string) => {
-    const fileLabel = path.slice(path.lastIndexOf("/") + 1);
-    setStep({ name: "progress", source: "mbox", fileLabel, done: 0, total: 0 });
-    void importMbox(path)
+    void basename(path)
+      .then((fileLabel) => {
+        setStep({ name: "progress", source: "mbox", fileLabel, done: 0, total: 0 });
+        return importMbox(path);
+      })
       .then((status) => {
         $accountStatus.set(status);
         setImportDone(true);
@@ -253,6 +321,7 @@ export default function AddAccountDialog({
   }, [step.name, startApple]);
 
   const progressSource = step.name === "progress" ? step.source : null;
+  const appleProgress = step.name === "progress" && step.source === "apple";
 
   // The backend emits import progress during the write transaction;
   // only the counter display follows it — flow control rides the
@@ -280,13 +349,23 @@ export default function AddAccountDialog({
   // The connected screen is derived, not a step: closeConditionMet turns
   // true from store updates that arrive while the step is still
   // "progress", and holding the dialog open is a one-line switch away —
-  // see ACCOUNT_CLOSE_CONDITION.
+  // see ACCOUNT_CLOSE_CONDITION. The ingest inputs only feed it on the
+  // Apple Mail path: an empty mailbox (reading with a zero count) is
+  // read, and a failed first pass swaps the step for the error view.
+  const failureStep =
+    step.name === "progress" && step.source === "apple"
+      ? appleProgressFailureView(jobs, ingest)
+      : null;
+  const view = failureStep ?? step;
   const closeReady =
     step.name === "progress" &&
+    failureStep === null &&
     closeConditionMet(ACCOUNT_CLOSE_CONDITION, {
       importDone,
       mirrorSync: jobs?.jobs.find((job) => job.id === "mirror_sync") ?? null,
       embedding: jobs?.jobs.find((job) => job.id === "embedding_backfill") ?? null,
+      ingestPhase: appleProgress ? ingest?.phase ?? null : null,
+      ingestMessageCount: appleProgress ? ingest?.messageCount ?? null : null,
     });
 
   useEffect(() => {
@@ -301,17 +380,17 @@ export default function AddAccountDialog({
   }, [closeReady]);
 
   const retryFromError = useCallback(() => {
-    if (step.name !== "error") return;
-    enterSource(step.source);
-  }, [step, enterSource]);
+    if (view.name !== "error") return;
+    enterSource(view.source);
+  }, [view, enterSource]);
 
   const backToChoose = useCallback(() => {
     setStep({ name: "choose" });
   }, []);
 
   const progressPercent =
-    step.name === "progress" && step.total > 0
-      ? Math.min(100, Math.max(0, Math.round((step.done / step.total) * 100)))
+    view.name === "progress" && view.total > 0
+      ? Math.min(100, Math.max(0, Math.round((view.done / view.total) * 100)))
       : undefined;
 
   return (
@@ -323,6 +402,7 @@ export default function AddAccountDialog({
         }}
       >
         <DialogContent
+          aria-describedby={undefined}
           showCloseButton={closable}
           onEscapeKeyDown={(event) => {
             if (!closable) event.preventDefault();
@@ -452,48 +532,46 @@ export default function AddAccountDialog({
               </div>
             </>
           )}
-          {(step.name === "progress" || closeReady) && (
+          {view.name === "progress" && (
             <>
-              <DialogHeader>
-                <DialogTitle>
-                  {step.source === "apple"
-                    ? "Reading Apple Mail"
-                    : `Importing ${step.fileLabel ?? "your file"}`}
-                </DialogTitle>
-                <DialogDescription>
-                  {progressLine(
-                    step.source,
-                    step.done,
-                    step.total,
-                    step.source === "apple" &&
-                      ingest !== null &&
-                      ingest.phase !== "off" &&
-                      ingest.phase !== "needs_permission"
-                      ? ingest.messageCount
-                      : null,
-                  )}
-                </DialogDescription>
-              </DialogHeader>
+              {closeReady ? (
+                <DialogHeader>
+                  <DialogTitle>Connected</DialogTitle>
+                  <DialogDescription>
+                    AnyMatter keeps building its search index in the background.
+                  </DialogDescription>
+                </DialogHeader>
+              ) : (
+                <DialogHeader>
+                  <DialogTitle>
+                    {view.source === "apple"
+                      ? "Reading Apple Mail"
+                      : `Importing ${view.fileLabel ?? "your file"}`}
+                  </DialogTitle>
+                  <DialogDescription>
+                    {progressLine(
+                      view.source,
+                      view.done,
+                      view.total,
+                      view.source === "apple"
+                        ? appleIngestMessageCount(ingest)
+                        : null,
+                    )}
+                  </DialogDescription>
+                </DialogHeader>
+              )}
               <Progress value={progressPercent} />
             </>
           )}
-          {closeReady && (
+          {view.name === "error" && (
             <>
               <DialogHeader>
-                <DialogTitle>Connected</DialogTitle>
-                <DialogDescription>
-                  AnyMatter keeps building its search index in the background.
-                </DialogDescription>
-              </DialogHeader>
-            </>
-          )}
-          {step.name === "error" && (
-            <>
-              <DialogHeader>
-                <DialogTitle role="alert">{step.title}</DialogTitle>
-                <DialogDescription>
-                  {step.detail ?? GENERIC_ERROR_TITLE}
-                </DialogDescription>
+                <DialogTitle>{view.title}</DialogTitle>
+                {view.detail !== null && (
+                  <DialogDescription role="alert">
+                    {view.detail}
+                  </DialogDescription>
+                )}
               </DialogHeader>
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={backToChoose}>
