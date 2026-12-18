@@ -236,7 +236,7 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 /// Lifecycle hook for the rest of the app (ingest start): open the
 /// store if it is not open yet. Cheap when already open.
-pub(crate) fn ensure_enabled(app: &AppHandle) -> Result<(), String> {
+pub(crate) fn ensure_enabled<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let store = app
         .try_state::<Store>()
         .ok_or_else(|| "store not managed".to_string())?;

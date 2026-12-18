@@ -1,34 +1,25 @@
 use super::registry::SourceKind;
 
-/// The ordered startup actions for one launch, decided from facts read
-/// around the store lifecycle: whether the database file exists on
-/// disk, the active source as the registry reads it once the store is
-/// open (the upgrade backfill included), and whether the Apple Mail
-/// consent flag exists. An install without a database file is fresh
-/// state: nothing runs and the first-run dialog blocks.
+/// The conditional startup actions for one launch, decided from the
+/// active source as the registry reads it once the store is open (the
+/// upgrade backfill included) and whether the Apple Mail consent flag
+/// exists. The store open and the upgrade backfill are the executor's
+/// unconditional prefix — a database on disk must be open before
+/// anything reads it — so they are not plan actions. A fresh install
+/// (no database file) has no active source and yields nothing: the
+/// first-run dialog blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum StartupAction {
-    OpenStore,
-    BackfillSource,
     SpawnKbLoops,
     RunAppleAutostart,
 }
 
-pub(crate) fn startup_plan(
-    db_exists: bool,
-    active: Option<SourceKind>,
-    consent_flag: bool,
-) -> Vec<StartupAction> {
-    if !db_exists {
-        return Vec::new();
-    }
-    let mut plan = vec![StartupAction::OpenStore, StartupAction::BackfillSource];
+pub(crate) fn startup_plan(active: Option<SourceKind>, consent_flag: bool) -> Vec<StartupAction> {
     match active {
-        Some(SourceKind::Mbox) => plan.push(StartupAction::SpawnKbLoops),
-        Some(SourceKind::Apple) if consent_flag => plan.push(StartupAction::RunAppleAutostart),
-        _ => {}
+        Some(SourceKind::Mbox) => vec![StartupAction::SpawnKbLoops],
+        Some(SourceKind::Apple) if consent_flag => vec![StartupAction::RunAppleAutostart],
+        _ => Vec::new(),
     }
-    plan
 }
 
 #[cfg(test)]
@@ -41,46 +32,35 @@ mod tests {
     use crate::store::Store;
 
     #[test]
-    fn startup_plan_without_a_db_file_is_empty() {
-        assert_eq!(startup_plan(false, None, false), Vec::new());
-        assert_eq!(startup_plan(false, None, true), Vec::new());
-    }
-
-    #[test]
-    fn startup_plan_opens_backfills_and_spawns_kb_loops_for_mbox() {
-        let expected = vec![
-            StartupAction::OpenStore,
-            StartupAction::BackfillSource,
-            StartupAction::SpawnKbLoops,
-        ];
-        assert_eq!(startup_plan(true, Some(SourceKind::Mbox), false), expected);
+    fn startup_plan_spawns_kb_loops_for_mbox() {
+        assert_eq!(
+            startup_plan(Some(SourceKind::Mbox), false),
+            vec![StartupAction::SpawnKbLoops]
+        );
         // A stale consent flag never routes an mbox account into the
         // Apple Mail autostart.
-        assert_eq!(startup_plan(true, Some(SourceKind::Mbox), true), expected);
+        assert_eq!(
+            startup_plan(Some(SourceKind::Mbox), true),
+            vec![StartupAction::SpawnKbLoops]
+        );
     }
 
     #[test]
     fn startup_plan_runs_the_apple_autostart_only_with_consent() {
         assert_eq!(
-            startup_plan(true, Some(SourceKind::Apple), true),
-            vec![
-                StartupAction::OpenStore,
-                StartupAction::BackfillSource,
-                StartupAction::RunAppleAutostart,
-            ]
+            startup_plan(Some(SourceKind::Apple), true),
+            vec![StartupAction::RunAppleAutostart]
         );
-        assert_eq!(
-            startup_plan(true, Some(SourceKind::Apple), false),
-            vec![StartupAction::OpenStore, StartupAction::BackfillSource]
-        );
+        assert_eq!(startup_plan(Some(SourceKind::Apple), false), Vec::new());
     }
 
     #[test]
-    fn startup_plan_for_a_db_without_rows_opens_only() {
-        assert_eq!(
-            startup_plan(true, None, false),
-            vec![StartupAction::OpenStore, StartupAction::BackfillSource]
-        );
+    fn startup_plan_without_an_active_source_is_empty() {
+        // Covers the fresh install: no database file reads as no
+        // active source, so nothing runs and the first-run dialog
+        // blocks.
+        assert_eq!(startup_plan(None, false), Vec::new());
+        assert_eq!(startup_plan(None, true), Vec::new());
     }
 
     #[test]

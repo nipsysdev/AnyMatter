@@ -51,10 +51,15 @@ serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 ureq = { version = "2", features = ["json"] }
-tauri-plugin-dialog = "2.9.0"
+tauri-plugin-dialog = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+# The mock runtime drives AppHandle-dependent tests (the probe-fold
+# behavior pins) without a window or a main thread.
+tauri = { version = "2", features = ["test"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

@@ -43,7 +43,9 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), cases.len(), "one code per failure mode");
         assert!(
-            codes.all(|code| code.chars().all(|c| c.is_ascii_lowercase() || c == '_')),
+            codes.all(|code| code
+                .chars()
+                .all(|character| character.is_ascii_lowercase() || character == '_')),
             "codes are static lowercase snake_case strings"
         );
     }

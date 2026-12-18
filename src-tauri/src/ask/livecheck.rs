@@ -140,7 +140,7 @@ impl LiveEnv {
         .flatten();
         let default_store = match override_dir {
             Some(dir) => dir.join("anymatter.db"),
-            None => home.join("Library/Application Support/dev.xav.anymatter/anymatter.db"),
+            None => crate::paths::default_data_dir(&home).join("anymatter.db"),
         };
         let store = env_path("LIVECHECK_STORE", default_store.clone());
         let out_dir = env_path(

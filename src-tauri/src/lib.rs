@@ -215,8 +215,7 @@ pub fn run() {
 
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
-                .icon_as_template(true)
-                .icon(tauri::image::Image::from_bytes(include_bytes!(
+                .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
                     "../icons/menubar.png"
                 ))?)
                 .menu(&menu)
@@ -277,10 +276,10 @@ pub fn run() {
 
             // The loops are spawn-once guarded, so an Apple autostart
             // and the mbox kb-loop spawn below share the same guards as
-            // the dialog commands. OpenStore and BackfillSource already
-            // ran above — the plan's own inputs need them first.
+            // the dialog commands. The open and the backfill above are
+            // the plan's unconditional prefix; the plan decides only
+            // the source-dependent actions.
             let plan = account::startup_plan(
-                db_exists,
                 account::active_kind(app.handle()),
                 ingest::consent_flag_present(app.handle()),
             );
@@ -292,7 +291,6 @@ pub fn run() {
                     account::StartupAction::RunAppleAutostart => {
                         ingest::autostart(app.handle().clone())
                     }
-                    account::StartupAction::OpenStore | account::StartupAction::BackfillSource => {}
                 }
             }
 

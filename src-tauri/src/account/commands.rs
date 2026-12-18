@@ -58,7 +58,7 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
     let stem = wanted
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
+        .map(|stem| stem.to_string_lossy().into_owned())
         .ok_or(ERR_IMPORT_NOT_MBOX)?;
     let is_mbox_named = |p: &Path| p.extension().is_some_and(|ext| ext == "mbox");
     let canonical = match wanted.canonicalize() {
@@ -104,9 +104,9 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
         .map(|server| server.phase())
         .unwrap_or(IngestPhase::Off);
     AccountStatus {
-        source: source.map(|s| AccountSource {
-            kind: s.kind,
-            label: s.label,
+        source: source.map(|active| AccountSource {
+            kind: active.kind,
+            label: active.label,
         }),
         message_count,
         access: access_label(&probe),
@@ -129,12 +129,21 @@ fn ensure_open_or_log(store: &Store) -> Result<(), &'static str> {
 
 #[tauri::command]
 pub async fn account_status(app: AppHandle) -> Result<AccountStatus, String> {
-    Ok(account_status_snapshot(&app))
+    // The snapshot takes the store lock and probes the disk; async
+    // commands run on async-runtime workers, so this goes to the
+    // blocking pool instead of stalling the runtime.
+    tauri::async_runtime::spawn_blocking(move || account_status_snapshot(&app))
+        .await
+        .map_err(|e| format!("[anymatter:account] status task failed: {e}"))
 }
 
 #[tauri::command]
 pub async fn account_check_access() -> Result<AccessStatus, String> {
-    Ok(access_status())
+    // The probe reads the disk; async commands run on async-runtime
+    // workers, so this goes to the blocking pool.
+    tauri::async_runtime::spawn_blocking(access_status)
+        .await
+        .map_err(|e| format!("[anymatter:account] access probe task failed: {e}"))
 }
 
 #[tauri::command]

@@ -151,7 +151,7 @@ fn status_of(g: &IngestInner) -> IngestStatus {
 /// `line`, emit the snapshot. `line` is a static template —
 /// interpolated values are counts or error codes, never message
 /// content.
-fn set_phase(app: &AppHandle, phase: IngestPhase, detail: &str, line: &str) {
+fn set_phase<R: tauri::Runtime>(app: &AppHandle<R>, phase: IngestPhase, detail: &str, line: &str) {
     if let Some(s) = app.try_state::<IngestServer>() {
         let mut g = s.0.lock().unwrap();
         if g.phase == phase && g.detail == detail {
@@ -164,18 +164,10 @@ fn set_phase(app: &AppHandle, phase: IngestPhase, detail: &str, line: &str) {
     }
 }
 
-fn phase_now(app: &AppHandle) -> IngestPhase {
+fn phase_now<R: tauri::Runtime>(app: &AppHandle<R>) -> IngestPhase {
     app.try_state::<IngestServer>()
         .map(|s| s.0.lock().unwrap().phase)
         .unwrap_or(IngestPhase::Off)
-}
-
-/// Whether one probe implies the store must be open. Regression pin
-/// for the mid-session Full Disk Access recovery: the grant arrives
-/// through a poll tick long after start, so Granted must enable the
-/// store no matter what the start-time probe saw.
-fn store_required_on(probe: &AccessProbe) -> bool {
-    matches!(probe, AccessProbe::Granted(_))
 }
 
 /// Fold one access probe into the phase state (change-only) — shared
@@ -183,11 +175,12 @@ fn store_required_on(probe: &AccessProbe) -> bool {
 /// single place. A granted probe also opens the store: the grant can
 /// arrive through any later poll tick, long after the start path's
 /// probe saw Denied — the store open can never be tied to the start
-/// moment alone.
-fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
+/// moment alone. Generic over the runtime so the behavior pin drives
+/// it through the mock-runtime test app.
+fn apply_access_probe<R: tauri::Runtime>(app: &AppHandle<R>, probe: &AccessProbe) {
     match probe {
         AccessProbe::Granted(_) => {
-            if store_required_on(probe) && crate::store::ensure_enabled(app).is_err() {
+            if crate::store::ensure_enabled(app).is_err() {
                 eprintln!("[anymatter:store] open failed");
             }
             set_phase(app, IngestPhase::Reading, "", "reading started");
@@ -1370,14 +1363,30 @@ mod tests {
     }
 
     /// Regression pin for the mid-session Full Disk Access recovery:
-    /// a Granted probe always implies the store must be open, whatever
-    /// the start-time probe saw.
+    /// a Granted probe opens the store, whatever the start-time probe
+    /// saw — the grant arrives through a poll tick long after start.
     #[test]
-    fn granted_probe_requires_the_store_open() {
-        assert!(store_required_on(&AccessProbe::Granted(
-            std::path::PathBuf::from("/tmp/mail/V10/MailData/Envelope Index")
-        )));
-        assert!(!store_required_on(&AccessProbe::Denied));
-        assert!(!store_required_on(&AccessProbe::MailAbsent));
+    fn granted_probe_opens_the_store() {
+        let app = tauri::test::mock_app();
+        let dir = crate::store::testutil::scratch("granted-probe-opens-store");
+        assert!(
+            app.manage(Store::new(dir.join("anymatter.db"))),
+            "manage the store once"
+        );
+        apply_access_probe(
+            app.handle(),
+            &AccessProbe::Granted(std::path::PathBuf::from(
+                "/tmp/mail/V10/MailData/Envelope Index",
+            )),
+        );
+        let store = app.state::<Store>();
+        assert!(
+            store
+                .with_conn(|conn| conn
+                    .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0)))
+                .is_some(),
+            "a granted probe opens the store"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

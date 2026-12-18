@@ -5,7 +5,7 @@ use crate::store::Store;
 
 pub(crate) fn active_kind(app: &AppHandle) -> Option<SourceKind> {
     let store = app.try_state::<Store>()?;
-    active_source(&store).map(|s| s.kind)
+    active_source(&store).map(|active| active.kind)
 }
 
 /// The Apple mirror pair (poll, body backfill) works only for apple.

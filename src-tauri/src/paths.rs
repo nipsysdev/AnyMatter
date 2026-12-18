@@ -10,6 +10,15 @@ use tauri::Manager;
 
 pub const DATA_DIR_ENV: &str = "ANYMATTER_DATA_DIR";
 
+/// The default data dir under a home directory — the single owner of
+/// the default layout. Tauri's `app_data_dir()` derives the same dir
+/// from the bundle identifier; consumers without an AppHandle (the
+/// livecheck harness) resolve through this helper instead of
+/// re-spelling the path.
+pub fn default_data_dir(home: &std::path::Path) -> PathBuf {
+    home.join("Library/Application Support/dev.xav.anymatter")
+}
+
 /// The pure part of the override: None when unset (the default data
 /// dir applies), Some(path) for a valid absolute override, Err with
 /// the operator-facing message for an empty or relative value (the
@@ -34,14 +43,19 @@ pub fn resolve_override(value: Option<&str>) -> Result<Option<PathBuf>, String> 
 }
 
 /// The resolved data dir: the override when set and valid, otherwise
-/// Tauri's app_data_dir (temp-dir fallback as before). The error
-/// branch prints one stderr line and keeps the app running on the
-/// default — a bad override must not become a launch failure.
+/// Tauri's app_data_dir, falling back to `default_data_dir` under
+/// $HOME when app_data_dir is unavailable (a bare temp dir only when
+/// HOME is unset too). The error branch prints one stderr line and
+/// keeps the app running on a usable dir — a bad override must not
+/// become a launch failure.
 pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     let default = || {
         app.path().app_data_dir().unwrap_or_else(|e| {
-            eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
-            std::env::temp_dir().join("anymatter")
+            eprintln!("[anymatter] app_data_dir unavailable ({e}); using the default layout");
+            match std::env::var_os("HOME") {
+                Some(home) => default_data_dir(std::path::Path::new(&home)),
+                None => std::env::temp_dir().join("anymatter"),
+            }
         })
     };
     match resolve_override(std::env::var(DATA_DIR_ENV).ok().as_deref()) {
@@ -57,6 +71,14 @@ pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_data_dir_is_the_layout_owner() {
+        assert_eq!(
+            default_data_dir(std::path::Path::new("/Users/tester")),
+            PathBuf::from("/Users/tester/Library/Application Support/dev.xav.anymatter")
+        );
+    }
 
     #[test]
     fn unset_and_whitespace_mean_the_default() {
