@@ -18,11 +18,33 @@ use super::envelope::{self, Fingerprint};
 use super::{
     apply_access_probe, set_phase, status_of, IngestPhase, IngestServer, IngestStats, INGEST_EVENT,
 };
+use crate::account::{apple_mirror_allowed, SourceKind};
 use crate::jobs::{self, JobId};
 use crate::store::sync::{mirror_progress, sync_tick, SyncTick};
 use crate::store::Store;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Pure tick decision, pinned by tests without a Tauri app: the Apple
+/// mirror only runs while the active source is apple AND access is
+/// granted; an mbox or missing source takes the mirror out of scope
+/// entirely (no probe, no phase).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MirrorTick {
+    Mirror,
+    Wait,
+    OutOfScope,
+}
+
+fn mirror_tick(source: Option<SourceKind>, probe: &AccessProbe) -> MirrorTick {
+    match source {
+        Some(SourceKind::Apple) => match probe {
+            AccessProbe::Granted(_) => MirrorTick::Mirror,
+            AccessProbe::Denied | AccessProbe::MailAbsent => MirrorTick::Wait,
+        },
+        None | Some(SourceKind::Mbox) => MirrorTick::OutOfScope,
+    }
+}
 
 /// Cached read state: the persistent RO connection plus the change
 /// detectors that let a tick skip all work.
@@ -64,16 +86,20 @@ pub(super) fn spawn(app: AppHandle) {
 
 fn tick(app: &AppHandle, reader: &mut Option<Reader>) {
     let probe = access::probe();
-    match &probe {
-        AccessProbe::Granted(path) => {
+    let source = crate::account::active_kind(app);
+    match mirror_tick(source, &probe) {
+        MirrorTick::Mirror => {
             apply_access_probe(app, &probe);
-            read_tick(app, path, reader);
+            if let AccessProbe::Granted(path) = probe {
+                read_tick(app, &path, reader);
+            }
         }
-        AccessProbe::Denied | AccessProbe::MailAbsent => {
+        MirrorTick::Wait => {
             apply_access_probe(app, &probe);
             // The path may be rebuilt or replaced before access returns.
             *reader = None;
         }
+        MirrorTick::OutOfScope => *reader = None,
     }
 }
 
@@ -131,15 +157,19 @@ fn read_tick(app: &AppHandle, path: &Path, reader: &mut Option<Reader>) {
             r.dirty = false;
             apply_stats(app, stats);
             // The mail data just changed — mirror it. Self-heals a
-            // closed store.
-            if let Some(store) = app.try_state::<Store>() {
-                match sync_tick(&store, path) {
-                    SyncTick::Ran(stats) => {
-                        let (phase, processed, total) = mirror_progress(&stats);
-                        jobs::update(app, JobId::MirrorSync, phase, processed, total);
+            // closed store. The gate is re-checked after the read:
+            // a clear that landed mid-tick must not write mirror rows
+            // into the fresh store.
+            if apple_mirror_allowed(app) {
+                if let Some(store) = app.try_state::<Store>() {
+                    match sync_tick(&store, path) {
+                        SyncTick::Ran(stats) => {
+                            let (phase, processed, total) = mirror_progress(&stats);
+                            jobs::update(app, JobId::MirrorSync, phase, processed, total);
+                        }
+                        SyncTick::Failed => jobs::report_error(app, JobId::MirrorSync),
+                        SyncTick::Skipped => {}
                     }
-                    SyncTick::Failed => jobs::report_error(app, JobId::MirrorSync),
-                    SyncTick::Skipped => {}
                 }
             }
         }
@@ -288,5 +318,32 @@ mod tests {
             Path::new("/tmp/mail/Other"),
             &fp
         ));
+    }
+
+    fn granted() -> AccessProbe {
+        AccessProbe::Granted(PathBuf::from("/tmp/mail/V10/MailData/Envelope Index"))
+    }
+
+    /// The mirror runs only for an apple source with access granted;
+    /// mbox and missing sources take it out of scope entirely.
+    #[test]
+    fn mirror_tick_requires_an_apple_source_and_granted_access() {
+        assert_eq!(
+            mirror_tick(Some(SourceKind::Apple), &granted()),
+            MirrorTick::Mirror
+        );
+        assert_eq!(
+            mirror_tick(Some(SourceKind::Apple), &AccessProbe::Denied),
+            MirrorTick::Wait
+        );
+        assert_eq!(
+            mirror_tick(Some(SourceKind::Apple), &AccessProbe::MailAbsent),
+            MirrorTick::Wait
+        );
+        assert_eq!(
+            mirror_tick(Some(SourceKind::Mbox), &granted()),
+            MirrorTick::OutOfScope
+        );
+        assert_eq!(mirror_tick(None, &granted()), MirrorTick::OutOfScope);
     }
 }

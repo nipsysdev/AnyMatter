@@ -2,11 +2,12 @@ use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
+mod account;
 mod ask;
 mod body;
 pub mod embeddings;
 pub mod headless;
-mod import;
+pub(crate) mod import;
 pub mod ingest;
 mod jobs;
 mod mlx;
@@ -263,6 +264,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit,
+            account::account_status,
+            account::account_choose_apple_mail,
+            account::account_import_mbox,
+            account::account_clear,
+            account::account_check_access,
             ask::ask,
             ask::ask_cancel,
             ask::greeting::ask_greeting,

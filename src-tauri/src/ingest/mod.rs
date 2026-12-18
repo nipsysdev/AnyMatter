@@ -13,7 +13,7 @@
 //! - `poll`: the 2s poll loop — access re-probe, change detection, sync.
 //! - `fixture`: the synthetic test database (test builds only).
 
-mod access;
+pub(crate) mod access;
 pub(crate) mod emlx_path;
 pub(crate) mod envelope;
 #[cfg(test)]
@@ -23,6 +23,7 @@ mod poll;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -129,6 +130,10 @@ impl IngestServer {
     fn snapshot(&self) -> IngestStatus {
         status_of(&self.0.lock().unwrap())
     }
+
+    pub(crate) fn phase(&self) -> IngestPhase {
+        self.0.lock().unwrap().phase
+    }
 }
 
 /// Build the frontend snapshot from a held lock, so emits serialize
@@ -165,12 +170,28 @@ fn phase_now(app: &AppHandle) -> IngestPhase {
         .unwrap_or(IngestPhase::Off)
 }
 
+/// Whether one probe implies the store must be open. Regression pin
+/// for the mid-session Full Disk Access recovery: the grant arrives
+/// through a poll tick long after start, so Granted must enable the
+/// store no matter what the start-time probe saw.
+fn store_required_on(probe: &AccessProbe) -> bool {
+    matches!(probe, AccessProbe::Granted(_))
+}
+
 /// Fold one access probe into the phase state (change-only) — shared
 /// by the start path and the poll loop so transitions log/emit from a
-/// single place.
+/// single place. A granted probe also opens the store: the grant can
+/// arrive through any later poll tick, long after the start path's
+/// probe saw Denied — the store open can never be tied to the start
+/// moment alone.
 fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
     match probe {
-        AccessProbe::Granted(_) => set_phase(app, IngestPhase::Reading, "", "reading started"),
+        AccessProbe::Granted(_) => {
+            if store_required_on(probe) && crate::store::ensure_enabled(app).is_err() {
+                eprintln!("[anymatter:store] open failed");
+            }
+            set_phase(app, IngestPhase::Reading, "", "reading started");
+        }
         AccessProbe::Denied => {
             if phase_now(app) == IngestPhase::Reading {
                 set_phase(
@@ -199,24 +220,46 @@ fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
 
 /// Shared start path. `allow_prompt` only affects one log line — Full
 /// Disk Access has no programmatic prompt; the main window's Open
-/// Settings action is the path.
+/// Settings action is the path. The probe folds into the phase state
+/// (a Granted probe opens the store there); the loops are guarded
+/// spawns, so repeat calls never multiply threads.
 fn start_internal(app: &AppHandle, allow_prompt: bool) {
     eprintln!("[anymatter:ingest] start requested");
     let probe = access::probe();
     if allow_prompt && matches!(probe, AccessProbe::Denied) {
         eprintln!("[anymatter:ingest] grant Full Disk Access manually in System Settings");
     }
-    let granted = matches!(probe, AccessProbe::Granted(_));
     apply_access_probe(app, &probe);
-    // The store is best-effort: a failed open never blocks ingestion.
-    if granted && crate::store::ensure_enabled(app).is_err() {
-        eprintln!("[anymatter:store] open failed");
+    spawn_apple_loops(app.clone());
+    spawn_kb_loops(app.clone());
+}
+
+/// Process-lifetime spawn guards: the loops gate on the active source
+/// every tick, so they are spawned once and their work is decided by
+/// the registry — an Apple start and an mbox import share them.
+static APPLE_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
+static KB_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+/// The Apple-mirror pair: the Envelope Index poll loop and the .emlx
+/// body backfill. They only work while the active source is apple.
+pub(crate) fn spawn_apple_loops(app: AppHandle) {
+    if APPLE_LOOPS_SPAWNED.swap(true, Ordering::SeqCst) {
+        return;
     }
     poll::spawn(app.clone());
-    spawn_body_backfill(app.clone());
+    spawn_body_backfill(app);
+}
+
+/// The knowledge-base sweeps: extraction, filing, embedding. They run
+/// while ANY source is active — an mbox account is indexed without
+/// Apple Mail consent.
+pub(crate) fn spawn_kb_loops(app: AppHandle) {
+    if KB_LOOPS_SPAWNED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     spawn_extraction_backfill(app.clone());
     spawn_filing_backfill(app.clone());
-    spawn_embedding_backfill(app.clone());
+    spawn_embedding_backfill(app);
 }
 
 /// Body backfill loop: every tick re-probes access like the poll loop,
@@ -226,6 +269,9 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
 fn spawn_body_backfill(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(BODY_BACKFILL_INTERVAL);
+        if !crate::account::apple_mirror_allowed(&app) {
+            continue;
+        }
         let AccessProbe::Granted(path) = access::probe() else {
             continue;
         };
@@ -290,6 +336,9 @@ fn spawn_extraction_backfill(app: AppHandle) {
         let mut typed_book_ensured = false;
         loop {
             thread::sleep(EXTRACTION_BACKFILL_INTERVAL);
+            if !crate::account::source_active(&app) {
+                continue;
+            }
             let Some(store) = app.try_state::<Store>() else {
                 continue;
             };
@@ -516,6 +565,9 @@ fn spawn_filing_backfill(app: AppHandle) {
     let ask_door = FrontDoor::from_env();
     thread::spawn(move || loop {
         thread::sleep(FILING_BACKFILL_INTERVAL);
+        if !crate::account::source_active(&app) {
+            continue;
+        }
         let Some(store) = app.try_state::<Store>() else {
             continue;
         };
@@ -650,6 +702,9 @@ fn spawn_embedding_backfill(app: AppHandle) {
         use crate::store::embedding_sync::EmbeddingTick;
         loop {
             thread::sleep(EMBEDDING_BACKFILL_INTERVAL);
+            if !crate::account::source_active(&app) {
+                continue;
+            }
             let Some(store) = app.try_state::<Store>() else {
                 continue;
             };
@@ -865,16 +920,25 @@ pub fn ingest_status(state: tauri::State<'_, IngestServer>) -> IngestStatus {
 /// The gate: start ingestion (idempotent) and persist the user's consent.
 #[tauri::command]
 pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
-    {
-        let mut g = state.0.lock().unwrap();
-        if g.started {
-            return;
-        }
-        g.started = true;
+    if state.0.lock().unwrap().started {
+        return;
     }
+    start_with_consent(&app);
+}
+
+/// The account flow's Apple-Mail start: persist consent (Apple-Mail-only —
+/// never written for an mbox source), then run the shared start path.
+pub(crate) fn start_with_consent(app: &AppHandle) {
+    let flag = {
+        let Some(state) = app.try_state::<IngestServer>() else {
+            return;
+        };
+        let mut g = state.0.lock().unwrap();
+        g.started = true;
+        g.flag_path.clone()
+    };
     // Persist consent OUTSIDE the state lock (disk IO must not block the
     // poll loop) and user-private (0600).
-    let flag = state.0.lock().unwrap().flag_path.clone();
     let _ = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -882,7 +946,25 @@ pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
         .mode(0o600)
         .open(&flag)
         .and_then(|mut f| f.write_all(b"1"));
-    start_internal(&app, true);
+    start_internal(app, true);
+}
+
+/// The account-clear path: drop the started marker and delete the
+/// consent flag file so a later launch never auto-starts.
+pub(crate) fn forget_consent(app: &AppHandle) {
+    let Some(state) = app.try_state::<IngestServer>() else {
+        return;
+    };
+    let flag = {
+        let mut g = state.0.lock().unwrap();
+        g.started = false;
+        g.flag_path.clone()
+    };
+    match std::fs::remove_file(&flag) {
+        Ok(()) => eprintln!("[anymatter:ingest] consent flag removed"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("[anymatter:ingest] consent flag removal failed ({e})"),
+    }
 }
 
 /// Launch-time auto-start when the persisted consent flag exists. Never
@@ -1264,5 +1346,17 @@ mod tests {
         assert!(extraction_paused(false, false, true));
         assert!(extraction_paused(true, true, true));
         assert!(extraction_paused(true, false, false));
+    }
+
+    /// Regression pin for the mid-session Full Disk Access recovery:
+    /// a Granted probe always implies the store must be open, whatever
+    /// the start-time probe saw.
+    #[test]
+    fn granted_probe_requires_the_store_open() {
+        assert!(store_required_on(&AccessProbe::Granted(
+            std::path::PathBuf::from("/tmp/mail/V10/MailData/Envelope Index")
+        )));
+        assert!(!store_required_on(&AccessProbe::Denied));
+        assert!(!store_required_on(&AccessProbe::MailAbsent));
     }
 }

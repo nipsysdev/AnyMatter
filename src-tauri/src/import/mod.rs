@@ -108,6 +108,20 @@ pub fn import_mbox(
     mbox_path: &Path,
     kind: MailboxKind,
 ) -> Result<ImportReport, ImportError> {
+    import_mbox_with_progress(store, mbox_path, kind, &mut |_, _| {})
+}
+
+/// `import_mbox` with per-message progress: the callback receives
+/// (done, total), `total` = the message count from the mboxrd split
+/// (one linear scan over the bytes already in memory — no extra pass),
+/// `done` advancing inside the single write transaction. A callback
+/// must not touch the store.
+pub fn import_mbox_with_progress(
+    store: &Store,
+    mbox_path: &Path,
+    kind: MailboxKind,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<ImportReport, ImportError> {
     match std::fs::metadata(mbox_path) {
         Ok(metadata) if mbox_too_large(metadata.len() as usize) => {
             eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -130,14 +144,27 @@ pub fn import_mbox(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    import_mbox_bytes(store, &bytes, &stem, kind)
+    import_mbox_bytes_with_progress(store, &bytes, &stem, kind, progress)
 }
 
+/// The in-memory variant: test-fixture entry point (the production
+/// path reads the file through `import_mbox`).
+#[cfg(test)]
 pub(crate) fn import_mbox_bytes(
     store: &Store,
     bytes: &[u8],
     name: &str,
     kind: MailboxKind,
+) -> Result<ImportReport, ImportError> {
+    import_mbox_bytes_with_progress(store, bytes, name, kind, &mut |_, _| {})
+}
+
+fn import_mbox_bytes_with_progress(
+    store: &Store,
+    bytes: &[u8],
+    name: &str,
+    kind: MailboxKind,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> Result<ImportReport, ImportError> {
     if mbox_too_large(bytes.len()) {
         eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -154,6 +181,7 @@ pub(crate) fn import_mbox_bytes(
         eprintln!("[anymatter:import] failed ({})", ImportError::NoMessages);
         return Err(ImportError::NoMessages);
     }
+    progress(0, messages.len() as u64);
     let parsed: Vec<ParsedMessage> = messages
         .iter()
         .map(|m| parse_message(&m.bytes, Some(&m.envelope_sender)))
@@ -178,6 +206,7 @@ pub(crate) fn import_mbox_bytes(
             &bodies,
             &threading_input,
             &threads,
+            progress,
         )
     });
     let report = match outcome {
@@ -424,6 +453,7 @@ fn write_import(
     bodies: &[Option<String>],
     messages: &[ThreadMessage],
     threads: &Threads,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> Result<ImportReport, ImportError> {
     let tx = conn.unchecked_transaction().map_err(store_err)?;
     let now = now_unix_ms();
@@ -560,6 +590,7 @@ fn write_import(
                     clear_type_floor(&tx, message_id).map_err(store_err)?;
                 }
             }
+            progress(i as u64 + 1, parsed.len() as u64);
         }
     }
 

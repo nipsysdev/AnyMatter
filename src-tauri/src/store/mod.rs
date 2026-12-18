@@ -240,7 +240,7 @@ pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus,
 
 /// The trusted surfaces for the destructive reset: the app's own
 /// decorated windows.
-fn reset_allowed_from(label: &str) -> bool {
+pub(crate) fn reset_allowed_from(label: &str) -> bool {
     matches!(label, "main" | "settings")
 }
 

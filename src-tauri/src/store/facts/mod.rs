@@ -1565,7 +1565,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            28
+            29
         );
         assert!(conn
             .execute(

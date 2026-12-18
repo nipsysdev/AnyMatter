@@ -860,6 +860,24 @@ CREATE INDEX idx_facts_conversation ON facts(conversation_id);
 CREATE INDEX idx_facts_kind_conversation ON facts(kind, conversation_id);
 "#,
     ),
+    M::up(
+        r#"
+-- The account registry: at most one active source (Apple Mail or one
+-- mbox import); the dialog blocks until exactly one exists. Message
+-- counts are read live from messages, never stored. active is a
+-- 0/1 marker; the partial unique index is the db-level backstop to
+-- the write path's check. The registry lives in this database, so a
+-- store reset clears it — intended.
+CREATE TABLE sources (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('apple','mbox')),
+  label TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  created_at_unix_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_sources_one_active ON sources(active) WHERE active = 1;
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -1035,6 +1053,7 @@ mod tests {
             "matter_occasion_tags",
             "occasion_suppressions",
             "occasion_pair_suppressions",
+            "sources",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -1055,6 +1074,48 @@ mod tests {
         let second = open(&db).unwrap();
         assert_eq!(user_version(&second), version);
         drop(second);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The sources migration applies on a database parked at the
+    /// previous head without touching existing rows, and the partial
+    /// unique index keeps the one-active invariant at the db level.
+    #[test]
+    fn sources_migration_applies_from_the_previous_head() {
+        let dir = scratch("sources-migration");
+        let db = dir.join("anymatter.db");
+        {
+            let mut conn = Connection::open(&db).unwrap();
+            MIGRATIONS
+                .to_version(&mut conn, MIGRATION_ARRAY.len() - 1)
+                .unwrap();
+            assert_eq!(table_count(&conn, "sources"), 0);
+            conn.execute(
+                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
+                 VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&db).unwrap();
+        assert_eq!(table_count(&conn, "sources"), 1);
+        let mailboxes: i64 = conn
+            .query_row("SELECT COUNT(*) FROM mailboxes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mailboxes, 1);
+        conn.execute(
+            "INSERT INTO sources (kind, label, active, created_at_unix_ms)
+             VALUES ('apple', 'Apple Mail', 1, 1)",
+            [],
+        )
+        .unwrap();
+        let second_active = conn.execute(
+            "INSERT INTO sources (kind, label, active, created_at_unix_ms)
+             VALUES ('mbox', 'Archive', 1, 2)",
+            [],
+        );
+        assert!(second_active.is_err());
+        drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1183,7 +1244,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 28);
+        assert_eq!(user_version(&conn), 29);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2648,7 +2709,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 28);
+        assert_eq!(user_version(&reopened), 29);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
