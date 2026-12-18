@@ -129,7 +129,19 @@ struct LiveEnv {
 impl LiveEnv {
     fn resolve() -> Self {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        let default_store = home.join("Library/Application Support/dev.xav.anymatter/anymatter.db");
+        // The override moves the default store with the data dir, so a
+        // livecheck against a scratch archive never reads the real one.
+        let override_dir = crate::paths::resolve_override(
+            std::env::var_os(crate::paths::DATA_DIR_ENV)
+                .map(|value| value.to_string_lossy().into_owned())
+                .as_deref(),
+        )
+        .ok()
+        .flatten();
+        let default_store = match override_dir {
+            Some(dir) => dir.join("anymatter.db"),
+            None => home.join("Library/Application Support/dev.xav.anymatter/anymatter.db"),
+        };
         let store = env_path("LIVECHECK_STORE", default_store.clone());
         let out_dir = env_path(
             "LIVECHECK_OUT_DIR",

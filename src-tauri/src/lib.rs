@@ -11,6 +11,7 @@ pub(crate) mod import;
 pub mod ingest;
 mod jobs;
 mod mlx;
+mod paths;
 mod store;
 #[cfg(test)]
 mod testhttp;
@@ -200,11 +201,10 @@ pub fn run() {
         .setup(|app| {
             build_app_menu(app)?;
 
-            // Data dir first: every managed server below needs it.
-            let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
-                eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
-                std::env::temp_dir().join("anymatter")
-            });
+            // Data dir first: every managed server below needs it. The
+            // override env var and the default resolve in paths.rs —
+            // the only place in the app allowed to know the base.
+            let data_dir = paths::data_dir(app.handle());
             let _ = std::fs::create_dir_all(&data_dir);
             let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
@@ -247,6 +247,13 @@ pub fn run() {
             // via store::ensure_enabled. Managed before autostart so
             // that first call finds it.
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
+
+            // Upgrade backfill: installs whose data predates the source
+            // registry get their active source registered before the
+            // loops and the dialog read the (still empty) registry.
+            if let Some(store) = app.try_state::<store::Store>() {
+                account::backfill_source(&store, &data_dir);
+            }
 
             // Aggregated background-job progress: one slot per static
             // job id, fed by the ingest loops at their tick

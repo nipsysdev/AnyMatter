@@ -237,12 +237,9 @@ pub async fn ask(
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .as_deref()
-        .map(crate::embeddings::models_home);
+    let cache_root: Option<PathBuf> = Some(crate::embeddings::models_home(
+        &crate::paths::data_dir(&app),
+    ));
     let abort = aborts.flag_for(request_id);
 
     tauri::async_runtime::spawn_blocking(move || {

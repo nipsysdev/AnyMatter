@@ -651,12 +651,9 @@ fn spawn_embedding_backfill(app: AppHandle) {
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .as_deref()
-        .map(crate::embeddings::models_home);
+    let cache_root: Option<PathBuf> = Some(crate::embeddings::models_home(
+        &crate::paths::data_dir(&app),
+    ));
     thread::spawn(move || {
         let mut embedder = match crate::embeddings::model_resolution(
             resource_root.as_deref(),

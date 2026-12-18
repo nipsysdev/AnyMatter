@@ -36,3 +36,29 @@ Build a release bundle:
 ```sh
 deno task tauri build
 ```
+
+### Scratch data dir
+
+Set `ANYMATTER_DATA_DIR` to an absolute path to run the app against a scratch
+archive instead of the real one — testing ingest or imports without touching
+`~/Library/Application Support/dev.xav.anymatter`. The store, the consent flag,
+and the model cache all follow it. Unset, the app behaves exactly as before;
+an empty or relative value is rejected on stderr and the default is used.
+
+```sh
+ANYMATTER_DATA_DIR="$HOME/tmp/anymatter-scratch" deno task tauri dev
+```
+
+### Debug builds and Full Disk Access
+
+macOS keys privacy grants like Full Disk Access to the binary's code signature.
+Debug builds come out ad-hoc signed, and that signature changes on every
+rebuild — so the grant is lost each time you rebuild. `deno task dev:sign`
+creates a stable self-signed "AnyMatter Dev" signing identity in the login
+keychain (one time) and re-signs `src-tauri/target/debug/anymatter` with it;
+run it after each build and the grant survives rebuilds. One-time manual steps:
+if the keychain blocks the signing step, approve the codesign prompt (Always
+Allow); if the identity reports untrusted, set the "AnyMatter Dev" certificate
+to Always Trust for Code Signing in Keychain Access. Then add the re-signed
+binary to System Settings → Privacy & Security → Full Disk Access (press +,
+select the file, enter your password).
