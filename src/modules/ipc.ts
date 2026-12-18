@@ -6,6 +6,7 @@ export const EVENTS = {
   mlxStatus: "mlx://status",
   ingestStatus: "ingest://status",
   jobsStatus: "jobs://status",
+  accountProgress: "account://progress",
 } as const;
 
 export const COMMANDS = {
@@ -20,6 +21,11 @@ export const COMMANDS = {
   jobsStatus: "jobs_status",
   storeStatus: "store_status",
   storeReset: "store_reset",
+  accountStatus: "account_status",
+  accountChooseAppleMail: "account_choose_apple_mail",
+  accountImportMbox: "account_import_mbox",
+  accountClear: "account_clear",
+  accountCheckAccess: "account_check_access",
 } as const;
 
 const inited = new Set<string>();
