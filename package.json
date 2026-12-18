@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "build:swift": "bash scripts/build-swift.sh",
     "build:e5": "bash scripts/build-e5.sh",
+    "dev:sign": "bash scripts/dev-sign.sh",
     "test": "vitest run",
     "lint": "./node_modules/.bin/eslint .",
     "smoke": "zsh scripts/smoke/smoke.sh",
