@@ -49,6 +49,16 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Escape hatch for the Full Disk Access step: restart the process so
+/// macOS re-evaluates permissions. `restart()` delivers
+/// ExitRequested/Exit only when called off the main thread — the async
+/// command runs on a worker thread, so the MLX sidecar shutdown in the
+/// run loop still executes before the relaunch.
+#[tauri::command]
+async fn relaunch_app(app: tauri::AppHandle) {
+    app.restart();
+}
+
 /// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
 /// through ExitRequested — so shutdown still runs — and Close Window
 /// (⌘W) lands on our windows as a preventable CloseRequested. The
@@ -264,6 +274,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit,
+            relaunch_app,
             account::account_status,
             account::account_choose_apple_mail,
             account::account_import_mbox,
