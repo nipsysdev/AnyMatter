@@ -4,8 +4,8 @@ import {
   closeConditionMet,
 } from "./closeCondition";
 import { selectHandleState } from "../main/SourceHandle";
-import type { AccountStatus, JobProgress } from "./ipc";
-import type { JobId, JobPhase } from "../jobs/store";
+import type { AccountStatus } from "./ipc";
+import type { JobId, JobPhase, JobProgress } from "../jobs/store";
 import { failedStatus, readyStatus, startingStatus } from "../mlx/fixtures";
 import { storeStatus } from "../store/fixtures";
 import { jobsStatus } from "../jobs/fixtures";
@@ -25,8 +25,6 @@ function appleAccount(overrides?: Partial<AccountStatus>): AccountStatus {
     messageCount: 12400,
     access: "granted",
     mirrorPhase: "reading",
-    extraction: null,
-    embedding: null,
     ...overrides,
   };
 }

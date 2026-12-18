@@ -260,7 +260,6 @@ export default function AddAccountDialog({
   useEffect(() => {
     if (progressSource !== "mbox") return;
     const subscription = onAccountProgress((progress) => {
-      if (progress.phase !== "importing") return;
       setStep((current) =>
         current.name === "progress"
           ? { ...current, done: progress.done, total: progress.total }

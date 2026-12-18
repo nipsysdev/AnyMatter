@@ -20,8 +20,6 @@ const appleStatus: AccountStatus = {
   messageCount: 12400,
   access: "granted",
   mirrorPhase: "reading",
-  extraction: null,
-  embedding: null,
 };
 
 const freshStatus: AccountStatus = {
@@ -29,8 +27,6 @@ const freshStatus: AccountStatus = {
   messageCount: 0,
   access: "granted",
   mirrorPhase: "off",
-  extraction: null,
-  embedding: null,
 };
 
 function accountStatusFixture(source: SourceKind | null): AccountStatus {

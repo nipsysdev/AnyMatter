@@ -21,8 +21,6 @@ function appleAccount(): AccountStatus {
     messageCount: 12400,
     access: "granted",
     mirrorPhase: "reading",
-    extraction: null,
-    embedding: null,
   };
 }
 

@@ -10,22 +10,6 @@ export type AccountSource = {
   label: string;
 };
 
-export type JobPhase =
-  | "idle"
-  | "running"
-  | "fetching_model"
-  | "done"
-  | "error";
-
-export type JobProgress = {
-  id: "mirror_sync" | "body_backfill" | "extraction_backfill" | "embedding_backfill";
-  phase: JobPhase;
-  processed: number;
-  total: number;
-  updatedAtUnixMs: number;
-  message?: string;
-};
-
 export type AccessResult = "granted" | "denied" | "mail_absent";
 
 export type AccountStatus = {
@@ -33,20 +17,15 @@ export type AccountStatus = {
   messageCount: number;
   access: AccessResult;
   mirrorPhase: IngestPhase;
-  extraction: JobProgress | null;
-  embedding: JobProgress | null;
 };
 
-export type AccountProgress =
-  | { phase: "importing"; done: number; total: number }
-  | {
-      phase: "import_done";
-      messages: number;
-      conversations: number;
-      bodiesReady: number;
-      bodiesUnavailable: number;
-    }
-  | { phase: "error"; message: string; code: string };
+/** Import progress; only the counter display follows it — flow
+ * control rides the importMbox promise. */
+export type AccountProgress = {
+  phase: "importing";
+  done: number;
+  total: number;
+};
 
 /** Stable rejection codes the backend answers with; the dialog keys
  * its branching (wipe before re-choose, error copy) on these. */
