@@ -138,6 +138,22 @@ impl Store {
         status_of(&self.lock_inner())
     }
 
+    /// Defensive reopen for read paths: an install whose database file
+    /// is on disk must never read as empty, so a closed store is opened
+    /// before the read. Cheap when already open; a failed open keeps
+    /// the closed state (counts degrade to zero, the error is logged).
+    pub(crate) fn reopen_if_closed_on_disk(&self, now_ms: u64) {
+        {
+            let guard = self.lock_inner();
+            if guard.conn.is_some() || !guard.db_path.exists() {
+                return;
+            }
+        }
+        if let Err(error) = self.ensure_open(now_ms) {
+            eprintln!("[anymatter:store] reopen from a read path failed: {error}");
+        }
+    }
+
     /// Run `f` against the open connection, if any. The lock is held
     /// only for `f`'s duration — callers must never hold it across
     /// slow work (LLM calls, network).

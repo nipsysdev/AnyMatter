@@ -244,15 +244,24 @@ pub fn run() {
 
             // The app-owned store (mail mirror + FTS + classification
             // ledger) has no flag of its own: ingest start opens it
-            // via store::ensure_enabled. Managed before autostart so
+            // via store::ensure_enabled. Managed before the loops so
             // that first call finds it.
+            let db_exists = data_dir.join("anymatter.db").exists();
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
 
-            // Upgrade backfill: installs whose data predates the source
-            // registry get their active source registered before the
-            // loops and the dialog read the (still empty) registry.
+            // A database on disk must be open before anything reads
+            // it: a closed store reads as empty through every registry
+            // query, which presents a working account as absent. The
+            // upgrade backfill then registers pre-registry sources
+            // against a real store, and the startup plan decides which
+            // loops run.
             if let Some(store) = app.try_state::<store::Store>() {
-                account::backfill_source(&store, &data_dir);
+                if db_exists {
+                    if let Err(error) = store.ensure_open(store::now_unix_ms()) {
+                        eprintln!("[anymatter:store] startup open failed: {error}");
+                    }
+                    account::backfill_source(&store, &data_dir);
+                }
             }
 
             // Aggregated background-job progress: one slot per static
@@ -264,7 +273,26 @@ pub fn run() {
             // panel's request ids. Managed before the window can send.
             app.manage(ask::AskAborts::default());
 
-            ingest::autostart(app.handle().clone());
+            // The loops are spawn-once guarded, so an Apple autostart
+            // and the mbox kb-loop spawn below share the same guards as
+            // the dialog commands. OpenStore and BackfillSource already
+            // ran above — the plan's own inputs need them first.
+            let plan = account::startup_plan(
+                db_exists,
+                account::active_kind(app.handle()),
+                ingest::consent_flag_present(app.handle()),
+            );
+            for action in plan {
+                match action {
+                    account::StartupAction::SpawnKbLoops => {
+                        ingest::spawn_kb_loops(app.handle().clone())
+                    }
+                    account::StartupAction::RunAppleAutostart => {
+                        ingest::autostart(app.handle().clone())
+                    }
+                    account::StartupAction::OpenStore | account::StartupAction::BackfillSource => {}
+                }
+            }
 
             // MLX server lifecycle: acquire the shared SwiftLM sidecar through
             // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an

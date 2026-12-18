@@ -964,6 +964,13 @@ pub(crate) fn forget_consent(app: &AppHandle) {
     }
 }
 
+/// Whether the persisted Apple Mail consent flag exists on disk.
+pub(crate) fn consent_flag_present(app: &AppHandle) -> bool {
+    app.try_state::<IngestServer>()
+        .map(|state| state.0.lock().unwrap().flag_path.exists())
+        .unwrap_or(false)
+}
+
 /// Launch-time auto-start when the persisted consent flag exists. Never
 /// prompts — Full Disk Access is granted manually if missing.
 pub fn autostart(app: AppHandle) {
