@@ -33,6 +33,16 @@ pub(crate) struct ActiveSource {
     pub label: String,
 }
 
+/// The registry row one command call created, with the full identity
+/// captured at insert: the rollback may only ever delete THIS row,
+/// even if a wipe + re-insert later reused the id.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct ActiveSourceRow {
+    pub id: i64,
+    pub label: String,
+    pub created_at_unix_ms: i64,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountSource {
@@ -62,27 +72,74 @@ pub(crate) fn active_source(store: &Store) -> Option<ActiveSource> {
         .flatten()
 }
 
-pub(crate) fn insert_active(store: &Store, kind: SourceKind, label: &str) -> Result<(), String> {
-    let now = crate::store::now_unix_ms();
-    let written = store
+pub(crate) fn active_source_row_id(store: &Store) -> Option<i64> {
+    use rusqlite::OptionalExtension;
+    store
         .with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO sources (kind, label, active, created_at_unix_ms)
-                 VALUES (?1, ?2, 1, ?3)",
-                params![kind.as_str(), label, now as i64],
+            conn.query_row(
+                "SELECT id FROM sources WHERE active = 1 LIMIT 1",
+                [],
+                |row| row.get::<_, i64>(0),
             )
+            .optional()
+            .ok()
+            .flatten()
         })
-        .ok_or_else(|| "store not open".to_string())?
-        .map(|_| ());
-    written.map_err(|e| format!("source insert failed: {e}"))
+        .flatten()
 }
 
-/// Remove the registry row a failed import left behind. The guard
-/// guarantees the command created it (no same-label retry row is ever
-/// deleted here).
-pub(crate) fn delete_active_mbox(store: &Store) {
+/// Insert the one active source and return its row identity. Stable
+/// error codes only: the raw sqlite/open detail goes to stderr, the
+/// code is what reaches the webview. A lost check-then-insert race
+/// lands on the partial unique index and answers `source_exists`.
+pub(crate) fn insert_active(
+    store: &Store,
+    kind: SourceKind,
+    label: &str,
+) -> Result<ActiveSourceRow, &'static str> {
+    use super::errors::{ERR_SOURCE_EXISTS, ERR_SOURCE_STORE, ERR_STORE_UNAVAILABLE};
+    let now = crate::store::now_unix_ms();
+    let written = store.with_conn(|conn| -> rusqlite::Result<i64> {
+        conn.execute(
+            "INSERT INTO sources (kind, label, active, created_at_unix_ms)
+             VALUES (?1, ?2, 1, ?3)",
+            params![kind.as_str(), label, now as i64],
+        )?;
+        Ok(conn.last_insert_rowid())
+    });
+    match written {
+        None => {
+            eprintln!("[anymatter:account] source insert failed: store closed");
+            Err(ERR_STORE_UNAVAILABLE)
+        }
+        Some(Err(e)) => {
+            let unique_race =
+                e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation);
+            eprintln!("[anymatter:account] source insert failed: {e}");
+            if unique_race {
+                Err(ERR_SOURCE_EXISTS)
+            } else {
+                Err(ERR_SOURCE_STORE)
+            }
+        }
+        Some(Ok(id)) => Ok(ActiveSourceRow {
+            id,
+            label: label.to_string(),
+            created_at_unix_ms: now as i64,
+        }),
+    }
+}
+
+/// Roll back the row a failed import created: matched by the full
+/// identity captured at insert, so a row a different, later command
+/// created can never be deleted even if a wipe made SQLite reuse the
+/// id.
+pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) {
     let _ = store.with_conn(|conn| {
-        conn.execute("DELETE FROM sources WHERE active = 1 AND kind = 'mbox'", [])
+        conn.execute(
+            "DELETE FROM sources WHERE id = ?1 AND label = ?2 AND created_at_unix_ms = ?3",
+            params![row.id, row.label, row.created_at_unix_ms],
+        )
     });
 }
 
@@ -98,6 +155,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::account::errors::{ERR_SOURCE_EXISTS, ERR_STORE_UNAVAILABLE};
     use crate::account::test_support::open_store;
     use crate::import::testdata::two_message_mbox;
 
@@ -119,10 +177,14 @@ mod tests {
     }
 
     #[test]
-    fn second_active_row_is_rejected_by_code_and_by_index() {
+    fn second_active_row_answers_the_stable_code_and_the_index_backstops() {
         let (store, dir) = open_store("registry-one-active");
         insert_active(&store, SourceKind::Apple, "Apple Mail").unwrap();
-        assert!(insert_active(&store, SourceKind::Mbox, "Archive").is_err());
+        assert_eq!(
+            insert_active(&store, SourceKind::Mbox, "Archive"),
+            Err(ERR_SOURCE_EXISTS),
+            "a lost check-then-insert race maps to the stable code, never raw sqlite text"
+        );
         // The partial unique index backstops a bypass of the check.
         let duplicate = store.with_conn(|conn| {
             conn.execute(
@@ -132,6 +194,17 @@ mod tests {
             )
         });
         assert!(duplicate.unwrap().is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_closed_store_insert_answers_the_stable_code() {
+        let dir = crate::store::testutil::scratch("registry-closed");
+        let store = Store::new(dir.join("anymatter.db"));
+        assert_eq!(
+            insert_active(&store, SourceKind::Mbox, "Archive"),
+            Err(ERR_STORE_UNAVAILABLE)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -155,6 +228,7 @@ mod tests {
             &mbox,
             crate::import::MailboxKind::Archive,
             &mut |done, total| calls.push((done, total)),
+            &mut || true,
         )
         .unwrap();
         assert_eq!(report.messages, 2);
@@ -176,11 +250,48 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_failed_import_leaves_no_source() {
-        let (store, dir) = open_store("import-rollback");
-        insert_active(&store, SourceKind::Mbox, "Fixture Export").unwrap();
-        delete_active_mbox(&store);
-        assert_eq!(active_source(&store), None);
+    fn rollback_deletes_only_the_row_it_created() {
+        let (store, dir) = open_store("import-rollback-scoped");
+        let created = insert_active(&store, SourceKind::Mbox, "Fixture Export").unwrap();
+        // A row a different, later command created: distinct identity,
+        // parked inactive because the unique index holds one active row.
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO sources (kind, label, active, created_at_unix_ms)
+                     VALUES ('mbox', 'Later Import', 0, 999)",
+                    [],
+                )
+            })
+            .unwrap()
+            .unwrap();
+        delete_source_row(&store, &created);
+        assert_eq!(
+            active_source(&store),
+            None,
+            "the failed import's own row is gone"
+        );
+        let survivors = |store: &Store| -> i64 {
+            store
+                .with_conn(|conn| {
+                    conn.query_row("SELECT COUNT(*) FROM sources", [], |row| row.get(0))
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(survivors(&store), 1, "the other command's row survives");
+        // A near-miss identity (same id and label, different created_at)
+        // must not delete either.
+        let stale = ActiveSourceRow {
+            created_at_unix_ms: created.created_at_unix_ms + 1,
+            ..created.clone()
+        };
+        delete_source_row(&store, &stale);
+        assert_eq!(
+            survivors(&store),
+            1,
+            "a mismatched identity deletes nothing"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

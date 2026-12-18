@@ -240,7 +240,9 @@ pub fn run() {
             // Mail ingestion: consent-flag gating for Full Disk Access
             // (the Envelope Index read). `pub mod` so the
             // envelope_probe dev bin can reach it.
-            app.manage(ingest::IngestServer::new(data_dir.join("ingest.enabled")));
+            app.manage(ingest::IngestServer::new(ingest::consent_flag_path(
+                &data_dir,
+            )));
 
             // The app-owned store (mail mirror + FTS + classification
             // ledger) has no flag of its own: ingest start opens it

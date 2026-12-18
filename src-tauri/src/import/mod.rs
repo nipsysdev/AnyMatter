@@ -55,6 +55,7 @@ pub enum ImportError {
     NoMessages,
     StoreInactive,
     Store,
+    Superseded,
 }
 
 impl fmt::Display for ImportError {
@@ -66,6 +67,7 @@ impl fmt::Display for ImportError {
             Self::NoMessages => write!(f, "mbox contains no messages"),
             Self::StoreInactive => write!(f, "store inactive"),
             Self::Store => write!(f, "store write failed"),
+            Self::Superseded => write!(f, "active source changed mid-import"),
         }
     }
 }
@@ -108,19 +110,24 @@ pub fn import_mbox(
     mbox_path: &Path,
     kind: MailboxKind,
 ) -> Result<ImportReport, ImportError> {
-    import_mbox_with_progress(store, mbox_path, kind, &mut |_, _| {})
+    import_mbox_with_progress(store, mbox_path, kind, &mut |_, _| {}, &mut || true)
 }
 
 /// `import_mbox` with per-message progress: the callback receives
 /// (done, total), `total` = the message count from the mboxrd split
 /// (one linear scan over the bytes already in memory — no extra pass),
 /// `done` advancing inside the single write transaction. A callback
-/// must not touch the store.
+/// must not touch the store. `source_still_current` is re-checked
+/// immediately before and immediately after the write transaction: an
+/// out-of-band wipe that landed while the bytes were parsed must not
+/// commit into the post-wipe store, so the import answers
+/// `Superseded` instead of success.
 pub fn import_mbox_with_progress(
     store: &Store,
     mbox_path: &Path,
     kind: MailboxKind,
     progress: &mut dyn FnMut(u64, u64),
+    source_still_current: &mut dyn FnMut() -> bool,
 ) -> Result<ImportReport, ImportError> {
     match std::fs::metadata(mbox_path) {
         Ok(metadata) if mbox_too_large(metadata.len() as usize) => {
@@ -144,7 +151,7 @@ pub fn import_mbox_with_progress(
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    import_mbox_bytes_with_progress(store, &bytes, &stem, kind, progress)
+    import_mbox_bytes_with_progress(store, &bytes, &stem, kind, progress, source_still_current)
 }
 
 /// The in-memory variant: test-fixture entry point (the production
@@ -156,7 +163,7 @@ pub(crate) fn import_mbox_bytes(
     name: &str,
     kind: MailboxKind,
 ) -> Result<ImportReport, ImportError> {
-    import_mbox_bytes_with_progress(store, bytes, name, kind, &mut |_, _| {})
+    import_mbox_bytes_with_progress(store, bytes, name, kind, &mut |_, _| {}, &mut || true)
 }
 
 fn import_mbox_bytes_with_progress(
@@ -165,6 +172,7 @@ fn import_mbox_bytes_with_progress(
     name: &str,
     kind: MailboxKind,
     progress: &mut dyn FnMut(u64, u64),
+    source_still_current: &mut dyn FnMut() -> bool,
 ) -> Result<ImportReport, ImportError> {
     if mbox_too_large(bytes.len()) {
         eprintln!("[anymatter:import] failed ({})", ImportError::TooLarge);
@@ -196,6 +204,10 @@ fn import_mbox_bytes_with_progress(
     if store.ensure_open(now_unix_ms()).is_err() {
         return Err(ImportError::StoreInactive);
     }
+    if !source_still_current() {
+        eprintln!("[anymatter:import] failed ({})", ImportError::Superseded);
+        return Err(ImportError::Superseded);
+    }
     let stem = sanitize_stem(name);
     let outcome = store.with_conn(|conn| {
         write_import(
@@ -209,6 +221,10 @@ fn import_mbox_bytes_with_progress(
             progress,
         )
     });
+    if !source_still_current() {
+        eprintln!("[anymatter:import] failed ({})", ImportError::Superseded);
+        return Err(ImportError::Superseded);
+    }
     let report = match outcome {
         Some(Ok(report)) => report,
         Some(Err(e)) => {
@@ -1872,6 +1888,50 @@ mod tests {
         assert_eq!(report.messages, 3);
         assert_eq!(report.conversations, 2);
         assert_eq!(report.bodies_ready, 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn superseded_source_aborts_before_and_after_the_write() {
+        let (store, dir) = store_with("superseded-guard");
+        let mut calls = 0;
+        {
+            let mut superseded = || {
+                calls += 1;
+                calls <= 1
+            };
+            let outcome = import_mbox_bytes_with_progress(
+                &store,
+                &two_message_mbox(),
+                "superseded",
+                MailboxKind::Archive,
+                &mut |_, _| {},
+                &mut superseded,
+            );
+            assert_eq!(outcome, Err(ImportError::Superseded));
+            assert_eq!(
+                calls, 2,
+                "the source check runs before AND after the write transaction"
+            );
+        }
+        // First check passed, so the write committed — the caller (the
+        // command) sees Superseded and rolls its registry row back; a
+        // following wipe removes the messages with the store itself.
+        let messages: i64 = store
+            .with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(messages, 2);
+        // A source that is already gone must not let the write happen.
+        let outcome = import_mbox_bytes_with_progress(
+            &store,
+            &two_message_mbox(),
+            "superseded",
+            MailboxKind::Archive,
+            &mut |_, _| {},
+            &mut || false,
+        );
+        assert_eq!(outcome, Err(ImportError::Superseded));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

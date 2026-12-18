@@ -21,45 +21,61 @@ fn mailbox_origin_urls(store: &Store) -> Vec<(String, String)> {
 }
 
 /// The pure backfill decision: what an install whose registry is empty
-/// but whose data predates it should be registered as. Fresh state
-/// (no mailboxes at all) stays unregistered so the dialog blocks as
-/// designed; apple rows or the consent flag mean Apple Mail (import
-/// rows beside them are kept as residue); import-only rows mean one
-/// mbox source labelled with the stem of the first import url.
+/// but whose data predates it should be registered as. Data speaks
+/// first — apple rows register Apple Mail (import rows beside them are
+/// kept as residue); import-only rows register one mbox source labelled
+/// with the stem of the first import url, and a stale consent flag
+/// beside them is forgotten (the data says the source is the import).
+/// Only an install with no mailbox rows at all falls back to the
+/// consent flag; fresh state stays unregistered so the dialog blocks
+/// as designed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct BackfillDecision {
     source: ActiveSource,
     residue_kept: bool,
+    forget_consent: bool,
 }
 
 fn backfill_choice(rows: &[(String, String)], consent: bool) -> Option<BackfillDecision> {
     let has_apple = rows.iter().any(|(origin, _)| origin == "apple");
     let has_import = rows.iter().any(|(origin, _)| origin == "import");
-    if !has_apple && !has_import && !consent {
-        return None;
-    }
-    if has_apple || consent {
+    if has_apple {
         return Some(BackfillDecision {
             source: ActiveSource {
                 kind: SourceKind::Apple,
                 label: "Apple Mail".to_string(),
             },
             residue_kept: has_import,
+            forget_consent: false,
         });
     }
-    let label = rows
-        .iter()
-        .find(|(origin, _)| origin == "import")
-        .map(|(_, url)| url.strip_prefix("mbox-import://").unwrap_or(url))
-        .unwrap_or("mbox")
-        .to_string();
-    Some(BackfillDecision {
-        source: ActiveSource {
-            kind: SourceKind::Mbox,
-            label,
-        },
-        residue_kept: false,
-    })
+    if has_import {
+        let label = rows
+            .iter()
+            .find(|(origin, _)| origin == "import")
+            .map(|(_, url)| url.strip_prefix("mbox-import://").unwrap_or(url))
+            .unwrap_or("mbox")
+            .to_string();
+        return Some(BackfillDecision {
+            source: ActiveSource {
+                kind: SourceKind::Mbox,
+                label,
+            },
+            residue_kept: false,
+            forget_consent: consent,
+        });
+    }
+    if consent {
+        return Some(BackfillDecision {
+            source: ActiveSource {
+                kind: SourceKind::Apple,
+                label: "Apple Mail".to_string(),
+            },
+            residue_kept: false,
+            forget_consent: false,
+        });
+    }
+    None
 }
 
 /// Startup repair for installs whose data predates the source
@@ -72,12 +88,12 @@ pub(crate) fn backfill_source(store: &Store, data_dir: &Path) {
         return;
     }
     let rows = mailbox_origin_urls(store);
-    let consent = data_dir.join("ingest.enabled").exists();
+    let consent = crate::ingest::consent_flag_path(data_dir).exists();
     let Some(decision) = backfill_choice(&rows, consent) else {
         return;
     };
     match insert_active(store, decision.source.kind, &decision.source.label) {
-        Ok(()) => {
+        Ok(_) => {
             eprintln!(
                 "[anymatter:account] upgrade backfill: active {} source '{}' registered from existing data",
                 decision.source.kind.as_str(),
@@ -88,8 +104,18 @@ pub(crate) fn backfill_source(store: &Store, data_dir: &Path) {
                     "[anymatter:account] upgrade backfill: pre-registry import mailboxes kept as residue"
                 );
             }
+            if decision.forget_consent {
+                match std::fs::remove_file(crate::ingest::consent_flag_path(data_dir)) {
+                    Ok(()) => eprintln!(
+                        "[anymatter:account] upgrade backfill: stale consent flag forgotten — the data says mbox"
+                    ),
+                    Err(e) => eprintln!(
+                        "[anymatter:account] upgrade backfill: consent flag removal failed ({e})"
+                    ),
+                }
+            }
         }
-        Err(error) => eprintln!("[anymatter:account] upgrade backfill failed: {error}"),
+        Err(code) => eprintln!("[anymatter:account] upgrade backfill failed: {code}"),
     }
 }
 
@@ -153,18 +179,25 @@ mod tests {
             BackfillDecision {
                 source: active,
                 residue_kept: true,
+                forget_consent: false,
             }
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn import_only_data_with_consent_still_reads_apple() {
-        let (store, dir) = open_store("backfill-consent-import");
+    fn import_rows_with_a_stale_consent_flag_read_mbox_and_forget_the_flag() {
+        let (store, dir) = open_store("backfill-import-over-consent");
         insert_mailbox(&store, 1, "mbox-import://Fixture Export", "import");
         write_consent_flag(&dir);
         backfill_source(&store, &dir);
-        assert_eq!(active_source(&store).unwrap().kind, SourceKind::Apple);
+        let active = active_source(&store).unwrap();
+        assert_eq!(active.kind, SourceKind::Mbox);
+        assert_eq!(active.label, "Fixture Export");
+        assert!(
+            !crate::ingest::consent_flag_path(&dir).exists(),
+            "the stale consent flag is forgotten: the data says the source is the import"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

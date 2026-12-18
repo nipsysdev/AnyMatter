@@ -1,16 +1,18 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::errors::{import_error_copy, ERR_SOURCE_EXISTS};
+use super::errors::{
+    import_error_code, ERR_IMPORT_FAILED, ERR_IMPORT_NOT_MBOX, ERR_SOURCE_EXISTS,
+    ERR_STORE_RESET_FAILED, ERR_STORE_UNAVAILABLE,
+};
 use super::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use super::registry::{
-    active_source, delete_active_mbox, insert_active, message_count, AccountSource, ActiveSource,
-    SourceKind,
+    active_source, active_source_row_id, delete_source_row, insert_active, message_count,
+    AccountSource, ActiveSource, ActiveSourceRow, SourceKind,
 };
 use crate::ingest::{IngestPhase, IngestServer};
-use crate::jobs::{JobId, JobProgress, JobsServer};
 use crate::store::Store;
 
 #[derive(Clone, Serialize)]
@@ -26,31 +28,56 @@ pub struct AccountStatus {
     pub message_count: i64,
     pub access: &'static str,
     pub mirror_phase: IngestPhase,
-    pub extraction: Option<JobProgress>,
-    pub embedding: Option<JobProgress>,
 }
 
-/// The choose/import guard: only valid with no active source, or as a
-/// retry against the same source (apple retry ignores the label; mbox
-/// retry must name the same file stem). Anything else answers
-/// `source_exists` so the dialog wipes first.
-fn source_guard(
-    active: Option<&ActiveSource>,
-    wanted: SourceKind,
-    label: &str,
-) -> Result<(), &'static str> {
+/// The one-account guard: importing or choosing is only valid with no
+/// active source, or as an Apple Mail retry against the active Apple
+/// Mail source (idempotent re-choose). Any active mbox source answers
+/// `source_exists` regardless of label — a same-stem retry could
+/// otherwise import a different file's contents under the same name.
+/// A failed import is not a retry: its rollback removed the row, so
+/// the guard passes again. A successful re-import of the same file is
+/// a swap by the one-account rule and goes through the wipe.
+fn source_guard(active: Option<&ActiveSource>, wanted: SourceKind) -> Result<(), &'static str> {
     match active {
         None => Ok(()),
-        Some(current) => {
-            let same =
-                current.kind == wanted && (wanted == SourceKind::Apple || current.label == label);
-            if same {
-                Ok(())
-            } else {
-                Err(ERR_SOURCE_EXISTS)
-            }
+        Some(current) if current.kind == SourceKind::Apple && wanted == SourceKind::Apple => Ok(()),
+        Some(_) => Err(ERR_SOURCE_EXISTS),
+    }
+}
+
+/// Backend path validation for mbox imports (the webview check is
+/// advisory only). Accepts a regular `.mbox` file, or an Apple Mail
+/// export package — a folder named `*.mbox` holding the real mailbox
+/// file named `mbox` beside `Info.plist` and `Messages/` — resolved to
+/// that inner file. The registry label comes from the name the user
+/// chose (the package's stem), never the inner file. Everything else
+/// answers `import_not_mbox`; the raw path never crosses the command
+/// boundary.
+fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
+    let wanted = Path::new(path);
+    let stem = wanted
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or(ERR_IMPORT_NOT_MBOX)?;
+    let is_mbox_named = |p: &Path| p.extension().is_some_and(|ext| ext == "mbox");
+    let canonical = match wanted.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(e) => {
+            eprintln!("[anymatter:account] import path resolution failed: {e}");
+            return Err(ERR_IMPORT_NOT_MBOX);
+        }
+    };
+    if canonical.is_file() && is_mbox_named(&canonical) {
+        return Ok((canonical, stem));
+    }
+    if canonical.is_dir() && is_mbox_named(&canonical) {
+        let inner = canonical.join("mbox");
+        if inner.is_file() {
+            return Ok((inner, stem));
         }
     }
+    Err(ERR_IMPORT_NOT_MBOX)
 }
 
 fn access_label(probe: &crate::ingest::access::AccessProbe) -> &'static str {
@@ -59,10 +86,6 @@ fn access_label(probe: &crate::ingest::access::AccessProbe) -> &'static str {
         crate::ingest::access::AccessProbe::Denied => "denied",
         crate::ingest::access::AccessProbe::MailAbsent => "mail_absent",
     }
-}
-
-fn job_slot(app: &AppHandle, id: JobId) -> Option<JobProgress> {
-    app.try_state::<JobsServer>().map(|server| server.slot(id))
 }
 
 fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
@@ -88,8 +111,6 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
         message_count,
         access: access_label(&probe),
         mirror_phase,
-        extraction: job_slot(app, JobId::ExtractionBackfill),
-        embedding: job_slot(app, JobId::EmbeddingBackfill),
     }
 }
 
@@ -97,6 +118,13 @@ fn access_status() -> AccessStatus {
     AccessStatus {
         access: access_label(&crate::ingest::access::probe()),
     }
+}
+
+fn ensure_open_or_log(store: &Store) -> Result<(), &'static str> {
+    store.ensure_open(crate::store::now_unix_ms()).map_err(|e| {
+        eprintln!("[anymatter:account] store open failed: {e}");
+        ERR_STORE_UNAVAILABLE
+    })
 }
 
 #[tauri::command]
@@ -113,13 +141,14 @@ pub async fn account_check_access() -> Result<AccessStatus, String> {
 pub async fn account_choose_apple_mail(app: AppHandle) -> Result<AccountStatus, String> {
     let store = app
         .try_state::<Store>()
-        .ok_or_else(|| "store not managed".to_string())?;
-    let label = "Apple Mail";
-    source_guard(active_source(&store).as_ref(), SourceKind::Apple, label)
+        .ok_or(ERR_STORE_UNAVAILABLE)
         .map_err(|code| code.to_string())?;
-    store.ensure_open(crate::store::now_unix_ms())?;
+    let label = "Apple Mail";
+    source_guard(active_source(&store).as_ref(), SourceKind::Apple)
+        .map_err(|code| code.to_string())?;
+    ensure_open_or_log(&store).map_err(|code| code.to_string())?;
     if active_source(&store).is_none() {
-        insert_active(&store, SourceKind::Apple, label)?;
+        insert_active(&store, SourceKind::Apple, label).map_err(|code| code.to_string())?;
     }
     crate::ingest::start_with_consent(&app);
     eprintln!("[anymatter:account] source active (kind=apple)");
@@ -128,26 +157,22 @@ pub async fn account_choose_apple_mail(app: AppHandle) -> Result<AccountStatus, 
 
 #[tauri::command]
 pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<AccountStatus, String> {
-    let mbox_path = Path::new(&path);
-    let stem = mbox_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .ok_or_else(|| "not a file path".to_string())?;
+    let (import_path, stem) = resolve_mbox_source(&path).map_err(|code| code.to_string())?;
     let store = app
         .try_state::<Store>()
-        .ok_or_else(|| "store not managed".to_string())?;
-    source_guard(active_source(&store).as_ref(), SourceKind::Mbox, &stem)
+        .ok_or(ERR_STORE_UNAVAILABLE)
         .map_err(|code| code.to_string())?;
-    store.ensure_open(crate::store::now_unix_ms())?;
-    let registered = active_source(&store).is_none();
-    if registered {
-        insert_active(&store, SourceKind::Mbox, &stem)?;
-    }
+    source_guard(active_source(&store).as_ref(), SourceKind::Mbox)
+        .map_err(|code| code.to_string())?;
+    ensure_open_or_log(&store).map_err(|code| code.to_string())?;
+    let created: ActiveSourceRow =
+        insert_active(&store, SourceKind::Mbox, &stem).map_err(|code| code.to_string())?;
 
     let import_app = app.clone();
-    let import_path = mbox_path.to_path_buf();
+    let expected_row_id = created.id;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let store = import_app.state::<Store>();
+        let mut source_still_current = || active_source_row_id(&store) == Some(expected_row_id);
         crate::import::import_mbox_with_progress(
             &store,
             &import_path,
@@ -158,41 +183,50 @@ pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<Account
                         import_app.emit(ACCOUNT_EVENT, AccountProgress::Importing { done, total });
                 }
             },
+            &mut source_still_current,
         )
     })
     .await
-    .map_err(|e| format!("import task failed: {e}"))?;
+    .map_err(|e| {
+        eprintln!("[anymatter:account] import task failed: {e}");
+        ERR_IMPORT_FAILED.to_string()
+    })?;
 
     match result {
-        Ok(report) => {
+        Ok(_) => {
             crate::ingest::spawn_kb_loops(app.clone());
-            let _ = app.emit(
-                ACCOUNT_EVENT,
-                AccountProgress::ImportDone {
-                    messages: report.messages,
-                    conversations: report.conversations,
-                    bodies_ready: report.bodies_ready,
-                    bodies_unavailable: report.bodies_unavailable,
-                },
-            );
             eprintln!("[anymatter:account] source active (kind=mbox)");
             Ok(account_status_snapshot(&app))
         }
         Err(error) => {
-            if registered {
-                delete_active_mbox(&store);
-            }
-            let (message, code) = import_error_copy(&error);
-            let _ = app.emit(ACCOUNT_EVENT, AccountProgress::Error { message, code });
+            delete_source_row(&store, &created);
+            let code = import_error_code(&error);
             Err(code.to_string())
         }
     }
 }
 
+/// Reset-first clear: the full store reset runs before anything is
+/// forgotten, so a failed reset leaves the Apple Mail consent flag in
+/// place and a later launch can still spawn the mirror loop. Only a
+/// completed reset drops the flag.
+fn reset_store_then_forget_consent(
+    store: &Store,
+    forget_consent: &mut dyn FnMut(),
+) -> Result<(), &'static str> {
+    if let Err(e) = store.reset(crate::store::now_unix_ms()) {
+        eprintln!("[anymatter:account] store reset failed: {e}");
+        return Err(ERR_STORE_RESET_FAILED);
+    }
+    forget_consent();
+    Ok(())
+}
+
 /// Replace-by-wipe support: stop everything, run the full reset (the
-/// registry lives in the db, so it clears with the rest), delete the
-/// consent flag, leave no active source. The loops keep running and
-/// skip their ticks while no source is active.
+/// registry lives in the db, so it clears with the rest), drop the
+/// consent flag only once the reset succeeded, leave no active
+/// source. The loops keep running and skip their ticks while no
+/// source is active.
 #[tauri::command]
 pub async fn account_clear(
     app: AppHandle,
@@ -201,11 +235,12 @@ pub async fn account_clear(
     if !crate::store::reset_allowed_from(window.label()) {
         return Err("account clear is not allowed from this window".to_string());
     }
-    crate::ingest::forget_consent(&app);
     let store = app
         .try_state::<Store>()
-        .ok_or_else(|| "store not managed".to_string())?;
-    store.reset(crate::store::now_unix_ms())?;
+        .ok_or(ERR_STORE_UNAVAILABLE)
+        .map_err(|code| code.to_string())?;
+    let mut forget = || crate::ingest::forget_consent(&app);
+    reset_store_then_forget_consent(&store, &mut forget).map_err(|code| code.to_string())?;
     crate::jobs::reset(&app);
     eprintln!("[anymatter:account] source cleared");
     Ok(account_status_snapshot(&app))
@@ -213,10 +248,14 @@ pub async fn account_clear(
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
+    use crate::account::test_support::{open_store, write_consent_flag};
+    use crate::import::testdata::two_message_mbox;
 
     #[test]
-    fn guard_admits_fresh_and_same_source_only() {
+    fn guard_admits_fresh_and_apple_retry_only() {
         let apple = ActiveSource {
             kind: SourceKind::Apple,
             label: "Apple Mail".to_string(),
@@ -225,29 +264,95 @@ mod tests {
             kind: SourceKind::Mbox,
             label: "Archive".to_string(),
         };
-        assert_eq!(source_guard(None, SourceKind::Apple, "Apple Mail"), Ok(()));
-        assert_eq!(source_guard(None, SourceKind::Mbox, "Archive"), Ok(()));
-        // Retry cases.
+        assert_eq!(source_guard(None, SourceKind::Apple), Ok(()));
+        assert_eq!(source_guard(None, SourceKind::Mbox), Ok(()));
+        // Apple retry is an idempotent re-choose.
+        assert_eq!(source_guard(Some(&apple), SourceKind::Apple), Ok(()));
+        // Any active mbox source blocks: a same-stem retry could
+        // import a different file's contents under the same label.
         assert_eq!(
-            source_guard(Some(&apple), SourceKind::Apple, "Apple Mail"),
-            Ok(())
-        );
-        assert_eq!(
-            source_guard(Some(&mbox), SourceKind::Mbox, "Archive"),
-            Ok(())
-        );
-        // Any cross-state must wipe first.
-        assert_eq!(
-            source_guard(Some(&mbox), SourceKind::Apple, "Apple Mail"),
+            source_guard(Some(&mbox), SourceKind::Mbox),
             Err(ERR_SOURCE_EXISTS)
         );
         assert_eq!(
-            source_guard(Some(&apple), SourceKind::Mbox, "Archive"),
+            source_guard(Some(&mbox), SourceKind::Apple),
             Err(ERR_SOURCE_EXISTS)
         );
         assert_eq!(
-            source_guard(Some(&mbox), SourceKind::Mbox, "Other"),
+            source_guard(Some(&apple), SourceKind::Mbox),
             Err(ERR_SOURCE_EXISTS)
         );
+    }
+
+    #[test]
+    fn mbox_path_resolution_accepts_file_package_and_rejects_the_rest() {
+        let dir = crate::store::testutil::scratch("import-resolve");
+        let plain = dir.join("Archive.mbox");
+        std::fs::write(&plain, two_message_mbox()).unwrap();
+
+        let (resolved, stem) = resolve_mbox_source(&plain.to_string_lossy()).unwrap();
+        assert_eq!(resolved, plain.canonicalize().unwrap());
+        assert_eq!(stem, "Archive");
+
+        let package = dir.join("Mail Export.mbox");
+        std::fs::create_dir_all(package.join("Messages")).unwrap();
+        std::fs::write(package.join("Info.plist"), b"").unwrap();
+        std::fs::write(package.join("mbox"), two_message_mbox()).unwrap();
+        let (resolved, stem) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
+        assert_eq!(resolved, package.join("mbox").canonicalize().unwrap());
+        assert_eq!(stem, "Mail Export", "the label keeps the chosen name");
+
+        let bare_dir = dir.join("Broken.mbox");
+        std::fs::create_dir_all(&bare_dir).unwrap();
+        assert_eq!(
+            resolve_mbox_source(&bare_dir.to_string_lossy()),
+            Err(ERR_IMPORT_NOT_MBOX),
+            "a .mbox-named folder without an inner mbox file is refused"
+        );
+
+        let wrong_ext = dir.join("Archive.txt");
+        std::fs::write(&wrong_ext, two_message_mbox()).unwrap();
+        assert_eq!(
+            resolve_mbox_source(&wrong_ext.to_string_lossy()),
+            Err(ERR_IMPORT_NOT_MBOX)
+        );
+
+        assert_eq!(
+            resolve_mbox_source(&dir.join("missing.mbox").to_string_lossy()),
+            Err(ERR_IMPORT_NOT_MBOX)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_reset_keeps_the_consent_flag() {
+        let (store, dir) = open_store("clear-reset-first");
+        write_consent_flag(&dir);
+        let flag = crate::ingest::consent_flag_path(&dir);
+        let mut permissions = std::fs::metadata(&dir).unwrap().permissions();
+        permissions.set_mode(0o500);
+        std::fs::set_permissions(&dir, permissions).unwrap();
+        let mut forgotten = false;
+        let mut forget = || forgotten = true;
+        let outcome = reset_store_then_forget_consent(&store, &mut forget);
+        let mut restore = std::fs::metadata(&dir).unwrap().permissions();
+        restore.set_mode(0o755);
+        std::fs::set_permissions(&dir, restore).unwrap();
+        assert_eq!(outcome, Err(ERR_STORE_RESET_FAILED));
+        assert!(!forgotten, "consent is only dropped after a full reset");
+        assert!(flag.exists(), "a failed reset must not lose the flag");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn successful_reset_forgot_the_consent_flag() {
+        let (store, dir) = open_store("clear-success-order");
+        write_consent_flag(&dir);
+        let flag = crate::ingest::consent_flag_path(&dir);
+        let mut forgotten = false;
+        let mut forget = || forgotten = true;
+        reset_store_then_forget_consent(&store, &mut forget).unwrap();
+        assert!(forgotten);
+        assert!(flag.exists(), "the helper deletes nothing itself");
     }
 }

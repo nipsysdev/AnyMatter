@@ -3,9 +3,8 @@ use serde::Serialize;
 pub(crate) const ACCOUNT_EVENT: &str = "account://progress";
 
 /// Import progress for the dialog. `importing` fires during the write
-/// (throttled), the terminal variants once, and `error` carries a
-/// static user-facing string plus the stable code the frontend keys
-/// its copy on.
+/// (throttled); flow control rides the importMbox promise, so the
+/// event carries no terminal variants.
 #[derive(Clone, Serialize)]
 #[serde(
     tag = "phase",
@@ -13,20 +12,7 @@ pub(crate) const ACCOUNT_EVENT: &str = "account://progress";
     rename_all_fields = "camelCase"
 )]
 pub enum AccountProgress {
-    Importing {
-        done: u64,
-        total: u64,
-    },
-    ImportDone {
-        messages: u64,
-        conversations: u64,
-        bodies_ready: u64,
-        bodies_unavailable: u64,
-    },
-    Error {
-        message: &'static str,
-        code: &'static str,
-    },
+    Importing { done: u64, total: u64 },
 }
 
 /// Emission throttle for the importing event: the pre-count, the

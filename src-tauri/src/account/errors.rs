@@ -1,30 +1,24 @@
 /// Stable error codes for command rejections; the frontend matches
-/// the string to branch its flow (e.g. wipe before re-choosing).
+/// the string to branch its flow (e.g. wipe before re-choosing) and
+/// owns all user-facing copy. The detailed failure text goes to
+/// stderr only — never through the command boundary.
 pub(crate) const ERR_SOURCE_EXISTS: &str = "source_exists";
+pub(crate) const ERR_STORE_UNAVAILABLE: &str = "store_unavailable";
+pub(crate) const ERR_SOURCE_STORE: &str = "source_store";
+pub(crate) const ERR_STORE_RESET_FAILED: &str = "store_reset_failed";
+pub(crate) const ERR_IMPORT_FAILED: &str = "import_failed";
+pub(crate) const ERR_IMPORT_NOT_MBOX: &str = "import_not_mbox";
 
-/// ImportError → (user-facing copy, stable code). Static strings only.
-pub(crate) fn import_error_copy(
-    error: &crate::import::ImportError,
-) -> (&'static str, &'static str) {
+/// ImportError → stable code, one per failure mode.
+pub(crate) fn import_error_code(error: &crate::import::ImportError) -> &'static str {
     match error {
-        crate::import::ImportError::Read => ("the .mbox file could not be read", "import_read"),
-        crate::import::ImportError::TooLarge => {
-            ("this .mbox file is too large to import", "import_too_large")
-        }
-        crate::import::ImportError::LeadingGarbage => (
-            "this file does not look like an .mbox export",
-            "import_leading_garbage",
-        ),
-        crate::import::ImportError::NoMessages => {
-            ("this .mbox file contains no messages", "import_no_messages")
-        }
-        crate::import::ImportError::StoreInactive => (
-            "the local store is not available — try again",
-            "import_store_inactive",
-        ),
-        crate::import::ImportError::Store => {
-            ("the import failed while saving — try again", "import_store")
-        }
+        crate::import::ImportError::Read => "import_read",
+        crate::import::ImportError::TooLarge => "import_too_large",
+        crate::import::ImportError::LeadingGarbage => "import_leading_garbage",
+        crate::import::ImportError::NoMessages => "import_no_messages",
+        crate::import::ImportError::StoreInactive => "import_store_inactive",
+        crate::import::ImportError::Store => "import_store",
+        crate::import::ImportError::Superseded => "import_superseded",
     }
 }
 
@@ -33,7 +27,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn import_error_copy_is_static_and_per_mode() {
+    fn import_error_codes_are_unique_per_mode() {
         let cases = [
             crate::import::ImportError::Read,
             crate::import::ImportError::TooLarge,
@@ -41,13 +35,33 @@ mod tests {
             crate::import::ImportError::NoMessages,
             crate::import::ImportError::StoreInactive,
             crate::import::ImportError::Store,
+            crate::import::ImportError::Superseded,
         ];
-        let mut codes = cases
-            .iter()
-            .map(|error| import_error_copy(error).1)
-            .collect::<Vec<_>>();
-        codes.sort_unstable();
-        codes.dedup();
-        assert_eq!(codes.len(), cases.len(), "one code per failure mode");
+        let mut codes = cases.iter().map(|error| import_error_code(error));
+        let mut sorted = codes.clone().collect::<Vec<_>>();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), cases.len(), "one code per failure mode");
+        assert!(
+            codes.all(|code| code.chars().all(|c| c.is_ascii_lowercase() || c == '_')),
+            "codes are static lowercase snake_case strings"
+        );
+    }
+
+    #[test]
+    fn rejection_codes_are_unique_and_snake_case() {
+        let codes = [
+            ERR_SOURCE_EXISTS,
+            ERR_STORE_UNAVAILABLE,
+            ERR_SOURCE_STORE,
+            ERR_STORE_RESET_FAILED,
+            ERR_IMPORT_FAILED,
+            ERR_IMPORT_NOT_MBOX,
+            import_error_code(&crate::import::ImportError::Superseded),
+        ];
+        let mut sorted = codes.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), codes.len(), "one code per rejection");
     }
 }

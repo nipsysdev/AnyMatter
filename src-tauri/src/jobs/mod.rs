@@ -87,11 +87,6 @@ impl JobsServer {
     fn snapshot(&self) -> JobsStatus {
         status_of(&self.0.lock().unwrap().slots)
     }
-
-    pub(crate) fn slot(&self, id: JobId) -> JobProgress {
-        let g = self.0.lock().unwrap();
-        g.slots[id as usize].clone()
-    }
 }
 
 impl Default for JobsServer {

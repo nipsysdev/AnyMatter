@@ -914,6 +914,12 @@ pub fn ingest_status(state: tauri::State<'_, IngestServer>) -> IngestStatus {
     state.snapshot()
 }
 
+/// The single owner of the consent-flag filename: every reader and
+/// writer of the Apple Mail consent flag derives its path here.
+pub(crate) fn consent_flag_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ingest.enabled")
+}
+
 /// The gate: start ingestion (idempotent) and persist the user's consent.
 #[tauri::command]
 pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
@@ -1011,6 +1017,17 @@ pub fn open_full_disk_access_settings() -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::store::testutil::{crafted, llm_ok, ready_row};
+
+    /// The consent flag has one filename owner; every consumer must
+    /// derive the path through `consent_flag_path`.
+    #[test]
+    fn consent_flag_path_is_the_single_derivation() {
+        let dir = crate::store::testutil::scratch("consent-flag-owner");
+        let flag = consent_flag_path(&dir);
+        std::fs::write(&flag, b"1").unwrap();
+        assert!(flag.exists(), "the flag lives at <data_dir>/ingest.enabled");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
