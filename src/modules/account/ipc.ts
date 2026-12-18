@@ -100,3 +100,7 @@ export function clearAccount(): Promise<AccountStatus> {
 export function checkAccess(): Promise<{ access: AccessResult }> {
   return invoke<{ access: AccessResult }>(COMMANDS.accountCheckAccess);
 }
+
+export function relaunchApp(): Promise<void> {
+  return invoke(COMMANDS.relaunchApp).then(() => undefined);
+}

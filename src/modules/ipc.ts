@@ -26,6 +26,7 @@ export const COMMANDS = {
   accountImportMbox: "account_import_mbox",
   accountClear: "account_clear",
   accountCheckAccess: "account_check_access",
+  relaunchApp: "relaunch_app",
 } as const;
 
 const inited = new Set<string>();
