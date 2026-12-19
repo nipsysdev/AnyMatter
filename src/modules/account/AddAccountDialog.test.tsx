@@ -253,7 +253,7 @@ describe("apple path", () => {
     expect(screen.getByRole("button", { name: "Open System Settings" })).toBeDefined();
     expect(
       screen.getByText(
-        "Full Disk Access is a broad Mac permission that macOS grants app by app, and it covers far more than Mail. AnyMatter only reads your Mail data and never writes anything. You can change this later in System Settings.",
+        "Full Disk Access is a broad Mac permission that covers more than Mail. AnyMatter only reads your Mail data, never writes anything, and you can change this later in System Settings.",
       ),
     ).toBeDefined();
 
