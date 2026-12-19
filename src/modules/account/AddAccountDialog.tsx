@@ -20,6 +20,9 @@ export default function AddAccountDialog({
   readonly mode: AccountDialogMode;
 }) {
   const flow = useAddAccountFlow(mode);
+  const keepOpen = (event: { preventDefault(): void }) => {
+    if (!flow.closable) event.preventDefault();
+  };
 
   return (
     <>
@@ -32,15 +35,9 @@ export default function AddAccountDialog({
         <DialogContent
           aria-describedby={undefined}
           showCloseButton={flow.closable}
-          onEscapeKeyDown={(event) => {
-            if (!flow.closable) event.preventDefault();
-          }}
-          onPointerDownOutside={(event) => {
-            if (!flow.closable) event.preventDefault();
-          }}
-          onInteractOutside={(event) => {
-            if (!flow.closable) event.preventDefault();
-          }}
+          onEscapeKeyDown={keepOpen}
+          onPointerDownOutside={keepOpen}
+          onInteractOutside={keepOpen}
           className="sm:max-w-md"
         >
           {flow.step.name === "choose" && <ChooseStep flow={flow} />}

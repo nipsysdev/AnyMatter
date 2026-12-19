@@ -7,18 +7,22 @@ import AddAccountDialog from "../account/AddAccountDialog";
 import {
   $accountDialog,
   $accountStatus,
+  $accountStatusFailed,
   openAccountDialog,
 } from "../account/store";
 import SourceHandle from "./SourceHandle";
 
 function MainPanel() {
   const account = useStore($accountStatus);
+  const statusFailed = useStore($accountStatusFailed);
   const dialog = useStore($accountDialog);
   const blocking = account !== null && account.source === null;
 
   useEffect(() => {
-    if (blocking && dialog === null) openAccountDialog("first-run");
-  }, [blocking, dialog]);
+    if ((blocking || statusFailed) && dialog === null) {
+      openAccountDialog("first-run");
+    }
+  }, [blocking, statusFailed, dialog]);
 
   return (
     <>

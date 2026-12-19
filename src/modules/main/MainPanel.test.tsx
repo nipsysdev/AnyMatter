@@ -1,8 +1,14 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import MainPanel from "./MainPanel";
-import { $accountStatus, $accountDialog } from "../account/store";
+import {
+  $accountStatus,
+  $accountDialog,
+  $accountStatusFailed,
+  initAccount,
+} from "../account/store";
+import { STATUS_RETRY_DELAYS_MS } from "../account/store";
 import { appleAccount, noSourceAccount } from "../account/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
@@ -19,10 +25,23 @@ beforeEach(() => {
   clearMocks();
   $mlxStatus.set(null);
   $accountStatus.set(null);
+  $accountStatusFailed.set(false);
   $accountDialog.set(null);
 });
 
+afterEach(() => {
+  vi.runOnlyPendingTimers();
+  vi.useRealTimers();
+});
+
+async function settle(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 function setup(account: AccountStatus | null = appleStatus) {
+  vi.useFakeTimers();
   mockCommands(() => null);
   $accountStatus.set(account);
 }
@@ -93,6 +112,61 @@ describe("MainPanel composition", () => {
     ]) {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
     }
+  });
+});
+
+describe("fail-closed first run", () => {
+  it("retries the status pull with backoff and opens the dialog on its error step once exhausted", async () => {
+    let statusCalls = 0;
+    mockCommands((cmd) => {
+      if (cmd === "account_status") {
+        statusCalls += 1;
+        throw new Error("store unavailable");
+      }
+      return null;
+    });
+    vi.useFakeTimers();
+    initAccount();
+    render(<MainPanel />);
+
+    await settle(STATUS_RETRY_DELAYS_MS[0] + STATUS_RETRY_DELAYS_MS[1]);
+    expect(statusCalls).toBe(3);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await settle(STATUS_RETRY_DELAYS_MS[2]);
+    await settle(0);
+    expect(statusCalls).toBe(4);
+    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(screen.getByText("Something went wrong.")).toBeDefined();
+    expect(
+      screen.getByText("The local archive could not be read."),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+  });
+
+  it("Try again re-pulls and closes the dialog once a source exists", async () => {
+    let healthy = false;
+    mockCommands((cmd) => {
+      if (cmd !== "account_status") return null;
+      if (!healthy) throw new Error("store unavailable");
+      return appleStatus;
+    });
+    $accountStatusFailed.set(true);
+    vi.useFakeTimers();
+    render(<MainPanel />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("Something went wrong.")).toBeDefined();
+    healthy = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect($accountStatusFailed.get()).toBe(false);
   });
 });
 

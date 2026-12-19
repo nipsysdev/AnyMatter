@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { basename } from "@tauri-apps/api/path";
-import { $jobs, findJob } from "../jobs/store";
+import { $jobs, findJob, resetJobs } from "../jobs/store";
 import type { JobsStatus } from "../jobs/store";
 import { openFullDiskAccessSettings } from "../ingest/store";
-import { $ingestStatus } from "../ingest/store";
+import { $ingestStatus, resetIngestStatus } from "../ingest/store";
 import type { IngestStatus } from "../ingest/store";
 import { toError } from "../ipc";
 import { percent } from "@/lib/format";
 import {
+  ARCHIVE_UNREADABLE_DETAIL,
   ERROR_COPY,
   GENERIC_ERROR_TITLE,
   MAIL_ABSENT_TITLE,
@@ -17,7 +18,9 @@ import {
 } from "./copy";
 import {
   $accountStatus,
+  $accountStatusFailed,
   closeAccountDialog,
+  retryAccountStatus,
   type AccountDialogMode,
 } from "./store";
 import {
@@ -25,6 +28,7 @@ import {
   checkAccess,
   chooseAppleMail,
   clearAccount,
+  fetchAccountStatus,
   importMbox,
   onAccountProgress,
   relaunchApp,
@@ -57,11 +61,24 @@ export type Step =
   | { name: "closed" }
   | {
       name: "error";
-      source: SourceKind;
+      source: SourceKind | null;
       code: AccountErrorCode | null;
       title: string;
       detail: string | null;
     };
+
+// The step the first-run dialog opens on when the status pull is
+// exhausted: there is no source to name, so the generic title with the
+// archive detail stands in for a code-specific copy.
+function unreadableArchiveStep(): Step {
+  return {
+    name: "error",
+    source: null,
+    code: null,
+    title: GENERIC_ERROR_TITLE,
+    detail: ARCHIVE_UNREADABLE_DETAIL,
+  };
+}
 
 // The Apple Mail progress step never sits on a failed first pass: the
 // error screen is derived from the live job/ingest stores, so it
@@ -147,10 +164,13 @@ export type AddAccountFlow = {
 export function useAddAccountFlow(
   mode: AccountDialogMode,
 ): AddAccountFlow {
-  const [step, setStep] = useState<Step>({ name: "choose" });
+  const [step, setStep] = useState<Step>(() =>
+    $accountStatusFailed.get() ? unreadableArchiveStep() : { name: "choose" },
+  );
   const [selection, setSelection] = useState<SourceKind | null>(null);
   const [swapTarget, setSwapTarget] = useState<SourceKind | null>(null);
   const [importDone, setImportDone] = useState(false);
+  const importInFlight = useRef(false);
   const account = useStore($accountStatus);
   const ingest = useStore($ingestStatus);
   const jobs = useStore($jobs);
@@ -198,16 +218,20 @@ export function useAddAccountFlow(
   );
 
   const importFile = useCallback((path: string) => {
+    if (importInFlight.current) return;
+    importInFlight.current = true;
     void basename(path)
       .then((fileLabel) => {
         setStep({ name: "progress", source: "mbox", fileLabel, done: 0, total: 0 });
         return importMbox(path);
       })
       .then((status) => {
+        importInFlight.current = false;
         $accountStatus.set(status);
         setImportDone(true);
       })
       .catch((cause: unknown) => {
+        importInFlight.current = false;
         setStep(errorStep("mbox", cause));
       });
   }, []);
@@ -242,6 +266,11 @@ export function useAddAccountFlow(
     void clearAccount()
       .then((status) => {
         $accountStatus.set(status);
+        // Client-side reset: the new source's progress step must not
+        // read the previous account's counters even if the backend's
+        // reset events were missed.
+        resetJobs();
+        resetIngestStatus();
         enterSource(target);
       })
       .catch((cause: unknown) => {
@@ -267,8 +296,8 @@ export function useAddAccountFlow(
   }, []);
 
   const relaunchInstead = useCallback(() => {
-    void relaunchApp().catch((e: unknown) => {
-      console.error("[anymatter] relaunch failed:", e);
+    void relaunchApp().catch((cause: unknown) => {
+      console.error("[anymatter] relaunch failed:", cause);
     });
   }, []);
 
@@ -281,8 +310,8 @@ export function useAddAccountFlow(
         .then(({ access }) => {
           if (access === "granted") startApple();
         })
-        .catch((e: unknown) => {
-          console.error("[anymatter] account_check_access failed:", e);
+        .catch((cause: unknown) => {
+          console.error("[anymatter] account_check_access failed:", cause);
         });
     }, ACCESS_POLL_INTERVAL_MS);
     return () => {
@@ -290,7 +319,7 @@ export function useAddAccountFlow(
     };
   }, [step.name, startApple]);
 
-  const appleProgress = step.name === "progress" && step.source === "apple";
+  const inAppleProgress = step.name === "progress" && step.source === "apple";
 
   // The subscription lives with the flow, not with the progress step:
   // the backend emits the pre-count progress(0, total) immediately after
@@ -319,8 +348,8 @@ export function useAddAccountFlow(
         .then((unlisten) => {
           unlisten();
         })
-        .catch((e: unknown) => {
-          console.error("[anymatter] progress unlisten failed:", e);
+        .catch((cause: unknown) => {
+          console.error("[anymatter] progress unlisten failed:", cause);
         });
     };
   }, [handleAccountProgress]);
@@ -343,8 +372,8 @@ export function useAddAccountFlow(
       importDone,
       mirrorSync: findJob(jobs, "mirror_sync"),
       embedding: findJob(jobs, "embedding_backfill"),
-      ingestPhase: appleProgress ? ingest?.phase ?? null : null,
-      ingestMessageCount: appleProgress ? ingest?.messageCount ?? null : null,
+      ingestPhase: inAppleProgress ? ingest?.phase ?? null : null,
+      ingestMessageCount: inAppleProgress ? ingest?.messageCount ?? null : null,
     });
 
   useEffect(() => {
@@ -360,19 +389,43 @@ export function useAddAccountFlow(
 
   const retryFromError = useCallback(() => {
     if (view.name !== "error") return;
+    if (view.source === null) {
+      void retryAccountStatus()
+        .then((status) => {
+          if (status.source !== null) {
+            closeAccountDialog();
+            setStep({ name: "closed" });
+            return;
+          }
+          setStep({ name: "choose" });
+        })
+        .catch(() => {
+          setStep(unreadableArchiveStep());
+        });
+      return;
+    }
     enterSource(view.source);
   }, [view, enterSource]);
 
   // The escape hatch from any walled-in state: source_exists (and a
   // rollback that failed mid-import) leave an active source behind, so
-  // only a wipe returns the dialog to a usable choose step.
+  // only a wipe returns the dialog to a usable choose step. The status
+  // is refreshed first: a source that is already gone goes straight
+  // back to choose without a second wipe.
   const startOver = useCallback(() => {
     const source = view.name === "error" ? view.source : null;
     if (source === null) return;
-    void clearAccount()
+    void fetchAccountStatus()
       .then((status) => {
         $accountStatus.set(status);
-        setStep({ name: "choose" });
+        if (status.source === null) {
+          setStep({ name: "choose" });
+          return;
+        }
+        return clearAccount().then((cleared) => {
+          $accountStatus.set(cleared);
+          setStep({ name: "choose" });
+        });
       })
       .catch((cause: unknown) => {
         setStep(errorStep(source, cause));

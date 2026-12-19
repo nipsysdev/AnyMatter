@@ -25,6 +25,7 @@ export default function MboxDropZone({
   const [dragOver, setDragOver] = useState(false);
   const [rejection, setRejection] = useState<string | null>(null);
   const zoneRef = useRef<HTMLDivElement | null>(null);
+  const acceptInFlight = useRef(false);
 
   // The drag-drop event is webview-scoped: its position is physical
   // pixels relative to the webview's top-left corner (Tauri
@@ -46,6 +47,7 @@ export default function MboxDropZone({
 
   const accept = useCallback(
     (paths: string[]) => {
+      if (acceptInFlight.current) return;
       if (paths.length > 1) {
         setRejection(MULTIPLE_FILES_MESSAGE);
         return;
@@ -56,6 +58,7 @@ export default function MboxDropZone({
         setRejection(NOT_MBOX_MESSAGE);
         return;
       }
+      acceptInFlight.current = true;
       setRejection(null);
       onFile(path);
     },
@@ -65,6 +68,7 @@ export default function MboxDropZone({
   useEffect(() => {
     const subscription = getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type === "enter") {
+        setRejection(null);
         setDragOver(isInsideZone(event.payload.position));
       } else if (event.payload.type === "over") {
         setDragOver(isInsideZone(event.payload.position));
@@ -81,8 +85,8 @@ export default function MboxDropZone({
         .then((unlisten) => {
           unlisten();
         })
-        .catch((e: unknown) => {
-          console.error("[anymatter] drag-drop unlisten failed:", e);
+        .catch((cause: unknown) => {
+          console.error("[anymatter] drag-drop unlisten failed:", cause);
         });
     };
   }, [accept]);
@@ -97,8 +101,8 @@ export default function MboxDropZone({
       .then((path) => {
         if (path !== null) onFile(path);
       })
-      .catch((e: unknown) => {
-        console.error("[anymatter] mbox file picker failed:", e);
+      .catch((cause: unknown) => {
+        console.error("[anymatter] mbox file picker failed:", cause);
       });
   }
 

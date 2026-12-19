@@ -13,6 +13,8 @@ import { formatCount, percent } from "../../lib/format";
 
 export type HandleState = { label: string; trailing: string | null };
 
+const SYNC_ERROR_TRAILING = "Sync error - open for details";
+
 // Trailing state priority: lifecycle ("Starting...") first, then any
 // recorded error, then the quiet index percentage. Everything the old
 // status pill exposed stays reachable through the handle: error and
@@ -34,13 +36,13 @@ export function selectHandleState(
     return { label, trailing: "Model error - open for details" };
   }
   if (jobs?.jobs.some((job) => job.phase === "error")) {
-    return { label, trailing: "Sync error - open for details" };
+    return { label, trailing: SYNC_ERROR_TRAILING };
   }
   if (store?.lastError !== null && store?.lastError !== undefined) {
-    return { label, trailing: "Sync error - open for details" };
+    return { label, trailing: SYNC_ERROR_TRAILING };
   }
   if (store?.lastSyncError !== null && store?.lastSyncError !== undefined) {
-    return { label, trailing: "Sync error - open for details" };
+    return { label, trailing: SYNC_ERROR_TRAILING };
   }
   if (ingest?.phase === "needs_permission") {
     return { label, trailing: "Full Disk Access needed" };
@@ -49,7 +51,7 @@ export function selectHandleState(
     ingest?.phase === "unavailable" ||
     ingest?.phase === "error"
   ) {
-    return { label, trailing: "Sync error - open for details" };
+    return { label, trailing: SYNC_ERROR_TRAILING };
   }
   const indexJob = jobs?.jobs.find((job) => job.id === "embedding_backfill");
   if (

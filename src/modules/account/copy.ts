@@ -4,6 +4,9 @@ import type { AccountErrorCode, SourceKind } from "./ipc";
 
 export const GENERIC_ERROR_TITLE = "Something went wrong.";
 
+export const ARCHIVE_UNREADABLE_DETAIL =
+  "The local archive could not be read.";
+
 export const MAIL_ABSENT_TITLE =
   "Apple Mail isn't set up on this Mac. Set it up first, or import a .mbox file instead.";
 

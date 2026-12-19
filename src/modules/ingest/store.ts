@@ -26,6 +26,10 @@ export function initIngest(): void {
   initStatusStream(EVENTS.ingestStatus, COMMANDS.ingestStatus, $ingestStatus);
 }
 
+export function resetIngestStatus(): void {
+  $ingestStatus.set(null);
+}
+
 export function startIngestion(): void {
   invoke(COMMANDS.ingestStart).catch(console.error);
 }
