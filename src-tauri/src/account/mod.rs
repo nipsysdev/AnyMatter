@@ -19,7 +19,7 @@ mod progress;
 mod registry;
 mod startup;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 pub(crate) use backfill::backfill_source;
 pub use commands::{
@@ -28,7 +28,7 @@ pub use commands::{
 };
 pub(crate) use gating::{active_kind, apple_mirror_allowed, source_active};
 pub use registry::SourceKind;
-pub(crate) use startup::{startup_plan, StartupAction};
+pub(crate) use startup::run_startup_plan;
 
 #[doc(hidden)]
 pub use commands::{
