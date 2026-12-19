@@ -131,10 +131,8 @@ impl LiveEnv {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         // The override moves the default store with the data dir, so a
         // livecheck against a scratch archive never reads the real one.
-        let override_dir = crate::paths::resolve_override(
-            std::env::var_os(crate::paths::DATA_DIR_ENV)
-                .map(|value| value.to_string_lossy().into_owned())
-                .as_deref(),
+        let override_dir = crate::paths::resolve_override_os(
+            std::env::var_os(crate::paths::DATA_DIR_ENV).as_deref(),
         )
         .ok()
         .flatten();

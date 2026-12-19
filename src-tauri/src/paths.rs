@@ -5,6 +5,7 @@
 //! else in the app may call `app_data_dir()` directly.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use tauri::Manager;
 
@@ -42,13 +43,36 @@ pub fn resolve_override(value: Option<&str>) -> Result<Option<PathBuf>, String> 
     Ok(Some(path))
 }
 
-/// The resolved data dir: the override when set and valid, otherwise
-/// Tauri's app_data_dir, falling back to `default_data_dir` under
-/// $HOME when app_data_dir is unavailable (a bare temp dir only when
-/// HOME is unset too). The error branch prints one stderr line and
-/// keeps the app running on a usable dir — a bad override must not
-/// become a launch failure.
+/// The override read straight from the process environment: None when
+/// unset, Some(path) for a valid absolute override, Err with the
+/// operator-facing message for a non-UTF-8, empty, or relative value.
+/// `std::env::var` reads as unset for a non-UTF-8 value, so the
+/// var_os form is the honest read.
+pub fn resolve_override_os(value: Option<&std::ffi::OsStr>) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let Some(text) = raw.to_str() else {
+        return Err(format!(
+            "{DATA_DIR_ENV} is not valid UTF-8; using the default app data dir"
+        ));
+    };
+    resolve_override(Some(text))
+}
+
+/// The resolved data dir, resolved ONCE per process: the override when
+/// set and valid, otherwise Tauri's app_data_dir, falling back to
+/// `default_data_dir` under $HOME when app_data_dir is unavailable (a
+/// bare temp dir only when HOME is unset too). Every later call — and
+/// every consumer (store db, consent flag, models cache) — reads the
+/// cached value, so the bad-override warning prints once and no
+/// consumer resolves a different dir than the first.
 pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {
+    static RESOLVED: OnceLock<PathBuf> = OnceLock::new();
+    RESOLVED.get_or_init(|| resolve_data_dir(app)).clone()
+}
+
+fn resolve_data_dir(app: &tauri::AppHandle) -> PathBuf {
     let default = || {
         app.path().app_data_dir().unwrap_or_else(|e| {
             eprintln!("[anymatter] app_data_dir unavailable ({e}); using the default layout");
@@ -58,7 +82,7 @@ pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {
             }
         })
     };
-    match resolve_override(std::env::var(DATA_DIR_ENV).ok().as_deref()) {
+    match resolve_override_os(std::env::var_os(DATA_DIR_ENV).as_deref()) {
         Ok(Some(dir)) => dir,
         Ok(None) => default(),
         Err(message) => {
@@ -108,5 +132,26 @@ mod tests {
             resolve_override(Some("/tmp/anymatter-scratch")),
             Ok(Some(PathBuf::from("/tmp/anymatter-scratch")))
         );
+    }
+
+    #[test]
+    fn os_overrides_route_through_the_same_rules() {
+        use std::os::unix::ffi::OsStrExt;
+
+        assert_eq!(resolve_override_os(None), Ok(None));
+        assert_eq!(
+            resolve_override_os(Some(std::ffi::OsStr::new("/tmp/anymatter-scratch"))),
+            Ok(Some(PathBuf::from("/tmp/anymatter-scratch")))
+        );
+        assert_eq!(
+            resolve_override_os(Some(std::ffi::OsStr::new(""))),
+            Err("ANYMATTER_DATA_DIR is set but empty; using the default app data dir".to_string())
+        );
+        let message = resolve_override_os(Some(std::ffi::OsStr::from_bytes(&[0xff]))).unwrap_err();
+        assert!(
+            message.contains("not valid UTF-8"),
+            "a non-UTF-8 value is a named failure, never read as unset: {message}"
+        );
+        assert!(message.contains("ANYMATTER_DATA_DIR"));
     }
 }
