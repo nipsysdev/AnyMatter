@@ -11,12 +11,13 @@ use super::registry::SourceKind;
 /// (all false): the first-run dialog blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct StartupPlan {
-    /// Re-create the consent flag for an active apple row that lost
-    /// it (crash between the row insert and the flag write, or a
-    /// hand-deleted flag): the row is the user's recorded choice.
-    pub(crate) restore_consent: bool,
-    /// Run the Apple Mail autostart on the (existing or restored)
-    /// consent flag. Runs only when `restore_consent` succeeded.
+    /// Surface that consent is required: an active apple row whose
+    /// consent flag is gone. Consent is a user decision, so nothing
+    /// re-creates the flag — reading stays blocked until the user
+    /// grants it again through the app's own consent ask.
+    pub(crate) surface_consent_required: bool,
+    /// Run the Apple Mail autostart, only on a consent flag that
+    /// exists on disk.
     pub(crate) run_apple_autostart: bool,
     pub(crate) spawn_kb_loops: bool,
 }
@@ -32,8 +33,7 @@ pub(crate) fn startup_plan(active: Option<SourceKind>, consent_flag: bool) -> St
             ..StartupPlan::default()
         },
         Some(SourceKind::Apple) => StartupPlan {
-            restore_consent: true,
-            run_apple_autostart: true,
+            surface_consent_required: true,
             ..StartupPlan::default()
         },
         None => StartupPlan::default(),
@@ -42,26 +42,19 @@ pub(crate) fn startup_plan(active: Option<SourceKind>, consent_flag: bool) -> St
 
 /// Drive one plan through injected side effects, so the executor's
 /// one rule — the Apple Mail autostart runs only on a consent flag
-/// that exists or was successfully restored — is testable without a
-/// live ingest server. A failed restoration logs one line and skips
-/// the autostart: running it would present an active apple account
-/// that never mirrors anything this launch.
+/// that exists, and a missing flag is surfaced, never re-created — is
+/// testable without a live ingest server.
 pub(crate) fn drive_startup_plan(
     plan: StartupPlan,
-    restore_consent: &mut dyn FnMut() -> Result<(), std::io::ErrorKind>,
+    surface_consent_required: &mut dyn FnMut(),
     run_apple_autostart: &mut dyn FnMut(),
     spawn_kb_loops: &mut dyn FnMut(),
 ) {
     if plan.spawn_kb_loops {
         spawn_kb_loops();
     }
-    if plan.restore_consent {
-        if let Err(error_kind) = restore_consent() {
-            eprintln!(
-                "[anymatter:account] apple autostart skipped: consent restore failed ({error_kind})"
-            );
-            return;
-        }
+    if plan.surface_consent_required {
+        surface_consent_required();
     }
     if plan.run_apple_autostart {
         run_apple_autostart();
@@ -76,7 +69,7 @@ pub(crate) fn drive_startup_plan(
 pub(crate) fn run_startup_plan(app: &tauri::AppHandle) {
     drive_startup_plan(
         startup_plan(active_kind(app), crate::ingest::consent_flag_present(app)),
-        &mut || crate::ingest::restore_consent(app).map_err(|error| error.kind()),
+        &mut || crate::ingest::surface_consent_required(app),
         &mut || crate::ingest::autostart(app.clone()),
         &mut || crate::ingest::spawn_kb_loops(app.clone()),
     );
@@ -85,6 +78,8 @@ pub(crate) fn run_startup_plan(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::Manager;
+
     use crate::account::backfill::backfill_source;
     use crate::account::registry::{active_source, insert_active};
     use crate::account::test_support::insert_mailbox;
@@ -117,18 +112,16 @@ mod tests {
         );
     }
 
-    /// An active apple row IS the recorded choice: the crash window
-    /// between the registry insert and the consent-flag write (or a
-    /// hand-deleted flag) must not leave the app looking alive while
-    /// it never mirrors or indexes — the plan restores consent first,
-    /// then runs the Apple Mail autostart on the restored flag.
+    /// An active apple row with a lost consent flag never reads and
+    /// never gets the flag back: the plan only surfaces that consent
+    /// is required (the frontend's consent ask is the only writer of
+    /// a new flag), and no autostart runs.
     #[test]
-    fn apple_row_without_flag_restores_consent_and_autostarts() {
+    fn apple_row_without_a_flag_surfaces_consent_required_and_autostarts_nothing() {
         assert_eq!(
             startup_plan(Some(SourceKind::Apple), false),
             StartupPlan {
-                restore_consent: true,
-                run_apple_autostart: true,
+                surface_consent_required: true,
                 ..StartupPlan::default()
             }
         );
@@ -143,63 +136,74 @@ mod tests {
         assert_eq!(startup_plan(None, true), StartupPlan::default());
     }
 
-    /// The autostart runs on a restored flag: the restoration closure
-    /// fires before the autostart closure, once each.
+    /// A missing flag surfaces consent-required and nothing else: the
+    /// surface closure fires once, the autostart never does.
     #[test]
-    fn a_successful_restoration_precedes_the_autostart() {
-        let mut restorations = 0;
+    fn a_missing_flag_surfaces_consent_required_without_autostart() {
+        let mut surfaces = 0;
         let mut autostarts = 0;
         let mut kb_spawns = 0;
         drive_startup_plan(
             startup_plan(Some(SourceKind::Apple), false),
-            &mut || {
-                restorations += 1;
-                Ok(())
-            },
+            &mut || surfaces += 1,
             &mut || autostarts += 1,
             &mut || kb_spawns += 1,
         );
-        assert_eq!((restorations, autostarts, kb_spawns), (1, 1, 0));
-    }
-
-    /// A failing consent-flag write skips the autostart: the flag is
-    /// not on disk, so an autostart run would find nothing to start
-    /// and the account would sit active-but-silent until a later
-    /// launch. The restoration failure is named in one stderr line.
-    #[test]
-    fn a_failing_restoration_skips_the_autostart() {
-        let mut autostarts = 0;
-        let mut restorations = 0;
-        drive_startup_plan(
-            startup_plan(Some(SourceKind::Apple), false),
-            &mut || {
-                restorations += 1;
-                Err(std::io::ErrorKind::PermissionDenied)
-            },
-            &mut || autostarts += 1,
-            &mut || {},
-        );
-        assert_eq!(restorations, 1);
-        assert_eq!(autostarts, 0);
+        assert_eq!((surfaces, autostarts, kb_spawns), (1, 0, 0));
     }
 
     /// With the flag already on disk the autostart runs without any
-    /// restoration attempt.
+    /// consent-required surface.
     #[test]
-    fn an_existing_flag_autostarts_without_restoration() {
-        let mut restorations = 0;
+    fn an_existing_flag_autostarts_without_touching_consent() {
+        let mut surfaces = 0;
         let mut autostarts = 0;
         drive_startup_plan(
             startup_plan(Some(SourceKind::Apple), true),
-            &mut || {
-                restorations += 1;
-                Ok(())
-            },
+            &mut || surfaces += 1,
             &mut || autostarts += 1,
             &mut || {},
         );
-        assert_eq!(restorations, 0);
+        assert_eq!(surfaces, 0);
         assert_eq!(autostarts, 1);
+    }
+
+    /// A startup with an active apple account whose consent flag is
+    /// missing must not re-create the flag: nothing on the startup
+    /// path writes it — the user grants again through the consent ask.
+    /// The plan is computed from the same reads `run_startup_plan`
+    /// performs, and driven with the real consent-required surface.
+    #[test]
+    fn a_startup_with_a_missing_flag_never_recreates_it() {
+        let app = tauri::test::mock_app();
+        let (store, dir) = crate::account::test_support::open_store("startup-no-restore");
+        insert_active(&store, SourceKind::Apple, "Apple Mail").unwrap();
+        app.manage(store);
+        app.manage(crate::ingest::IngestServer::new(
+            crate::ingest::consent_flag_path(&dir),
+        ));
+        assert!(!crate::ingest::consent_flag_present(app.handle()));
+        let plan = startup_plan(
+            active_kind(app.handle()),
+            crate::ingest::consent_flag_present(app.handle()),
+        );
+        drive_startup_plan(
+            plan,
+            &mut || crate::ingest::surface_consent_required(app.handle()),
+            &mut || {},
+            &mut || {},
+        );
+        assert!(
+            !crate::ingest::consent_flag_path(&dir).exists(),
+            "startup must not re-create a missing consent flag"
+        );
+        assert_eq!(active_kind(app.handle()), Some(SourceKind::Apple));
+        assert_eq!(
+            app.state::<crate::ingest::IngestServer>().phase(),
+            crate::ingest::IngestPhase::Off,
+            "reading is surfaced as off (the consent ask), never silently restarted"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

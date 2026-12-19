@@ -2,7 +2,9 @@
 //! (live, read-only, WAL-concurrent) and exposes aggregate counts to
 //! the frontend. Feature-gated behind Full Disk Access via a
 //! consent-flag file: `ingest_start` writes it once; later launches
-//! auto-start quietly from it.
+//! auto-start quietly from it. Nothing re-creates a missing flag —
+//! consent is a user decision, so an absent flag blocks reading until
+//! the user grants it again through the app's own consent ask.
 //!
 //! PRIVACY: the emitted status never carries message-derived PII —
 //! phases, a static detail string, and aggregate counts only.
@@ -129,6 +131,13 @@ impl IngestServer {
 
     fn snapshot(&self) -> IngestStatus {
         status_of(&self.0.lock().unwrap())
+    }
+
+    /// The ingest phase for cross-module reads (startup surfacing
+    /// assertions in tests).
+    #[cfg(test)]
+    pub(crate) fn phase(&self) -> IngestPhase {
+        self.0.lock().unwrap().phase
     }
 }
 
@@ -945,7 +954,7 @@ pub fn ingest_start(
 }
 
 /// The consent flag's one writer: user-private (0600), written in one
-/// call so `start_with_consent` and `restore_consent` cannot drift.
+/// call so `start_with_consent` cannot drift.
 fn write_consent_flag(flag: &Path) -> std::io::Result<()> {
     std::fs::OpenOptions::new()
         .write(true)
@@ -973,33 +982,17 @@ pub(crate) fn start_with_consent(app: &AppHandle) {
     start_internal(app, true);
 }
 
-/// Startup consent restoration: an active apple registry row is the
-/// user's recorded choice, so a missing consent flag (a crash between
-/// the row insert and the flag write, or a hand-deleted flag) is
-/// re-created through the same writer as a manual start. The failure
-/// is answered, not swallowed: the startup executor must skip the
-/// Apple Mail autostart when the flag could not be written, or the
-/// account sits active with no loops running until a later launch.
-pub(crate) fn restore_consent<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), std::io::Error> {
-    let Some(flag) = app
-        .try_state::<IngestServer>()
-        .map(|state| state.0.lock().unwrap().flag_path.clone())
-    else {
-        return Ok(());
-    };
-    match write_consent_flag(&flag) {
-        Ok(()) => {
-            eprintln!("[anymatter:ingest] consent flag restored from the active apple source");
-            Ok(())
-        }
-        Err(error) => {
-            eprintln!(
-                "[anymatter:ingest] consent flag restore failed ({})",
-                error.kind()
-            );
-            Err(error)
-        }
-    }
+/// The consent-required surface: an active Apple Mail account whose
+/// consent flag is gone never reads, and nothing re-creates the flag.
+/// The ingest state folds to Off (change-only), so the frontend shows
+/// its consent ask — the "Read Apple Mail" button, whose press is the
+/// only writer of the flag — and one explicit stderr line names the
+/// block.
+pub(crate) fn surface_consent_required<R: tauri::Runtime>(app: &AppHandle<R>) {
+    eprintln!(
+        "[anymatter:ingest] consent flag missing — Apple Mail reading blocked until the user grants it again"
+    );
+    reset_state(app);
 }
 
 /// The account-clear path: drop the started marker and delete the
@@ -1021,7 +1014,7 @@ pub(crate) fn forget_consent(app: &AppHandle) {
 }
 
 /// Whether the persisted Apple Mail consent flag exists on disk.
-pub(crate) fn consent_flag_present(app: &AppHandle) -> bool {
+pub(crate) fn consent_flag_present<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<IngestServer>()
         .map(|state| state.0.lock().unwrap().flag_path.exists())
         .unwrap_or(false)
@@ -1079,51 +1072,51 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The startup restoration re-creates a lost flag through the same
-    /// writer as a manual start, user-private.
+    /// The consent-required surface never writes the flag: folding
+    /// the state to Off (the frontend's consent ask) is all it does.
+    /// The startup plan side is pinned in account::startup's tests.
     #[test]
-    fn restore_consent_recreates_a_lost_flag_user_private() {
-        use std::os::unix::fs::PermissionsExt;
-
+    fn surface_consent_required_never_creates_the_flag() {
         let app = tauri::test::mock_app();
-        let dir = crate::account::test_support::ScratchGuard::new("restore-consent");
+        let dir = crate::account::test_support::ScratchGuard::new("consent-required-surface");
         app.manage(IngestServer::new(consent_flag_path(dir.path())));
-        restore_consent(app.handle()).unwrap();
-        let flag = consent_flag_path(dir.path());
-        assert!(flag.exists(), "the flag is re-created");
-        let mode = std::fs::metadata(&flag).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "the restored flag is user-private");
+        surface_consent_required(app.handle());
+        assert!(
+            !consent_flag_path(dir.path()).exists(),
+            "a missing consent flag is never re-created"
+        );
     }
 
-    /// A failing flag write is answered, never swallowed: the startup
-    /// executor skips the autostart on this Err, so the launch does
-    /// not present an apple account that would never mirror.
+    /// The consent-required surface folds the phase to Off and emits
+    /// the snapshot, so a mid-session flag loss cannot leave a
+    /// stale Reading phase behind.
     #[test]
-    fn restore_consent_answers_err_when_the_flag_write_fails() {
-        use std::os::unix::fs::PermissionsExt;
+    fn surface_consent_required_folds_the_phase_off_and_emits() {
+        use std::sync::{Arc, Mutex};
 
-        // The chmod-0o500 failure injection needs a non-root euid:
-        // root reads and writes straight through the mode bits.
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
+        use tauri::Listener;
+
         let app = tauri::test::mock_app();
-        let dir = crate::account::test_support::ScratchGuard::new("restore-consent-denied");
-        let unwritable = dir.path().join("locked");
-        std::fs::create_dir_all(&unwritable).unwrap();
-        app.manage(IngestServer::new(consent_flag_path(&unwritable)));
-        let mut permissions = std::fs::metadata(&unwritable).unwrap().permissions();
-        permissions.set_mode(0o500);
-        std::fs::set_permissions(&unwritable, permissions).unwrap();
-        let outcome = restore_consent(app.handle());
-        let mut restore = std::fs::metadata(&unwritable).unwrap().permissions();
-        restore.set_mode(0o755);
-        std::fs::set_permissions(&unwritable, restore).unwrap();
-        assert!(
-            outcome.is_err(),
-            "a failed consent write must be answered so the autostart is skipped"
+        let dir = crate::account::test_support::ScratchGuard::new("consent-required-phase");
+        app.manage(IngestServer::new(consent_flag_path(dir.path())));
+        {
+            let state = app.state::<IngestServer>();
+            let mut g = state.0.lock().unwrap();
+            g.phase = IngestPhase::Reading;
+        }
+        let payloads: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&payloads);
+        app.listen(INGEST_EVENT, move |event| {
+            sink.lock().unwrap().push(event.payload().to_string());
+        });
+        surface_consent_required(app.handle());
+        assert_eq!(
+            app.state::<IngestServer>().snapshot().phase,
+            IngestPhase::Off,
+            "reading folds off when consent is missing"
         );
-        assert!(!consent_flag_path(&unwritable).exists(), "no flag appeared");
+        let events = payloads.lock().unwrap();
+        assert_eq!(events.len(), 1, "one status event was emitted");
     }
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;

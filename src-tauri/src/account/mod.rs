@@ -27,8 +27,7 @@ pub use commands::{
     account_status,
 };
 pub(crate) use errors::ERR_ACTION_NOT_ALLOWED;
-pub(crate) use gating::{active_kind, apple_mirror_allowed, source_active};
-pub use registry::SourceKind;
+pub(crate) use gating::{apple_mirror_allowed, source_active};
 pub(crate) use startup::run_startup_plan;
 
 #[doc(hidden)]

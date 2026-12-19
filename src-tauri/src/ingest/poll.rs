@@ -18,7 +18,7 @@ use super::envelope::{self, Fingerprint};
 use super::{
     apply_access_probe, set_phase, status_of, IngestPhase, IngestServer, IngestStats, INGEST_EVENT,
 };
-use crate::account::{apple_mirror_allowed, SourceKind};
+use crate::account::apple_mirror_allowed;
 use crate::jobs::{self, JobId};
 use crate::store::sync::{mirror_progress, sync_tick, SyncTick};
 use crate::store::Store;
@@ -26,24 +26,12 @@ use crate::store::Store;
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Pure tick decisions, pinned by tests without a Tauri app. The
-/// source gate is evaluated FIRST and without touching the disk: an
-/// mbox or missing source takes the Apple mirror out of scope
-/// entirely, so the Envelope Index path is never read for an account
-/// that may not mirror. Only an apple source reaches the access
+/// permission gate is evaluated FIRST and without touching the mail
+/// data: an mbox source, a missing source, or a missing consent flag
+/// takes the Apple mirror out of scope entirely, so the Envelope
+/// Index path is never read for an account that may not mirror. Only
+/// an apple source with the consent flag on disk reaches the access
 /// probe, which is the only branch that can mirror.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MirrorScope {
-    AppleSource,
-    NotMirroring,
-}
-
-fn mirror_scope(source: Option<SourceKind>) -> MirrorScope {
-    match source {
-        Some(SourceKind::Apple) => MirrorScope::AppleSource,
-        None | Some(SourceKind::Mbox) => MirrorScope::NotMirroring,
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MirrorTick {
     Mirror,
@@ -96,9 +84,12 @@ pub(super) fn spawn(app: AppHandle) {
 }
 
 fn tick(app: &AppHandle, reader: &mut Option<Reader>) {
-    // The source gate runs BEFORE the access probe: probing reads the
-    // Envelope Index path, which an mbox account must never touch.
-    if mirror_scope(crate::account::active_kind(app)) == MirrorScope::NotMirroring {
+    // The permission gate runs BEFORE the access probe: probing reads
+    // the Envelope Index path, which an mbox account must never
+    // touch, and which a missing consent flag must never see either —
+    // the flag is the user's standing grant, and without it nothing
+    // reads (nothing re-creates it either).
+    if !apple_mirror_allowed(app) {
         *reader = None;
         return;
     }
@@ -337,23 +328,6 @@ mod tests {
 
     fn granted() -> AccessProbe {
         AccessProbe::Granted(PathBuf::from("/tmp/mail/V10/MailData/Envelope Index"))
-    }
-
-    /// The source gate is decided without any disk access: only an
-    /// apple source can mirror; mbox and missing sources are out of
-    /// scope before the access probe would read the Envelope Index
-    /// path.
-    #[test]
-    fn the_source_gate_runs_before_the_probe_and_gates_hard() {
-        assert_eq!(
-            mirror_scope(Some(SourceKind::Apple)),
-            MirrorScope::AppleSource
-        );
-        assert_eq!(
-            mirror_scope(Some(SourceKind::Mbox)),
-            MirrorScope::NotMirroring
-        );
-        assert_eq!(mirror_scope(None), MirrorScope::NotMirroring);
     }
 
     /// On an apple source, granted access mirrors while every denied
