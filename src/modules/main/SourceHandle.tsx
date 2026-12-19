@@ -9,7 +9,7 @@ import { $ingestStatus, type IngestStatus } from "../ingest/store";
 import { $jobs, type JobsStatus } from "../jobs/store";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { $storeStatus, type StoreStatus } from "../store/store";
-import { formatCount } from "../../lib/format";
+import { formatCount, percent } from "../../lib/format";
 
 export type HandleState = { label: string; trailing: string | null };
 
@@ -57,11 +57,8 @@ export function selectHandleState(
     (indexJob.phase === "running" || indexJob.phase === "fetching_model") &&
     indexJob.total > 0
   ) {
-    const percent = Math.min(
-      100,
-      Math.max(0, Math.round((indexJob.processed / indexJob.total) * 100)),
-    );
-    return { label, trailing: `Index ${formatCount(percent)}%` };
+    const percentValue = percent(indexJob.processed, indexJob.total);
+    return { label, trailing: `Index ${formatCount(percentValue)}%` };
   }
   return { label, trailing: null };
 }

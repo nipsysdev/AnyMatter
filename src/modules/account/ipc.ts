@@ -82,8 +82,10 @@ export function clearAccount(): Promise<AccountStatus> {
   return invoke<AccountStatus>(COMMANDS.accountClear);
 }
 
-export function checkAccess(): Promise<{ access: AccessResult }> {
-  return invoke<{ access: AccessResult }>(COMMANDS.accountCheckAccess);
+export type AccessStatus = { access: AccessResult };
+
+export function checkAccess(): Promise<AccessStatus> {
+  return invoke<AccessStatus>(COMMANDS.accountCheckAccess);
 }
 
 export function relaunchApp(): Promise<void> {

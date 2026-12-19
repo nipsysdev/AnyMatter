@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import AddAccountDialog, {
+import AddAccountDialog from "./AddAccountDialog";
+import {
   ACCESS_POLL_INTERVAL_MS,
   CONNECTED_SCREEN_MS,
-} from "./AddAccountDialog";
+} from "./useAddAccountFlow";
 import { $accountStatus } from "./store";
+import { appleAccount, mboxAccount, noSourceAccount } from "./fixtures";
 import { $jobs } from "../jobs/store";
 import { $ingestStatus } from "../ingest/store";
 import {
@@ -21,29 +23,12 @@ import { jobsStatus } from "../jobs/fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus, SourceKind } from "./ipc";
 
-const appleStatus: AccountStatus = {
-  source: { kind: "apple", label: "Apple Mail" },
-  messageCount: 12400,
-  access: "granted",
-  mirrorPhase: "reading",
-};
-
-const freshStatus: AccountStatus = {
-  source: null,
-  messageCount: 0,
-  access: "granted",
-  mirrorPhase: "off",
-};
+const appleStatus = appleAccount();
+const freshStatus = noSourceAccount();
 
 function accountStatusFixture(source: SourceKind | null): AccountStatus {
   if (source === null) return freshStatus;
-  return {
-    ...appleStatus,
-    source: {
-      kind: source,
-      label: source === "apple" ? "Apple Mail" : "Archive",
-    },
-  };
+  return source === "apple" ? appleStatus : mboxAccount("Archive");
 }
 
 type InvokeLog = { cmd: string; payload?: unknown };
@@ -150,7 +135,7 @@ describe("apple path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/Apple Mail/);
 
-    expect(log.some((c) => c.cmd === "account_choose_apple_mail")).toBe(true);
+    expect(log.some((call) => call.cmd === "account_choose_apple_mail")).toBe(true);
     expect(screen.getByText("Reading Apple Mail")).toBeDefined();
     expect(screen.getByText("Counting your mail...")).toBeDefined();
 
@@ -266,17 +251,21 @@ describe("apple path", () => {
 
     expect(screen.getByText("AnyMatter would like to read your Mail")).toBeDefined();
     expect(screen.getByRole("button", { name: "Open System Settings" })).toBeDefined();
-    expect(screen.getByText(/You can change this later in System Settings/)).toBeDefined();
+    expect(
+      screen.getByText(
+        "Full Disk Access is a broad Mac permission that macOS grants app by app, and it covers far more than Mail. AnyMatter only reads your Mail data and never writes anything. You can change this later in System Settings.",
+      ),
+    ).toBeDefined();
 
     await flush(ACCESS_POLL_INTERVAL_MS);
-    const checksAfterOneTick = log.filter((c) => c.cmd === "account_check_access").length;
+    const checksAfterOneTick = log.filter((call) => call.cmd === "account_check_access").length;
     expect(checksAfterOneTick).toBeGreaterThanOrEqual(2);
-    expect(log.some((c) => c.cmd === "account_choose_apple_mail")).toBe(false);
+    expect(log.some((call) => call.cmd === "account_choose_apple_mail")).toBe(false);
 
     access = "granted";
     await flush(ACCESS_POLL_INTERVAL_MS);
 
-    expect(log.some((c) => c.cmd === "account_choose_apple_mail")).toBe(true);
+    expect(log.some((call) => call.cmd === "account_choose_apple_mail")).toBe(true);
     expect(screen.getByText("Reading Apple Mail")).toBeDefined();
   });
 
@@ -296,8 +285,8 @@ describe("apple path", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open System Settings" }));
     await flush();
 
-    expect(log.some((c) => c.cmd === "account_choose_apple_mail")).toBe(true);
-    expect(log.some((c) => c.cmd === "open_full_disk_access_settings")).toBe(true);
+    expect(log.some((call) => call.cmd === "account_choose_apple_mail")).toBe(true);
+    expect(log.some((call) => call.cmd === "open_full_disk_access_settings")).toBe(true);
     expect(screen.getByRole("button", { name: "Relaunch instead" })).toBeDefined();
   });
 
@@ -355,7 +344,7 @@ describe("mbox path", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(log.some((c) => c.cmd === "account_import_mbox")).toBe(true);
+    expect(log.some((call) => call.cmd === "account_import_mbox")).toBe(true);
     expect(screen.getByText("Importing Archive.mbox")).toBeDefined();
 
     await act(async () => {
@@ -395,7 +384,7 @@ describe("mbox path", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    const importCall = log.find((c) => c.cmd === "account_import_mbox");
+    const importCall = log.find((call) => call.cmd === "account_import_mbox");
     expect(importCall).toBeDefined();
     expect(
       (importCall?.payload as { path: string }).path,
@@ -418,7 +407,7 @@ describe("mbox path", () => {
     });
 
     expect(screen.getByText(/That's not a \.mbox file/)).toBeDefined();
-    expect(log.some((c) => c.cmd === "account_import_mbox")).toBe(false);
+    expect(log.some((call) => call.cmd === "account_import_mbox")).toBe(false);
   });
 
   it("rejects a non-mbox drop with an inline message and never calls the backend", async () => {
@@ -436,7 +425,7 @@ describe("mbox path", () => {
     });
 
     expect(screen.getByText(/That's not a \.mbox file/)).toBeDefined();
-    expect(log.some((c) => c.cmd === "account_import_mbox")).toBe(false);
+    expect(log.some((call) => call.cmd === "account_import_mbox")).toBe(false);
     expect(screen.getByRole("dialog")).toBeDefined();
   });
   it("rejects a multi-file drop", async () => {
@@ -454,7 +443,7 @@ describe("mbox path", () => {
     });
 
     expect(screen.getByText("Choose one file at a time.")).toBeDefined();
-    expect(log.some((c) => c.cmd === "account_import_mbox")).toBe(false);
+    expect(log.some((call) => call.cmd === "account_import_mbox")).toBe(false);
   });
 
   it("maps import failures to their copy and recovers through Try again", async () => {
@@ -588,7 +577,7 @@ describe("switcher mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Replace and wipe" }));
     await flush();
 
-    expect(log.some((c) => c.cmd === "account_clear")).toBe(true);
+    expect(log.some((call) => call.cmd === "account_clear")).toBe(true);
     expect(screen.getByText("AnyMatter would like to read your Mail")).toBeDefined();
   });
 
@@ -601,7 +590,7 @@ describe("switcher mode", () => {
     await chooseSource(/Apple Mail/);
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(log.some((c) => c.cmd === "account_clear")).toBe(false);
+    expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
   });
 });
 
