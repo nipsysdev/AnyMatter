@@ -133,14 +133,41 @@ pub(crate) fn insert_active(
 /// Roll back the row a failed import created: matched by the full
 /// identity captured at insert, so a row a different, later command
 /// created can never be deleted even if a wipe made SQLite reuse the
-/// id.
-pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) {
-    let _ = store.with_conn(|conn| {
-        conn.execute(
-            "DELETE FROM sources WHERE id = ?1 AND label = ?2 AND created_at_unix_ms = ?3",
-            params![row.id, row.label, row.created_at_unix_ms],
-        )
-    });
+/// id. A failed or store-closed first attempt gets one reopen-and-
+/// retry; when even that leaves the row behind the dedicated
+/// `rollback_failed` code answers — the command must never report the
+/// original import failure as if the row were gone.
+pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<(), &'static str> {
+    use super::errors::ERR_ROLLBACK_FAILED;
+    let delete = || -> Option<rusqlite::Result<usize>> {
+        store.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM sources WHERE id = ?1 AND label = ?2 AND created_at_unix_ms = ?3",
+                params![row.id, row.label, row.created_at_unix_ms],
+            )
+        })
+    };
+    if matches!(delete(), Some(Ok(_))) {
+        return Ok(());
+    }
+    if store.ensure_open(crate::store::now_unix_ms()).is_err() {
+        eprintln!("[anymatter:account] rollback failed (code=store_unavailable)");
+        return Err(ERR_ROLLBACK_FAILED);
+    }
+    match delete() {
+        Some(Ok(_)) => Ok(()),
+        Some(Err(error)) => {
+            let sql_code = error.sqlite_error_code();
+            eprintln!(
+                "[anymatter:account] rollback failed (code=source_store, sql_code={sql_code:?})"
+            );
+            Err(ERR_ROLLBACK_FAILED)
+        }
+        None => {
+            eprintln!("[anymatter:account] rollback failed (code=store_unavailable)");
+            Err(ERR_ROLLBACK_FAILED)
+        }
+    }
 }
 
 pub(crate) fn message_count(store: &Store) -> i64 {
@@ -155,7 +182,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::account::errors::{ERR_SOURCE_EXISTS, ERR_STORE_UNAVAILABLE};
+    use crate::account::errors::{ERR_ROLLBACK_FAILED, ERR_SOURCE_EXISTS, ERR_STORE_UNAVAILABLE};
     use crate::account::test_support::open_store;
     use crate::import::testdata::two_message_mbox;
 
@@ -265,7 +292,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        delete_source_row(&store, &created);
+        delete_source_row(&store, &created).unwrap();
         assert_eq!(
             active_source(&store),
             None,
@@ -286,11 +313,51 @@ mod tests {
             created_at_unix_ms: created.created_at_unix_ms + 1,
             ..created.clone()
         };
-        delete_source_row(&store, &stale);
+        delete_source_row(&store, &stale).unwrap();
         assert_eq!(
             survivors(&store),
             1,
             "a mismatched identity deletes nothing"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_failure_answers_the_dedicated_code_instead_of_silence() {
+        let (store, dir) = open_store("rollback-failure");
+        let created = insert_active(&store, SourceKind::Mbox, "Fixture Export").unwrap();
+        // The delete itself fails, and the reopen-and-retry fails the
+        // same way — the row survives and the caller must hear it.
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE sources", []))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            delete_source_row(&store, &created),
+            Err(ERR_ROLLBACK_FAILED),
+            "a failed rollback is never reported as clean"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_with_an_unopenable_store_answers_the_dedicated_code() {
+        let dir = crate::store::testutil::scratch("rollback-unopenable");
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"").unwrap();
+        // The db path runs through a regular file, so neither the
+        // first attempt nor the reopen inside the rollback can reach
+        // the row: the failure must be answered, never swallowed.
+        let store = Store::new(blocker.join("anymatter.db"));
+        let row = ActiveSourceRow {
+            id: 1,
+            label: "Fixture Export".to_string(),
+            created_at_unix_ms: 1,
+        };
+        assert_eq!(
+            delete_source_row(&store, &row),
+            Err(ERR_ROLLBACK_FAILED),
+            "an unopenable store cannot pretend the rollback happened"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

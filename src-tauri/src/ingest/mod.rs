@@ -170,6 +170,24 @@ fn phase_now<R: tauri::Runtime>(app: &AppHandle<R>) -> IngestPhase {
         .unwrap_or(IngestPhase::Off)
 }
 
+/// The account-clear reset: fold the phase back to Off with cleared
+/// stats (change-only) and emit the snapshot under the lock, so a
+/// source swap never sees the previous account's phase or counts.
+pub(crate) fn reset_state<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<IngestServer>() else {
+        return;
+    };
+    let mut g = state.0.lock().unwrap();
+    if g.phase == IngestPhase::Off && g.detail.is_empty() && g.stats == IngestStats::default() {
+        return;
+    }
+    g.phase = IngestPhase::Off;
+    g.detail.clear();
+    g.stats = IngestStats::default();
+    eprintln!("[anymatter:ingest] state reset");
+    let _ = app.emit(INGEST_EVENT, status_of(&g));
+}
+
 /// Fold one access probe into the phase state (change-only) — shared
 /// by the start path and the poll loop so transitions log/emit from a
 /// single place. A granted probe also opens the store: the grant can
@@ -1386,6 +1404,65 @@ mod tests {
                     .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0)))
                 .is_some(),
             "a granted probe opens the store"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Regression pin for the source swap: the state a previous
+    /// account leaves behind folds back to Off with cleared stats, the
+    /// status event carries the reset snapshot, and a second reset
+    /// emits nothing (change-only).
+    #[test]
+    fn clear_reset_folds_the_phase_off_and_emits_the_status() {
+        use std::sync::{Arc, Mutex};
+
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let dir = crate::store::testutil::scratch("ingest-clear-reset");
+        app.manage(IngestServer::new(consent_flag_path(&dir)));
+        {
+            let state = app.state::<IngestServer>();
+            let mut g = state.0.lock().unwrap();
+            g.phase = IngestPhase::Reading;
+            g.stats.message_count = 42;
+        }
+        let payloads: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&payloads);
+        app.listen(INGEST_EVENT, move |event| {
+            sink.lock().unwrap().push(event.payload().to_string());
+        });
+
+        reset_state(app.handle());
+        assert_eq!(app.state::<IngestServer>().phase(), IngestPhase::Off);
+        {
+            let state = app.state::<IngestServer>();
+            let g = state.0.lock().unwrap();
+            assert_eq!(
+                g.stats,
+                IngestStats::default(),
+                "stats clear with the phase"
+            );
+        }
+        let events = payloads.lock().unwrap();
+        assert_eq!(events.len(), 1, "one status event was emitted");
+        assert!(
+            events[0].contains(r#""phase":"off""#),
+            "the event carries the reset phase: {}",
+            events[0]
+        );
+        assert!(
+            events[0].contains(r#""messageCount":0"#),
+            "the event carries cleared stats: {}",
+            events[0]
+        );
+        drop(events);
+
+        reset_state(app.handle());
+        assert_eq!(
+            payloads.lock().unwrap().len(),
+            1,
+            "an already-fresh state emits nothing"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

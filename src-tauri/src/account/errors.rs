@@ -6,13 +6,16 @@ pub(crate) const ERR_SOURCE_EXISTS: &str = "source_exists";
 pub(crate) const ERR_STORE_UNAVAILABLE: &str = "store_unavailable";
 pub(crate) const ERR_SOURCE_STORE: &str = "source_store";
 pub(crate) const ERR_STORE_RESET_FAILED: &str = "store_reset_failed";
+pub(crate) const ERR_ROLLBACK_FAILED: &str = "rollback_failed";
+pub(crate) const ERR_CLEAR_NOT_ALLOWED: &str = "clear_not_allowed";
 pub(crate) const ERR_IMPORT_FAILED: &str = "import_failed";
 pub(crate) const ERR_IMPORT_NOT_MBOX: &str = "import_not_mbox";
+pub(crate) const ERR_IMPORT_READ: &str = "import_read";
 
 /// ImportError → stable code, one per failure mode.
 pub(crate) fn import_error_code(error: &crate::import::ImportError) -> &'static str {
     match error {
-        crate::import::ImportError::Read => "import_read",
+        crate::import::ImportError::Read => ERR_IMPORT_READ,
         crate::import::ImportError::TooLarge => "import_too_large",
         crate::import::ImportError::LeadingGarbage => "import_leading_garbage",
         crate::import::ImportError::NoMessages => "import_no_messages",
@@ -57,8 +60,11 @@ mod tests {
             ERR_STORE_UNAVAILABLE,
             ERR_SOURCE_STORE,
             ERR_STORE_RESET_FAILED,
+            ERR_ROLLBACK_FAILED,
+            ERR_CLEAR_NOT_ALLOWED,
             ERR_IMPORT_FAILED,
             ERR_IMPORT_NOT_MBOX,
+            ERR_IMPORT_READ,
             import_error_code(&crate::import::ImportError::Superseded),
         ];
         let mut sorted = codes.to_vec();

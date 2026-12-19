@@ -208,9 +208,14 @@ pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<Account
             Ok(account_status_snapshot(&app))
         }
         Err(error) => {
-            delete_source_row(&store, &created);
             let code = import_error_code(&error);
-            Err(code.to_string())
+            // The original import code only answers when the rollback
+            // took the row with it: a surviving row walls the first-run
+            // dialog in on `source_exists`, so it gets its own code.
+            match delete_source_row(&store, &created) {
+                Ok(()) => Err(code.to_string()),
+                Err(rollback_code) => Err(rollback_code.to_string()),
+            }
         }
     }
 }
@@ -251,6 +256,10 @@ pub async fn account_clear(
     let mut forget = || crate::ingest::forget_consent(&app);
     reset_store_then_forget_consent(&store, &mut forget).map_err(|code| code.to_string())?;
     crate::jobs::reset(&app);
+    // The ingest phase and stats describe the wiped account; the jobs
+    // reset emits first, then the ingest reset, so the frontend never
+    // reconciles the new source against stale progress.
+    crate::ingest::reset_state(&app);
     eprintln!("[anymatter:account] source cleared");
     Ok(account_status_snapshot(&app))
 }
