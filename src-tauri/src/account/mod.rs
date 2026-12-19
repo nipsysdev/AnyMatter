@@ -22,11 +22,11 @@ mod startup;
 pub(crate) mod test_support;
 
 pub(crate) use backfill::backfill_source;
-pub(crate) use errors::ERR_ACTION_NOT_ALLOWED;
 pub use commands::{
     account_check_access, account_choose_apple_mail, account_clear, account_import_mbox,
     account_status,
 };
+pub(crate) use errors::ERR_ACTION_NOT_ALLOWED;
 pub(crate) use gating::{active_kind, apple_mirror_allowed, source_active};
 pub use registry::SourceKind;
 pub(crate) use startup::run_startup_plan;
