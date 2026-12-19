@@ -14,11 +14,14 @@ IDENTITY="AnyMatter Dev"
 FALLBACK_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 BIN="src-tauri/target/debug/anymatter"
 # `security import` can return before the keychain finishes indexing
-# the identity; a bounded wait covers that lag without hanging forever
-# on an unattended prompt.
+# the identity; a bounded wait covers that lag.
 IDENTITY_WAIT_SECONDS=60
-# `-T` takes the codesign path; resolve it from PATH, falling back to
-# the system location when codesign is not found there.
+# The import itself can block indefinitely on a keychain-unlock
+# prompt; bound it so an unattended run fails loudly instead of
+# hanging forever.
+IMPORT_WAIT_SECONDS=120
+# -T pre-approves codesign for the imported private key; without it,
+# every later signing run would prompt for keychain access.
 CODESIGN_BIN="$(command -v codesign || printf '%s' /usr/bin/codesign)"
 
 have_identity() {
@@ -36,13 +39,12 @@ have_identity() {
   # pipe early can kill `security` with SIGPIPE and fail the check
   # while the identity exists.
   printf '%s\n' "$listed" \
-    | grep -E "^[[:space:]]*[0-9]+\\) [0-9A-Fa-f]{40} \"$IDENTITY\"([[:space:]]|$)" \
+    | grep -E "^[[:space:]]*[0-9]+\) [0-9A-Fa-f]{40} \"$IDENTITY\"([[:space:]]|$)" \
     > /dev/null
 }
 
 default_keychain() {
   local listed
-  # `security` prints the path quoted; strip the quotes.
   if listed="$(security default-keychain -d user 2>/dev/null)" \
     && [ -n "$listed" ]; then
     # Strip only the surrounding quotes and outer whitespace; a full
@@ -91,9 +93,21 @@ EOF
   openssl pkcs12 -export \
     -inkey "$scratch/key.pem" -in "$scratch/cert.pem" \
     -out "$scratch/identity.p12" -passout "pass:$import_pass"
-  security import "$scratch/identity.p12" -k "$KEYCHAIN" -P "$import_pass" -T "$CODESIGN_BIN"
-  # The identity lives in the keychain; the scratch key material is
-  # deleted with the dir by the EXIT trap.
+  security import "$scratch/identity.p12" -k "$KEYCHAIN" -P "$import_pass" -T "$CODESIGN_BIN" &
+  import_pid=$!
+  import_waited=0
+  while kill -0 "$import_pid" 2>/dev/null; do
+    if [ "$import_waited" -ge "$IMPORT_WAIT_SECONDS" ]; then
+      echo "error: the keychain import did not finish within ${IMPORT_WAIT_SECONDS}s — a keychain prompt is waiting for you; approve it and rerun: deno task dev:sign" >&2
+      exit 1
+    fi
+    sleep 1
+    import_waited=$((import_waited + 1))
+  done
+  if ! wait "$import_pid"; then
+    echo "error: importing the signing identity into the keychain failed" >&2
+    exit 1
+  fi
 
   waited=0
   until have_identity; do
@@ -109,7 +123,7 @@ EOF
 fi
 
 if [ ! -x "$BIN" ]; then
-  echo "error: $BIN not found — build it first (mise x -- cargo build -p anymatter, in src-tauri)" >&2
+  echo "error: $BIN not found — build it first (deno task tauri dev builds the debug binary)" >&2
   exit 1
 fi
 codesign --force --sign "$IDENTITY" "$BIN"

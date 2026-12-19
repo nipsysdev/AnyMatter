@@ -42,8 +42,9 @@ deno task tauri build
 Set `ANYMATTER_DATA_DIR` to an absolute path to run the app against a scratch
 archive instead of the real one — testing ingest or imports without touching
 `~/Library/Application Support/dev.xav.anymatter`. The store, the consent flag,
-and the model cache all follow it. Unset, the app behaves exactly as before;
-an empty or relative value is rejected on stderr and the default is used.
+and the model cache all follow it. Unset, the app uses its default data
+dir; an empty or relative value is rejected on stderr and the default is
+used.
 
 ```sh
 ANYMATTER_DATA_DIR="$HOME/tmp/anymatter-scratch" deno task tauri dev

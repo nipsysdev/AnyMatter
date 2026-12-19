@@ -7,7 +7,7 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['dist/', 'src-tauri/', 'node_modules/', 'anymatter_eval/', 'skills/'],
+    ignores: ['dist/', 'src-tauri/', 'node_modules/', 'anymatter_eval/', 'skills/', 'src/components/ui/**'],
   },
   js.configs.recommended,
   // Vendored shadcn/ui registry source stays verbatim upstream; the
