@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { IngestPhase } from "../ingest/store";
 import { COMMANDS, EVENTS } from "../ipc";
 
 export type SourceKind = "apple" | "mbox";
@@ -16,7 +15,6 @@ export type AccountStatus = {
   source: AccountSource | null;
   messageCount: number;
   access: AccessResult;
-  mirrorPhase: IngestPhase;
 };
 
 /** Import progress; only the counter display follows it — flow

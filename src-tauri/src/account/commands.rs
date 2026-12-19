@@ -4,15 +4,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::errors::{
-    import_error_code, ERR_IMPORT_FAILED, ERR_IMPORT_NOT_MBOX, ERR_SOURCE_EXISTS,
-    ERR_STORE_RESET_FAILED, ERR_STORE_UNAVAILABLE,
+    import_error_code, ERR_CLEAR_NOT_ALLOWED, ERR_IMPORT_FAILED, ERR_IMPORT_NOT_MBOX,
+    ERR_IMPORT_READ, ERR_SOURCE_EXISTS, ERR_STORE_RESET_FAILED, ERR_STORE_UNAVAILABLE,
 };
 use super::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use super::registry::{
     active_source, active_source_row_id, delete_source_row, insert_active, message_count,
     AccountSource, ActiveSource, ActiveSourceRow, SourceKind, APPLE_MAIL_LABEL,
 };
-use crate::ingest::{IngestPhase, IngestServer};
 use crate::store::Store;
 
 #[derive(Clone, Serialize)]
@@ -27,7 +26,6 @@ pub struct AccountStatus {
     pub source: Option<AccountSource>,
     pub message_count: i64,
     pub access: &'static str,
-    pub mirror_phase: IngestPhase,
 }
 
 /// The one-account guard: importing or choosing is only valid with no
@@ -49,23 +47,34 @@ fn source_guard(active: Option<&ActiveSource>, wanted: SourceKind) -> Result<(),
 /// Backend path validation for mbox imports (the webview check is
 /// advisory only). Accepts a regular `.mbox` file, or an Apple Mail
 /// export package — a folder named `*.mbox` holding the real mailbox
-/// file named `mbox` beside `Info.plist` and `Messages/` — resolved to
-/// that inner file. The registry label comes from the name the user
-/// chose (the package's stem), never the inner file. Everything else
-/// answers `import_not_mbox`; the raw path never crosses the command
-/// boundary.
+/// file named `mbox` — resolved to that inner file. The registry label
+/// comes from the name the user chose (the package's stem), never the
+/// inner file. Everything else answers `import_not_mbox`; the raw
+/// path never crosses the command boundary.
 fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
     let stem = wanted
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .ok_or(ERR_IMPORT_NOT_MBOX)?;
-    let is_mbox_named = |p: &Path| p.extension().is_some_and(|ext| ext == "mbox");
+    let is_mbox_named = |candidate: &Path| {
+        candidate
+            .extension()
+            .is_some_and(|extension| extension == "mbox")
+    };
     let canonical = match wanted.canonicalize() {
         Ok(canonical) => canonical,
-        Err(e) => {
-            eprintln!("[anymatter:account] import path resolution failed: {e}");
+        // TOCTOU is accepted (single-user local app): the import read
+        // re-checks size and parse, so a mid-flight swap fails rather than poisons.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(ERR_IMPORT_NOT_MBOX);
+        }
+        Err(error) => {
+            eprintln!(
+                "[anymatter:account] import path resolution failed ({})",
+                error.kind()
+            );
+            return Err(ERR_IMPORT_READ);
         }
     };
     if canonical.is_file() && is_mbox_named(&canonical) {
@@ -99,10 +108,6 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
         .as_ref()
         .map(|store| message_count(store))
         .unwrap_or(0);
-    let mirror_phase = app
-        .try_state::<IngestServer>()
-        .map(|server| server.phase())
-        .unwrap_or(IngestPhase::Off);
     AccountStatus {
         source: source.map(|active| AccountSource {
             kind: active.kind,
@@ -110,7 +115,6 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
         }),
         message_count,
         access: access_label(&probe),
-        mirror_phase,
     }
 }
 
@@ -150,7 +154,7 @@ pub async fn account_status(app: AppHandle) -> Result<AccountStatus, String> {
     // blocking pool instead of stalling the runtime.
     tauri::async_runtime::spawn_blocking(move || account_status_snapshot(&app))
         .await
-        .map_err(|e| format!("[anymatter:account] status task failed: {e}"))
+        .map_err(|error| format!("[anymatter:account] status task failed: {error}"))
 }
 
 #[tauri::command]
@@ -159,7 +163,7 @@ pub async fn account_check_access() -> Result<AccessStatus, String> {
     // workers, so this goes to the blocking pool.
     tauri::async_runtime::spawn_blocking(access_status)
         .await
-        .map_err(|e| format!("[anymatter:account] access probe task failed: {e}"))
+        .map_err(|error| format!("[anymatter:account] access probe task failed: {error}"))
 }
 
 /// Blocking body of `account_choose_apple_mail`: registry reads, the
@@ -246,8 +250,8 @@ fn reset_store_then_forget_consent(
     store: &Store,
     forget_consent: &mut dyn FnMut(),
 ) -> Result<(), &'static str> {
-    if let Err(e) = store.reset(crate::store::now_unix_ms()) {
-        eprintln!("[anymatter:account] store reset failed: {e}");
+    if let Err(error) = store.reset(crate::store::now_unix_ms()) {
+        eprintln!("[anymatter:account] store reset failed: {error}");
         return Err(ERR_STORE_RESET_FAILED);
     }
     forget_consent();
@@ -280,7 +284,8 @@ pub async fn account_clear(
     window: tauri::WebviewWindow,
 ) -> Result<AccountStatus, String> {
     if !crate::store::reset_allowed_from(window.label()) {
-        return Err("account clear is not allowed from this window".to_string());
+        eprintln!("[anymatter:account] account clear rejected (code=clear_not_allowed)");
+        return Err(ERR_CLEAR_NOT_ALLOWED.to_string());
     }
     // The destructive body hops to the blocking pool; the window-label
     // guard has already run inline.
@@ -302,7 +307,7 @@ mod tests {
     fn guard_admits_fresh_and_apple_retry_only() {
         let apple = ActiveSource {
             kind: SourceKind::Apple,
-            label: "Apple Mail".to_string(),
+            label: APPLE_MAIL_LABEL.to_string(),
         };
         let mbox = ActiveSource {
             kind: SourceKind::Mbox,
@@ -368,8 +373,40 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A parent directory that denies traversal reads as a read
+    /// failure (`import_read`), not as a format refusal; root sees no
+    /// denial, so the assertion is skipped there.
+    #[test]
+    fn resolver_answers_import_read_for_an_unreadable_path() {
+        let dir = crate::store::testutil::scratch("import-resolve-io");
+        let inner = dir.join("Locked.mbox");
+        std::fs::create_dir_all(&inner).unwrap();
+        let mut permissions = std::fs::metadata(&dir).unwrap().permissions();
+        permissions.set_mode(0o000);
+        std::fs::set_permissions(&dir, permissions).unwrap();
+        let outcome = resolve_mbox_source(&inner.to_string_lossy());
+        let mut restore = std::fs::metadata(&dir).unwrap().permissions();
+        restore.set_mode(0o755);
+        std::fs::set_permissions(&dir, restore).unwrap();
+        if unsafe { libc::geteuid() } == 0 {
+            std::fs::remove_dir_all(&dir).unwrap();
+            return;
+        }
+        assert_eq!(
+            outcome,
+            Err(ERR_IMPORT_READ),
+            "permission denied is a read failure, never import_not_mbox"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn failed_reset_keeps_the_consent_flag() {
+        // The chmod-0o500 failure injection needs a non-root euid:
+        // root reads and writes straight through the mode bits.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         let (store, dir) = open_store("clear-reset-first");
         write_consent_flag(&dir);
         let flag = crate::ingest::consent_flag_path(&dir);

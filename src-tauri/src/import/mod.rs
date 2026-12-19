@@ -212,13 +212,15 @@ fn import_mbox_bytes_with_progress(
     let outcome = store.with_conn(|conn| {
         write_import(
             conn,
-            &stem,
-            kind,
-            &parsed,
-            &bodies,
-            &threading_input,
-            &threads,
-            progress,
+            ImportBatch {
+                stem: &stem,
+                kind,
+                parsed: &parsed,
+                bodies: &bodies,
+                messages: &threading_input,
+                threads: &threads,
+                progress,
+            },
         )
     });
     if !source_still_current() {
@@ -459,18 +461,31 @@ fn roll_up_touched_conversations(tx: &Transaction, touched: &[i64]) -> Result<()
     Ok(())
 }
 
+/// Everything one import write needs about the parsed mailbox plus
+/// its progress callback, grouped so the writer takes the connection
+/// and one data argument.
+struct ImportBatch<'a> {
+    stem: &'a str,
+    kind: MailboxKind,
+    parsed: &'a [ParsedMessage],
+    bodies: &'a [Option<String>],
+    messages: &'a [ThreadMessage],
+    threads: &'a Threads,
+    progress: &'a mut dyn FnMut(u64, u64),
+}
+
 /// The whole import lands in one transaction. Parse and body cleaning
 /// happened before the store lock was taken; this closure only writes.
-fn write_import(
-    conn: &Connection,
-    stem: &str,
-    kind: MailboxKind,
-    parsed: &[ParsedMessage],
-    bodies: &[Option<String>],
-    messages: &[ThreadMessage],
-    threads: &Threads,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<ImportReport, ImportError> {
+fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportReport, ImportError> {
+    let ImportBatch {
+        stem,
+        kind,
+        parsed,
+        bodies,
+        messages,
+        threads,
+        progress,
+    } = batch;
     let tx = conn.unchecked_transaction().map_err(store_err)?;
     let now = now_unix_ms();
     let existing = existing_import_conversations(&tx, &mentioned_mids(messages))?;

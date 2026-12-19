@@ -5,7 +5,6 @@ export function appleAccount(overrides?: Partial<AccountStatus>): AccountStatus 
     source: { kind: "apple", label: "Apple Mail" },
     messageCount: 12400,
     access: "granted",
-    mirrorPhase: "reading",
     ...overrides,
   };
 }
@@ -24,7 +23,6 @@ export function noSourceAccount(
     source: null,
     messageCount: 0,
     access: "granted",
-    mirrorPhase: "off",
     ...overrides,
   };
 }

@@ -57,8 +57,10 @@ tauri-plugin-dialog = "2"
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
-# The mock runtime drives AppHandle-dependent tests (the probe-fold
-# behavior pins) without a window or a main thread.
+# The mock runtime drives AppHandle-dependent tests: the phase-fold
+# helpers (set_phase, apply_access_probe) and the account-clear reset
+# are runtime-generic and pinned through it. The loop spawn paths stay
+# concrete (Wry) and are not covered by it.
 tauri = { version = "2", features = ["test"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::registry::{active_source, insert_active, ActiveSource, SourceKind};
+use super::registry::{active_source, insert_active, ActiveSource, SourceKind, APPLE_MAIL_LABEL};
 use crate::store::Store;
 
 /// (origin, url) for every mailbox row, lowest mail_rowid first.
@@ -20,15 +20,12 @@ fn mailbox_origin_urls(store: &Store) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// The pure backfill decision: what an install whose registry is empty
-/// but whose data predates it should be registered as. Data speaks
-/// first — apple rows register Apple Mail (import rows beside them are
-/// kept as residue); import-only rows register one mbox source labelled
-/// with the stem of the first import url, and a stale consent flag
-/// beside them is forgotten (the data says the source is the import).
-/// Only an install with no mailbox rows at all falls back to the
-/// consent flag; fresh state stays unregistered so the dialog blocks
-/// as designed.
+/// The pure backfill decision for an install whose data predates the
+/// registry. Data speaks first: apple rows register Apple Mail
+/// (import rows kept as residue); import-only rows register one mbox
+/// source and forget a stale consent flag beside them; only an
+/// install with no mailbox rows at all falls back to the consent
+/// flag. Fresh state stays unregistered so the dialog blocks.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct BackfillDecision {
     source: ActiveSource,
@@ -43,18 +40,18 @@ fn backfill_choice(rows: &[(String, String)], consent: bool) -> Option<BackfillD
         return Some(BackfillDecision {
             source: ActiveSource {
                 kind: SourceKind::Apple,
-                label: "Apple Mail".to_string(),
+                label: APPLE_MAIL_LABEL.to_string(),
             },
             residue_kept: has_import,
             forget_consent: false,
         });
     }
-    if has_import {
-        let label = rows
-            .iter()
-            .find(|(origin, _)| origin == "import")
-            .map(|(_, url)| url.strip_prefix("mbox-import://").unwrap_or(url))
-            .unwrap_or("mbox")
+    // The structural if-let replaces a dead `unwrap_or("mbox")`
+    // fallback: has_import already guarantees the find succeeds.
+    if let Some((_, url)) = rows.iter().find(|(origin, _)| origin == "import") {
+        let label = url
+            .strip_prefix("mbox-import://")
+            .unwrap_or(url)
             .to_string();
         return Some(BackfillDecision {
             source: ActiveSource {
@@ -69,7 +66,7 @@ fn backfill_choice(rows: &[(String, String)], consent: bool) -> Option<BackfillD
         return Some(BackfillDecision {
             source: ActiveSource {
                 kind: SourceKind::Apple,
-                label: "Apple Mail".to_string(),
+                label: APPLE_MAIL_LABEL.to_string(),
             },
             residue_kept: false,
             forget_consent: false,
@@ -139,7 +136,7 @@ mod tests {
         backfill_source(&store, &dir);
         let active = active_source(&store).unwrap();
         assert_eq!(active.kind, SourceKind::Apple);
-        assert_eq!(active.label, "Apple Mail");
+        assert_eq!(active.label, APPLE_MAIL_LABEL);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -150,7 +147,7 @@ mod tests {
         backfill_source(&store, &dir);
         let active = active_source(&store).unwrap();
         assert_eq!(active.kind, SourceKind::Apple);
-        assert_eq!(active.label, "Apple Mail");
+        assert_eq!(active.label, APPLE_MAIL_LABEL);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -173,7 +170,7 @@ mod tests {
         backfill_source(&store, &dir);
         let active = active_source(&store).unwrap();
         assert_eq!(active.kind, SourceKind::Apple);
-        assert_eq!(active.label, "Apple Mail");
+        assert_eq!(active.label, APPLE_MAIL_LABEL);
         assert_eq!(
             backfill_choice(&mailbox_origin_urls(&store), false).unwrap(),
             BackfillDecision {

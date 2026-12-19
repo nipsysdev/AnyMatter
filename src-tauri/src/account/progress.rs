@@ -19,7 +19,7 @@ pub enum AccountProgress {
 /// first message, the last, and every 25th — a 10k-message import
 /// must not flood the event bus.
 pub(crate) fn progress_emit_due(done: u64, total: u64) -> bool {
-    done <= 1 || done == total || done % 25 == 0
+    done <= 1 || done == total || done.is_multiple_of(25)
 }
 
 #[cfg(test)]

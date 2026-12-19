@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn second_active_row_answers_the_stable_code_and_the_index_backstops() {
         let (store, dir) = open_store("registry-one-active");
-        insert_active(&store, SourceKind::Apple, "Apple Mail").unwrap();
+        insert_active(&store, SourceKind::Apple, APPLE_MAIL_LABEL).unwrap();
         assert_eq!(
             insert_active(&store, SourceKind::Mbox, "Archive"),
             Err(ERR_SOURCE_EXISTS),
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn reset_wipes_the_registry() {
         let (store, dir) = open_store("registry-reset");
-        insert_active(&store, SourceKind::Apple, "Apple Mail").unwrap();
+        insert_active(&store, SourceKind::Apple, APPLE_MAIL_LABEL).unwrap();
         store.reset(2_000).unwrap();
         assert_eq!(active_source(&store), None);
         std::fs::remove_dir_all(&dir).unwrap();

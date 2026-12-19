@@ -1,15 +1,15 @@
-//! The account flow behind the add-account dialog: exactly ONE active
-//! source — Apple Mail or one .mbox file — blocks the app until it
-//! exists, and replacing it goes through the full store reset. The
-//! registry lives in the store database, so a reset clears it with
-//! everything else. The loops it gates are process-lifetime and check
-//! the registry every tick: Apple mirror work (poll, body backfill)
-//! runs only for an apple source; the knowledge-base sweeps run for
-//! any source, so an mbox account is indexed without Apple Mail
-//! consent.
+//! The account flow: exactly ONE active source — Apple Mail or one
+//! .mbox file — and replacing it goes through the full store reset.
+//! The registry lives in the store database, so a reset clears it
+//! with everything else.
 //!
 //! PRIVACY: the progress event carries phases, counts, and static
 //! error strings only — never message content, never file paths.
+//! Accepted residual capability: `account_import_mbox` is a
+//! webview-directed read of any canonical `*.mbox` file or package
+//! the user can read. Single-user local app; the archive is
+//! webview-readable by design and the picker/drop path is the only
+//! UI route into the command.
 
 mod backfill;
 mod commands;

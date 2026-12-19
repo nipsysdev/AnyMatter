@@ -130,10 +130,6 @@ impl IngestServer {
     fn snapshot(&self) -> IngestStatus {
         status_of(&self.0.lock().unwrap())
     }
-
-    pub(crate) fn phase(&self) -> IngestPhase {
-        self.0.lock().unwrap().phase
-    }
 }
 
 /// Build the frontend snapshot from a held lock, so emits serialize
@@ -538,11 +534,8 @@ fn handle_extraction_tick(
     }
 }
 
-// clippy's is_multiple_of is absent from this toolchain's std — the
-// remap stays.
-#[allow(clippy::manual_is_multiple_of)]
 fn telemetry_due(outcomes: u64) -> bool {
-    outcomes % EXTRACTION_TELEMETRY_EVERY == 0
+    outcomes.is_multiple_of(EXTRACTION_TELEMETRY_EVERY)
 }
 
 /// Extraction-backfill slot feed, run after each tick: counts come
@@ -1482,7 +1475,10 @@ mod tests {
         });
 
         reset_state(app.handle());
-        assert_eq!(app.state::<IngestServer>().phase(), IngestPhase::Off);
+        assert_eq!(
+            app.state::<IngestServer>().0.lock().unwrap().phase,
+            IngestPhase::Off
+        );
         {
             let state = app.state::<IngestServer>();
             let g = state.0.lock().unwrap();

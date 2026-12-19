@@ -1,3 +1,5 @@
+use std::os::unix::fs::PermissionsExt;
+
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
@@ -54,7 +56,9 @@ fn quit(app: tauri::AppHandle) {
 /// macOS re-evaluates permissions. `restart()` delivers
 /// ExitRequested/Exit only when called off the main thread — the async
 /// command runs on a worker thread, so the MLX sidecar shutdown in the
-/// run loop still executes before the relaunch.
+/// run loop still executes before the relaunch. The future this
+/// command resolves never settles: `restart()` exits the process
+/// mid-await by design.
 #[tauri::command]
 async fn relaunch_app(app: tauri::AppHandle) {
     app.restart();
@@ -205,7 +209,26 @@ pub fn run() {
             // override env var and the default resolve in paths.rs —
             // the only place in the app allowed to know the base.
             let data_dir = paths::data_dir(app.handle());
-            let _ = std::fs::create_dir_all(&data_dir);
+            let fresh_dir = !data_dir.exists();
+            match std::fs::create_dir_all(&data_dir) {
+                Ok(()) if fresh_dir => {
+                    let private = std::fs::Permissions::from_mode(0o700);
+                    if let Err(error) = std::fs::set_permissions(&data_dir, private) {
+                        eprintln!(
+                            "[anymatter:data] data dir permission set failed ({})",
+                            error.kind()
+                        );
+                    }
+                }
+                // An existing dir keeps whatever it had.
+                Ok(()) => {}
+                Err(error) => {
+                    eprintln!(
+                        "[anymatter:data] data dir creation failed ({})",
+                        error.kind()
+                    );
+                }
+            }
             let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -258,8 +281,11 @@ pub fn run() {
             // loops run.
             if let Some(store) = app.try_state::<store::Store>() {
                 if db_exists {
-                    if let Err(error) = store.ensure_open(store::now_unix_ms()) {
-                        eprintln!("[anymatter:store] startup open failed: {error}");
+                    if store.ensure_open(store::now_unix_ms()).is_err() {
+                        // Error detail stays out of the log — it can
+                        // embed the db path; the store surfaces its
+                        // last_error through store_status.
+                        eprintln!("[anymatter:store] startup open failed");
                     }
                     account::backfill_source(&store, &data_dir);
                 }
