@@ -17,11 +17,27 @@ BIN="src-tauri/target/debug/anymatter"
 # the identity; a bounded wait covers that lag without hanging forever
 # on an unattended prompt.
 IDENTITY_WAIT_SECONDS=60
+# `-T` takes the codesign path; resolve it from PATH, falling back to
+# the system location when codesign is not found there.
+CODESIGN_BIN="$(command -v codesign || printf '%s' /usr/bin/codesign)"
 
 have_identity() {
   # Non-verbose list includes imported-but-not-yet-trusted
   # identities, so a rerun never mints a duplicate certificate.
-  security find-identity -p codesigning | grep -q "\"$IDENTITY\""
+  local listed
+  listed="$(security find-identity -p codesigning)" || return 1
+  # Match a full identity line — a 40-hex SHA-1 followed by the exact
+  # quoted name — so a certificate whose CN merely contains the string
+  # cannot pass. The quoted name may be followed by a trust-status
+  # annotation (an imported-but-not-yet-trusted identity prints
+  # `(CSSMERR_TP_NOT_TRUSTED)`), which the non-verbose list includes so
+  # a rerun never mints a duplicate certificate. The listing is
+  # consumed fully before matching: under pipefail, grep -q closing the
+  # pipe early can kill `security` with SIGPIPE and fail the check
+  # while the identity exists.
+  printf '%s\n' "$listed" \
+    | grep -E "^[[:space:]]*[0-9]+\\) [0-9A-Fa-f]{40} \"$IDENTITY\"([[:space:]]|$)" \
+    > /dev/null
 }
 
 default_keychain() {
@@ -29,7 +45,10 @@ default_keychain() {
   # `security` prints the path quoted; strip the quotes.
   if listed="$(security default-keychain -d user 2>/dev/null)" \
     && [ -n "$listed" ]; then
-    printf '%s' "$(printf '%s' "$listed" | tr -d '"' | tr -d '[:space:]')"
+    # Strip only the surrounding quotes and outer whitespace; a full
+    # whitespace strip would mangle a keychain path containing spaces.
+    printf '%s' "$(printf '%s' "$listed" \
+      | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
   else
     printf '%s' "$FALLBACK_KEYCHAIN"
   fi
@@ -63,14 +82,16 @@ EOF
     -config "$scratch/openssl.cnf"
   chmod 600 "$scratch/key.pem"
   # One-time import password: random, used only between export and
-  # import inside this run — an empty one trips the p12 MAC check. On
-  # argv is accepted: throwaway p12 deleted right after the import,
-  # nothing is logged.
+  # import inside this run — an empty one trips the p12 MAC check.
+  # Passed on argv, so it is visible in the process list to same-user
+  # processes for the instant of the import; accepted because the p12
+  # is throwaway — deleted with the scratch dir right after the
+  # import — and this is a single-user dev machine.
   import_pass="$(head -c 18 /dev/urandom | base64)"
   openssl pkcs12 -export \
     -inkey "$scratch/key.pem" -in "$scratch/cert.pem" \
     -out "$scratch/identity.p12" -passout "pass:$import_pass"
-  security import "$scratch/identity.p12" -k "$KEYCHAIN" -P "$import_pass" -T /usr/bin/codesign
+  security import "$scratch/identity.p12" -k "$KEYCHAIN" -P "$import_pass" -T "$CODESIGN_BIN"
   # The identity lives in the keychain; the scratch key material is
   # deleted with the dir by the EXIT trap.
 
