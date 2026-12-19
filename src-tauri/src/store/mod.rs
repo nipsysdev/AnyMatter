@@ -138,6 +138,27 @@ impl Store {
         status_of(&self.lock_inner())
     }
 
+    /// Defensive reopen for read paths: an install whose database file
+    /// is on disk must never read as empty, so a closed store is opened
+    /// before the read. Cheap when already open; a failed open keeps
+    /// the closed state (counts degrade to zero, the error is logged
+    /// without the raw message — it can embed the db path). Returns
+    /// whether this call opened the store, so a caller can run work
+    /// that was skipped at launch when the store failed to open.
+    pub(crate) fn reopen_if_closed_on_disk(&self, now_ms: u64) -> bool {
+        {
+            let guard = self.lock_inner();
+            if guard.conn.is_some() || !guard.db_path.exists() {
+                return false;
+            }
+        }
+        if self.ensure_open(now_ms).is_err() {
+            eprintln!("[anymatter:store] reopen from a read path failed");
+            return false;
+        }
+        true
+    }
+
     /// Run `f` against the open connection, if any. The lock is held
     /// only for `f`'s duration — callers must never hold it across
     /// slow work (LLM calls, network).
@@ -220,7 +241,7 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 /// Lifecycle hook for the rest of the app (ingest start): open the
 /// store if it is not open yet. Cheap when already open.
-pub(crate) fn ensure_enabled(app: &AppHandle) -> Result<(), String> {
+pub(crate) fn ensure_enabled<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let store = app
         .try_state::<Store>()
         .ok_or_else(|| "store not managed".to_string())?;
@@ -240,7 +261,7 @@ pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus,
 
 /// The trusted surfaces for the destructive reset: the app's own
 /// decorated windows.
-fn reset_allowed_from(label: &str) -> bool {
+pub(crate) fn reset_allowed_from(label: &str) -> bool {
     matches!(label, "main" | "settings")
 }
 
@@ -439,6 +460,33 @@ mod tests {
         assert!(store.with_conn(|_| 1).is_none());
         store.ensure_open(1_000).unwrap();
         assert_eq!(store.with_conn(|_| 1), Some(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The reopen reports whether THIS call opened the store, so a
+    /// caller can rerun launch work that a failed startup open had
+    /// skipped. Idempotent afterwards, and an unopenable db answers
+    /// false instead of panicking.
+    #[test]
+    fn reopen_from_a_read_path_reports_whether_it_opened() {
+        let dir = scratch("reopen-report");
+        let db = dir.join("anymatter.db");
+        {
+            schema::open(&db).unwrap();
+        }
+        let store = Store::new(db.clone());
+        assert!(
+            store.reopen_if_closed_on_disk(1_000),
+            "the db file exists and the store was closed"
+        );
+        assert!(
+            !store.reopen_if_closed_on_disk(2_000),
+            "an already-open store is not reopened"
+        );
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"").unwrap();
+        let unopenable = Store::new(blocker.join("anymatter.db"));
+        assert!(!unopenable.reopen_if_closed_on_disk(3_000));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

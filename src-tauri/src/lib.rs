@@ -1,15 +1,19 @@
+use std::os::unix::fs::PermissionsExt;
+
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
+mod account;
 mod ask;
 mod body;
 pub mod embeddings;
 pub mod headless;
-mod import;
+pub(crate) mod import;
 pub mod ingest;
 mod jobs;
 mod mlx;
+mod paths;
 mod store;
 #[cfg(test)]
 mod testhttp;
@@ -46,6 +50,24 @@ pub fn cli_startup_sweep() {
 fn quit(app: tauri::AppHandle) {
     shutdown(&app);
     app.exit(0);
+}
+
+/// Escape hatch for the Full Disk Access step: restart the process so
+/// macOS re-evaluates permissions. `restart()` delivers
+/// ExitRequested/Exit only when called off the main thread — the async
+/// command runs on a worker thread, so the MLX sidecar shutdown in the
+/// run loop still executes before the relaunch. The future this
+/// command resolves never settles: `restart()` exits the process
+/// mid-await by design.
+#[tauri::command]
+async fn relaunch_app(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    // Process-wide actions run only from the app's own window
+    // surfaces, like the destructive reset.
+    if !crate::store::reset_allowed_from(window.label()) {
+        eprintln!("[anymatter] relaunch rejected: not allowed from this window");
+        return Err(crate::account::ERR_ACTION_NOT_ALLOWED.to_string());
+    }
+    app.restart();
 }
 
 /// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
@@ -185,15 +207,35 @@ pub fn run() {
     }));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             build_app_menu(app)?;
 
-            // Data dir first: every managed server below needs it.
-            let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
-                eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
-                std::env::temp_dir().join("anymatter")
-            });
-            let _ = std::fs::create_dir_all(&data_dir);
+            // Data dir first: every managed server below needs it. The
+            // override env var and the default resolve in paths.rs —
+            // the only place in the app allowed to know the base.
+            let data_dir = paths::data_dir(app.handle());
+            match std::fs::create_dir_all(&data_dir) {
+                Ok(()) => {
+                    // The chmod runs even when the dir already existed
+                    // and the app owns it: a pre-created override dir
+                    // must not stay world-readable. Best-effort — the
+                    // failure is logged and the launch continues.
+                    let private = std::fs::Permissions::from_mode(0o700);
+                    if let Err(error) = std::fs::set_permissions(&data_dir, private) {
+                        eprintln!(
+                            "[anymatter:data] data dir permission set failed ({})",
+                            error.kind()
+                        );
+                    }
+                }
+                Err(error) => {
+                    eprintln!(
+                        "[anymatter:data] data dir creation failed ({})",
+                        error.kind()
+                    );
+                }
+            }
             let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -203,8 +245,7 @@ pub fn run() {
 
             let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
                 .tooltip("AnyMatter")
-                .icon_as_template(true)
-                .icon(tauri::image::Image::from_bytes(include_bytes!(
+                .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
                     "../icons/menubar.png"
                 ))?)
                 .menu(&menu)
@@ -228,13 +269,34 @@ pub fn run() {
             // Mail ingestion: consent-flag gating for Full Disk Access
             // (the Envelope Index read). `pub mod` so the
             // envelope_probe dev bin can reach it.
-            app.manage(ingest::IngestServer::new(data_dir.join("ingest.enabled")));
+            app.manage(ingest::IngestServer::new(ingest::consent_flag_path(
+                &data_dir,
+            )));
 
             // The app-owned store (mail mirror + FTS + classification
             // ledger) has no flag of its own: ingest start opens it
-            // via store::ensure_enabled. Managed before autostart so
+            // via store::ensure_enabled. Managed before the loops so
             // that first call finds it.
+            let db_exists = data_dir.join("anymatter.db").exists();
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
+
+            // A database on disk must be open before anything reads
+            // it: a closed store reads as empty through every registry
+            // query, which presents a working account as absent. The
+            // upgrade backfill then registers pre-registry sources
+            // against a real store, and the startup plan decides which
+            // loops run.
+            if let Some(store) = app.try_state::<store::Store>() {
+                if db_exists {
+                    if store.ensure_open(store::now_unix_ms()).is_err() {
+                        // Error detail stays out of the log — it can
+                        // embed the db path; the store surfaces its
+                        // last_error through store_status.
+                        eprintln!("[anymatter:store] startup open failed");
+                    }
+                    account::backfill_source(&store, &data_dir);
+                }
+            }
 
             // Aggregated background-job progress: one slot per static
             // job id, fed by the ingest loops at their tick
@@ -245,7 +307,13 @@ pub fn run() {
             // panel's request ids. Managed before the window can send.
             app.manage(ask::AskAborts::default());
 
-            ingest::autostart(app.handle().clone());
+            // The loops are spawn-once guarded, so the plan's
+            // actions never multiply threads, and the plan is
+            // idempotent — the account_status read path runs it again
+            // after a successful late reopen. The open and the
+            // backfill above are the plan's unconditional prefix; the
+            // plan decides only the source-dependent actions.
+            account::run_startup_plan(app.handle());
 
             // MLX server lifecycle: acquire the shared SwiftLM sidecar through
             // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an
@@ -262,6 +330,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit,
+            relaunch_app,
+            account::account_status,
+            account::account_choose_apple_mail,
+            account::account_import_mbox,
+            account::account_clear,
+            account::account_check_access,
             ask::ask,
             ask::ask_cancel,
             ask::greeting::ask_greeting,

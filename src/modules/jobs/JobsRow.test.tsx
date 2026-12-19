@@ -2,14 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import JobsRow, { DWELL_MS, selectVisibleJob } from "./JobsRow";
+import { formatCount } from "@/lib/format";
 import { jobsStatus } from "./fixtures";
 import { $jobs } from "./store";
 
-const fr = new Intl.NumberFormat("fr");
-
 // The jobs-label span has no role of its own (the dot's aria-label carries
-// the line) and fr-formatted numbers must stay byte-exact through U+202F,
-// so pin it through the generic-role query plus a class match.
+// the line) and en-US grouping must stay byte-exact through U+202F, so pin
+// it through the generic-role query plus a class match.
 function queryByClassName(className: string): HTMLElement | null {
   return (
     screen.queryAllByRole("generic").find(
@@ -54,7 +53,7 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    const line = `${fr.format(1789)} / ${fr.format(11806)} Message bodies`;
+    const line = `${formatCount(1789)} / ${formatCount(11806)} Message bodies`;
     expect(queryByClassName("jobs-label")?.textContent).toBe(line);
     const dot = screen.getByRole("status");
     expect(dot.getAttribute("data-state")).toBe("loading");
@@ -82,7 +81,7 @@ describe("JobsRow", () => {
     render(<JobsRow />);
 
     expect(queryByClassName("jobs-label")?.textContent).toBe(
-      `${fr.format(1789)} / ${fr.format(11806)} Message bodies`,
+      `${formatCount(1789)} / ${formatCount(11806)} Message bodies`,
     );
     expect(screen.queryByText(/Mail mirror/)).toBeNull();
   });
@@ -108,7 +107,7 @@ describe("JobsRow", () => {
     render(<JobsRow />);
 
     expect(queryByClassName("jobs-label")?.textContent).toBe(
-      `${fr.format(10)} / ${fr.format(500)} Mail mirror`,
+      `${formatCount(10)} / ${formatCount(500)} Mail mirror`,
     );
     expect(screen.queryByText(/Message bodies/)).toBeNull();
   });
@@ -184,7 +183,7 @@ describe("JobsRow", () => {
     render(<JobsRow />);
 
     expect(
-      screen.getByText(`${fr.format(7)} / ${fr.format(7)} Mail mirror`),
+      screen.getByText(`${formatCount(7)} / ${formatCount(7)} Mail mirror`),
     ).toBeDefined();
 
     act(() => {
@@ -447,7 +446,7 @@ describe("fetching_model", () => {
     render(<JobsRow />);
 
     expect(
-      screen.getByText(`${fr.format(1)} / ${fr.format(2)} Message bodies`),
+      screen.getByText(`${formatCount(1)} / ${formatCount(2)} Message bodies`),
     ).toBeDefined();
     expect(screen.queryByText(/Semantic index/)).toBeNull();
   });

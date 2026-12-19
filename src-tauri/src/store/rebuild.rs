@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            28
+            29
         );
         assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
@@ -649,7 +649,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 28);
+        assert_eq!(store.status().schema_version, 29);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -675,7 +675,7 @@ mod tests {
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                28
+                29
             );
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);

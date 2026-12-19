@@ -1,6 +1,7 @@
 import "./JobsRow.css";
 import { useStore } from "@nanostores/react";
 import { useEffect, useState } from "react";
+import { formatCount } from "@/lib/format";
 import { JOB_LABELS } from "./labels";
 import { $jobs, type JobProgress, type JobsStatus } from "./store";
 
@@ -11,8 +12,6 @@ function dotState(phase: JobProgress["phase"]): "loading" | "ready" | "failed" {
   if (phase === "error") return "failed";
   return "loading";
 }
-
-const frNumbers = new Intl.NumberFormat("fr");
 
 export function selectVisibleJob(
   status: JobsStatus,
@@ -66,10 +65,10 @@ function jobLine(job: JobProgress): string {
   const label = JOB_LABELS[job.id];
   if (job.phase === "fetching_model") {
     const percent = modelPercent(job);
-    return percent === null ? label : `${label} ${frNumbers.format(percent)}%`;
+    return percent === null ? label : `${label} ${formatCount(percent)}%`;
   }
   if (job.phase === "running" && job.total > 0) {
-    return `${frNumbers.format(job.processed)} / ${frNumbers.format(job.total)} ${label}`;
+    return `${formatCount(job.processed)} / ${formatCount(job.total)} ${label}`;
   }
   if (job.phase === "done") return `${label} done`;
   if (job.phase === "error") return job.message ?? `${label} error`;

@@ -2,7 +2,9 @@
 //! (live, read-only, WAL-concurrent) and exposes aggregate counts to
 //! the frontend. Feature-gated behind Full Disk Access via a
 //! consent-flag file: `ingest_start` writes it once; later launches
-//! auto-start quietly from it.
+//! auto-start quietly from it. Nothing re-creates a missing flag —
+//! consent is a user decision, so an absent flag blocks reading until
+//! the user grants it again through the app's own consent ask.
 //!
 //! PRIVACY: the emitted status never carries message-derived PII —
 //! phases, a static detail string, and aggregate counts only.
@@ -13,7 +15,7 @@
 //! - `poll`: the 2s poll loop — access re-probe, change detection, sync.
 //! - `fixture`: the synthetic test database (test builds only).
 
-mod access;
+pub(crate) mod access;
 pub(crate) mod emlx_path;
 pub(crate) mod envelope;
 #[cfg(test)]
@@ -23,6 +25,7 @@ mod poll;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -129,6 +132,13 @@ impl IngestServer {
     fn snapshot(&self) -> IngestStatus {
         status_of(&self.0.lock().unwrap())
     }
+
+    /// The ingest phase for cross-module reads (startup surfacing
+    /// assertions in tests).
+    #[cfg(test)]
+    pub(crate) fn phase(&self) -> IngestPhase {
+        self.0.lock().unwrap().phase
+    }
 }
 
 /// Build the frontend snapshot from a held lock, so emits serialize
@@ -146,7 +156,7 @@ fn status_of(g: &IngestInner) -> IngestStatus {
 /// `line`, emit the snapshot. `line` is a static template —
 /// interpolated values are counts or error codes, never message
 /// content.
-fn set_phase(app: &AppHandle, phase: IngestPhase, detail: &str, line: &str) {
+fn set_phase<R: tauri::Runtime>(app: &AppHandle<R>, phase: IngestPhase, detail: &str, line: &str) {
     if let Some(s) = app.try_state::<IngestServer>() {
         let mut g = s.0.lock().unwrap();
         if g.phase == phase && g.detail == detail {
@@ -159,18 +169,45 @@ fn set_phase(app: &AppHandle, phase: IngestPhase, detail: &str, line: &str) {
     }
 }
 
-fn phase_now(app: &AppHandle) -> IngestPhase {
+fn phase_now<R: tauri::Runtime>(app: &AppHandle<R>) -> IngestPhase {
     app.try_state::<IngestServer>()
         .map(|s| s.0.lock().unwrap().phase)
         .unwrap_or(IngestPhase::Off)
 }
 
+/// The account-clear reset: fold the phase back to Off with cleared
+/// stats (change-only) and emit the snapshot under the lock, so a
+/// source swap never sees the previous account's phase or counts.
+pub(crate) fn reset_state<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<IngestServer>() else {
+        return;
+    };
+    let mut g = state.0.lock().unwrap();
+    if g.phase == IngestPhase::Off && g.detail.is_empty() && g.stats == IngestStats::default() {
+        return;
+    }
+    g.phase = IngestPhase::Off;
+    g.detail.clear();
+    g.stats = IngestStats::default();
+    eprintln!("[anymatter:ingest] state reset");
+    let _ = app.emit(INGEST_EVENT, status_of(&g));
+}
+
 /// Fold one access probe into the phase state (change-only) — shared
 /// by the start path and the poll loop so transitions log/emit from a
-/// single place.
-fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
+/// single place. A granted probe also opens the store: the grant can
+/// arrive through any later poll tick, long after the start path's
+/// probe saw Denied — the store open can never be tied to the start
+/// moment alone. Generic over the runtime so the behavior pin drives
+/// it through the mock-runtime test app.
+fn apply_access_probe<R: tauri::Runtime>(app: &AppHandle<R>, probe: &AccessProbe) {
     match probe {
-        AccessProbe::Granted(_) => set_phase(app, IngestPhase::Reading, "", "reading started"),
+        AccessProbe::Granted(_) => {
+            if crate::store::ensure_enabled(app).is_err() {
+                eprintln!("[anymatter:store] open failed");
+            }
+            set_phase(app, IngestPhase::Reading, "", "reading started");
+        }
         AccessProbe::Denied => {
             if phase_now(app) == IngestPhase::Reading {
                 set_phase(
@@ -199,24 +236,46 @@ fn apply_access_probe(app: &AppHandle, probe: &AccessProbe) {
 
 /// Shared start path. `allow_prompt` only affects one log line — Full
 /// Disk Access has no programmatic prompt; the main window's Open
-/// Settings action is the path.
+/// Settings action is the path. The probe folds into the phase state
+/// (a Granted probe opens the store there); the loops are guarded
+/// spawns, so repeat calls never multiply threads.
 fn start_internal(app: &AppHandle, allow_prompt: bool) {
     eprintln!("[anymatter:ingest] start requested");
     let probe = access::probe();
     if allow_prompt && matches!(probe, AccessProbe::Denied) {
         eprintln!("[anymatter:ingest] grant Full Disk Access manually in System Settings");
     }
-    let granted = matches!(probe, AccessProbe::Granted(_));
     apply_access_probe(app, &probe);
-    // The store is best-effort: a failed open never blocks ingestion.
-    if granted && crate::store::ensure_enabled(app).is_err() {
-        eprintln!("[anymatter:store] open failed");
+    spawn_apple_loops(app.clone());
+    spawn_kb_loops(app.clone());
+}
+
+/// Process-lifetime spawn guards: the loops gate on the active source
+/// every tick, so they are spawned once and their work is decided by
+/// the registry — an Apple start and an mbox import share them.
+static APPLE_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
+static KB_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
+
+/// The Apple-mirror pair: the Envelope Index poll loop and the .emlx
+/// body backfill. They only work while the active source is apple.
+pub(crate) fn spawn_apple_loops(app: AppHandle) {
+    if APPLE_LOOPS_SPAWNED.swap(true, Ordering::SeqCst) {
+        return;
     }
     poll::spawn(app.clone());
-    spawn_body_backfill(app.clone());
+    spawn_body_backfill(app);
+}
+
+/// The knowledge-base sweeps: extraction, filing, embedding. They run
+/// while ANY source is active — an mbox account is indexed without
+/// Apple Mail consent.
+pub(crate) fn spawn_kb_loops(app: AppHandle) {
+    if KB_LOOPS_SPAWNED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     spawn_extraction_backfill(app.clone());
     spawn_filing_backfill(app.clone());
-    spawn_embedding_backfill(app.clone());
+    spawn_embedding_backfill(app);
 }
 
 /// Body backfill loop: every tick re-probes access like the poll loop,
@@ -226,6 +285,9 @@ fn start_internal(app: &AppHandle, allow_prompt: bool) {
 fn spawn_body_backfill(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(BODY_BACKFILL_INTERVAL);
+        if !crate::account::apple_mirror_allowed(&app) {
+            continue;
+        }
         let AccessProbe::Granted(path) = access::probe() else {
             continue;
         };
@@ -290,6 +352,9 @@ fn spawn_extraction_backfill(app: AppHandle) {
         let mut typed_book_ensured = false;
         loop {
             thread::sleep(EXTRACTION_BACKFILL_INTERVAL);
+            if !crate::account::source_active(&app) {
+                continue;
+            }
             let Some(store) = app.try_state::<Store>() else {
                 continue;
             };
@@ -478,11 +543,8 @@ fn handle_extraction_tick(
     }
 }
 
-// clippy's is_multiple_of is absent from this toolchain's std — the
-// remap stays.
-#[allow(clippy::manual_is_multiple_of)]
 fn telemetry_due(outcomes: u64) -> bool {
-    outcomes % EXTRACTION_TELEMETRY_EVERY == 0
+    outcomes.is_multiple_of(EXTRACTION_TELEMETRY_EVERY)
 }
 
 /// Extraction-backfill slot feed, run after each tick: counts come
@@ -516,6 +578,9 @@ fn spawn_filing_backfill(app: AppHandle) {
     let ask_door = FrontDoor::from_env();
     thread::spawn(move || loop {
         thread::sleep(FILING_BACKFILL_INTERVAL);
+        if !crate::account::source_active(&app) {
+            continue;
+        }
         let Some(store) = app.try_state::<Store>() else {
             continue;
         };
@@ -599,12 +664,9 @@ fn spawn_embedding_backfill(app: AppHandle) {
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .as_deref()
-        .map(crate::embeddings::models_home);
+    let cache_root: Option<PathBuf> = Some(crate::embeddings::models_home(
+        &crate::paths::data_dir(&app),
+    ));
     thread::spawn(move || {
         let mut embedder = match crate::embeddings::model_resolution(
             resource_root.as_deref(),
@@ -650,6 +712,9 @@ fn spawn_embedding_backfill(app: AppHandle) {
         use crate::store::embedding_sync::EmbeddingTick;
         loop {
             thread::sleep(EMBEDDING_BACKFILL_INTERVAL);
+            if !crate::account::source_active(&app) {
+                continue;
+            }
             let Some(store) = app.try_state::<Store>() else {
                 continue;
             };
@@ -862,27 +927,97 @@ pub fn ingest_status(state: tauri::State<'_, IngestServer>) -> IngestStatus {
     state.snapshot()
 }
 
-/// The gate: start ingestion (idempotent) and persist the user's consent.
+/// The single owner of the consent-flag filename: every reader and
+/// writer of the Apple Mail consent flag derives its path here.
+pub(crate) fn consent_flag_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ingest.enabled")
+}
+
+/// The gate: start ingestion (idempotent) and persist the user's
+/// consent. Consent is a user decision, so it is only writable from
+/// the app's own window surfaces.
 #[tauri::command]
-pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
-    {
-        let mut g = state.0.lock().unwrap();
-        if g.started {
-            return;
-        }
-        g.started = true;
+pub fn ingest_start(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, IngestServer>,
+) -> Result<(), String> {
+    if !crate::store::reset_allowed_from(window.label()) {
+        eprintln!("[anymatter:ingest] start rejected: not allowed from this window");
+        return Err(crate::account::ERR_ACTION_NOT_ALLOWED.to_string());
     }
-    // Persist consent OUTSIDE the state lock (disk IO must not block the
-    // poll loop) and user-private (0600).
-    let flag = state.0.lock().unwrap().flag_path.clone();
-    let _ = std::fs::OpenOptions::new()
+    if state.0.lock().unwrap().started {
+        return Ok(());
+    }
+    start_with_consent(&app);
+    Ok(())
+}
+
+/// The consent flag's one writer: user-private (0600), written in one
+/// call so `start_with_consent` cannot drift.
+fn write_consent_flag(flag: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(&flag)
-        .and_then(|mut f| f.write_all(b"1"));
-    start_internal(&app, true);
+        .open(flag)
+        .and_then(|mut file| file.write_all(b"1"))
+}
+
+/// The account flow's Apple-Mail start: persist consent (Apple-Mail-only —
+/// never written for an mbox source), then run the shared start path.
+pub(crate) fn start_with_consent(app: &AppHandle) {
+    let flag = {
+        let Some(state) = app.try_state::<IngestServer>() else {
+            return;
+        };
+        let mut g = state.0.lock().unwrap();
+        g.started = true;
+        g.flag_path.clone()
+    };
+    // Persist consent OUTSIDE the state lock (disk IO must not block
+    // the poll loop).
+    let _ = write_consent_flag(&flag);
+    start_internal(app, true);
+}
+
+/// The consent-required surface: an active Apple Mail account whose
+/// consent flag is gone never reads, and nothing re-creates the flag.
+/// The ingest state folds to Off (change-only), so the frontend shows
+/// its consent ask — the "Read Apple Mail" button, whose press is the
+/// only writer of the flag — and one explicit stderr line names the
+/// block.
+pub(crate) fn surface_consent_required<R: tauri::Runtime>(app: &AppHandle<R>) {
+    eprintln!(
+        "[anymatter:ingest] consent flag missing — Apple Mail reading blocked until the user grants it again"
+    );
+    reset_state(app);
+}
+
+/// The account-clear path: drop the started marker and delete the
+/// consent flag file so a later launch never auto-starts.
+pub(crate) fn forget_consent(app: &AppHandle) {
+    let Some(state) = app.try_state::<IngestServer>() else {
+        return;
+    };
+    let flag = {
+        let mut g = state.0.lock().unwrap();
+        g.started = false;
+        g.flag_path.clone()
+    };
+    match std::fs::remove_file(&flag) {
+        Ok(()) => eprintln!("[anymatter:ingest] consent flag removed"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("[anymatter:ingest] consent flag removal failed ({e})"),
+    }
+}
+
+/// Whether the persisted Apple Mail consent flag exists on disk.
+pub(crate) fn consent_flag_present<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<IngestServer>()
+        .map(|state| state.0.lock().unwrap().flag_path.exists())
+        .unwrap_or(false)
 }
 
 /// Launch-time auto-start when the persisted consent flag exists. Never
@@ -925,6 +1060,64 @@ pub fn open_full_disk_access_settings() -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::store::testutil::{crafted, llm_ok, ready_row};
+
+    /// The consent flag has one filename owner; every consumer must
+    /// derive the path through `consent_flag_path`.
+    #[test]
+    fn consent_flag_path_is_the_single_derivation() {
+        let dir = crate::store::testutil::scratch("consent-flag-owner");
+        let flag = consent_flag_path(&dir);
+        std::fs::write(&flag, b"1").unwrap();
+        assert!(flag.exists(), "the flag lives at <data_dir>/ingest.enabled");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The consent-required surface never writes the flag: folding
+    /// the state to Off (the frontend's consent ask) is all it does.
+    /// The startup plan side is pinned in account::startup's tests.
+    #[test]
+    fn surface_consent_required_never_creates_the_flag() {
+        let app = tauri::test::mock_app();
+        let dir = crate::account::test_support::ScratchGuard::new("consent-required-surface");
+        app.manage(IngestServer::new(consent_flag_path(dir.path())));
+        surface_consent_required(app.handle());
+        assert!(
+            !consent_flag_path(dir.path()).exists(),
+            "a missing consent flag is never re-created"
+        );
+    }
+
+    /// The consent-required surface folds the phase to Off and emits
+    /// the snapshot, so a mid-session flag loss cannot leave a
+    /// stale Reading phase behind.
+    #[test]
+    fn surface_consent_required_folds_the_phase_off_and_emits() {
+        use std::sync::{Arc, Mutex};
+
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let dir = crate::account::test_support::ScratchGuard::new("consent-required-phase");
+        app.manage(IngestServer::new(consent_flag_path(dir.path())));
+        {
+            let state = app.state::<IngestServer>();
+            let mut g = state.0.lock().unwrap();
+            g.phase = IngestPhase::Reading;
+        }
+        let payloads: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&payloads);
+        app.listen(INGEST_EVENT, move |event| {
+            sink.lock().unwrap().push(event.payload().to_string());
+        });
+        surface_consent_required(app.handle());
+        assert_eq!(
+            app.state::<IngestServer>().snapshot().phase,
+            IngestPhase::Off,
+            "reading folds off when consent is missing"
+        );
+        let events = payloads.lock().unwrap();
+        assert_eq!(events.len(), 1, "one status event was emitted");
+    }
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
@@ -1264,5 +1457,95 @@ mod tests {
         assert!(extraction_paused(false, false, true));
         assert!(extraction_paused(true, true, true));
         assert!(extraction_paused(true, false, false));
+    }
+
+    /// Regression pin for the mid-session Full Disk Access recovery:
+    /// a Granted probe opens the store, whatever the start-time probe
+    /// saw — the grant arrives through a poll tick long after start.
+    #[test]
+    fn granted_probe_opens_the_store() {
+        let app = tauri::test::mock_app();
+        let dir = crate::store::testutil::scratch("granted-probe-opens-store");
+        assert!(
+            app.manage(Store::new(dir.join("anymatter.db"))),
+            "manage the store once"
+        );
+        apply_access_probe(
+            app.handle(),
+            &AccessProbe::Granted(std::path::PathBuf::from(
+                "/tmp/mail/V10/MailData/Envelope Index",
+            )),
+        );
+        let store = app.state::<Store>();
+        assert!(
+            store
+                .with_conn(|conn| conn
+                    .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0)))
+                .is_some(),
+            "a granted probe opens the store"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Regression pin for the source swap: the state a previous
+    /// account leaves behind folds back to Off with cleared stats, the
+    /// status event carries the reset snapshot, and a second reset
+    /// emits nothing (change-only).
+    #[test]
+    fn clear_reset_folds_the_phase_off_and_emits_the_status() {
+        use std::sync::{Arc, Mutex};
+
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let dir = crate::store::testutil::scratch("ingest-clear-reset");
+        app.manage(IngestServer::new(consent_flag_path(&dir)));
+        {
+            let state = app.state::<IngestServer>();
+            let mut g = state.0.lock().unwrap();
+            g.phase = IngestPhase::Reading;
+            g.stats.message_count = 42;
+        }
+        let payloads: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&payloads);
+        app.listen(INGEST_EVENT, move |event| {
+            sink.lock().unwrap().push(event.payload().to_string());
+        });
+
+        reset_state(app.handle());
+        assert_eq!(
+            app.state::<IngestServer>().0.lock().unwrap().phase,
+            IngestPhase::Off
+        );
+        {
+            let state = app.state::<IngestServer>();
+            let g = state.0.lock().unwrap();
+            assert_eq!(
+                g.stats,
+                IngestStats::default(),
+                "stats clear with the phase"
+            );
+        }
+        let events = payloads.lock().unwrap();
+        assert_eq!(events.len(), 1, "one status event was emitted");
+        assert!(
+            events[0].contains(r#""phase":"off""#),
+            "the event carries the reset phase: {}",
+            events[0]
+        );
+        assert!(
+            events[0].contains(r#""messageCount":0"#),
+            "the event carries cleared stats: {}",
+            events[0]
+        );
+        drop(events);
+
+        reset_state(app.handle());
+        assert_eq!(
+            payloads.lock().unwrap().len(),
+            1,
+            "an already-fresh state emits nothing"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

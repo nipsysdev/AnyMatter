@@ -51,9 +51,17 @@ serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 ureq = { version = "2", features = ["json"] }
+tauri-plugin-dialog = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+# The mock runtime drives AppHandle-dependent tests: the phase-fold
+# helpers (set_phase, apply_access_probe) and the account-clear reset
+# are runtime-generic and pinned through it. The loop spawn paths stay
+# concrete (Wry) and are not covered by it.
+tauri = { version = "2", features = ["test"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
