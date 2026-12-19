@@ -288,6 +288,7 @@ pub fn run() {
                     account::StartupAction::SpawnKbLoops => {
                         ingest::spawn_kb_loops(app.handle().clone())
                     }
+                    account::StartupAction::RestoreConsent => ingest::restore_consent(app.handle()),
                     account::StartupAction::RunAppleAutostart => {
                         ingest::autostart(app.handle().clone())
                     }

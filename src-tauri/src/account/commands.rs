@@ -10,7 +10,7 @@ use super::errors::{
 use super::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use super::registry::{
     active_source, active_source_row_id, delete_source_row, insert_active, message_count,
-    AccountSource, ActiveSource, ActiveSourceRow, SourceKind,
+    AccountSource, ActiveSource, ActiveSourceRow, SourceKind, APPLE_MAIL_LABEL,
 };
 use crate::ingest::{IngestPhase, IngestServer};
 use crate::store::Store;
@@ -121,10 +121,26 @@ fn access_status() -> AccessStatus {
 }
 
 fn ensure_open_or_log(store: &Store) -> Result<(), &'static str> {
-    store.ensure_open(crate::store::now_unix_ms()).map_err(|e| {
-        eprintln!("[anymatter:account] store open failed: {e}");
+    store.ensure_open(crate::store::now_unix_ms()).map_err(|_| {
+        eprintln!("[anymatter:account] store open failed");
         ERR_STORE_UNAVAILABLE
     })
+}
+
+/// The shared command prologue, one deliberate order: state first,
+/// then the one-account guard against the registry as it reads, the
+/// disk open last — a rejected command never touches the store files.
+fn open_guarded_store<'a>(
+    app: &'a AppHandle,
+    wanted: SourceKind,
+) -> Result<tauri::State<'a, Store>, String> {
+    let store = app
+        .try_state::<Store>()
+        .ok_or(ERR_STORE_UNAVAILABLE)
+        .map_err(|code| code.to_string())?;
+    source_guard(active_source(&store).as_ref(), wanted).map_err(|code| code.to_string())?;
+    ensure_open_or_log(&store).map_err(|code| code.to_string())?;
+    Ok(store)
 }
 
 #[tauri::command]
@@ -146,66 +162,55 @@ pub async fn account_check_access() -> Result<AccessStatus, String> {
         .map_err(|e| format!("[anymatter:account] access probe task failed: {e}"))
 }
 
-#[tauri::command]
-pub async fn account_choose_apple_mail(app: AppHandle) -> Result<AccountStatus, String> {
-    let store = app
-        .try_state::<Store>()
-        .ok_or(ERR_STORE_UNAVAILABLE)
-        .map_err(|code| code.to_string())?;
-    let label = "Apple Mail";
-    source_guard(active_source(&store).as_ref(), SourceKind::Apple)
-        .map_err(|code| code.to_string())?;
-    ensure_open_or_log(&store).map_err(|code| code.to_string())?;
+/// Blocking body of `account_choose_apple_mail`: registry reads, the
+/// consent-flag write, and the snapshot all touch disk.
+fn choose_apple_mail_body(app: &AppHandle) -> Result<AccountStatus, String> {
+    let store = open_guarded_store(app, SourceKind::Apple)?;
     if active_source(&store).is_none() {
-        insert_active(&store, SourceKind::Apple, label).map_err(|code| code.to_string())?;
+        insert_active(&store, SourceKind::Apple, APPLE_MAIL_LABEL)
+            .map_err(|code| code.to_string())?;
     }
-    crate::ingest::start_with_consent(&app);
+    crate::ingest::start_with_consent(app);
     eprintln!("[anymatter:account] source active (kind=apple)");
-    Ok(account_status_snapshot(&app))
+    Ok(account_status_snapshot(app))
 }
 
 #[tauri::command]
-pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<AccountStatus, String> {
-    let (import_path, stem) = resolve_mbox_source(&path).map_err(|code| code.to_string())?;
-    let store = app
-        .try_state::<Store>()
-        .ok_or(ERR_STORE_UNAVAILABLE)
-        .map_err(|code| code.to_string())?;
-    source_guard(active_source(&store).as_ref(), SourceKind::Mbox)
-        .map_err(|code| code.to_string())?;
-    ensure_open_or_log(&store).map_err(|code| code.to_string())?;
+pub async fn account_choose_apple_mail(app: AppHandle) -> Result<AccountStatus, String> {
+    // Blocking body: the async runtime worker must not stall on the
+    // store and flag IO inside it.
+    tauri::async_runtime::spawn_blocking(move || choose_apple_mail_body(&app))
+        .await
+        .map_err(|error| format!("[anymatter:account] apple choose task failed: {error}"))
+        .and_then(|outcome| outcome)
+}
+
+/// Blocking body of `account_import_mbox`: path resolution, registry
+/// writes, the import transaction, and the rollback all touch disk.
+fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
+    let (import_path, stem) = resolve_mbox_source(path).map_err(|code| code.to_string())?;
+    let store = open_guarded_store(app, SourceKind::Mbox)?;
     let created: ActiveSourceRow =
         insert_active(&store, SourceKind::Mbox, &stem).map_err(|code| code.to_string())?;
 
-    let import_app = app.clone();
     let expected_row_id = created.id;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let store = import_app.state::<Store>();
-        let mut source_still_current = || active_source_row_id(&store) == Some(expected_row_id);
-        crate::import::import_mbox_with_progress(
-            &store,
-            &import_path,
-            crate::import::MailboxKind::Archive,
-            &mut |done, total| {
-                if progress_emit_due(done, total) {
-                    let _ =
-                        import_app.emit(ACCOUNT_EVENT, AccountProgress::Importing { done, total });
-                }
-            },
-            &mut source_still_current,
-        )
-    })
-    .await
-    .map_err(|e| {
-        eprintln!("[anymatter:account] import task failed: {e}");
-        ERR_IMPORT_FAILED.to_string()
-    })?;
+    let result = crate::import::import_mbox_with_progress(
+        &store,
+        &import_path,
+        crate::import::MailboxKind::Archive,
+        &mut |done, total| {
+            if progress_emit_due(done, total) {
+                let _ = app.emit(ACCOUNT_EVENT, AccountProgress::Importing { done, total });
+            }
+        },
+        &mut || active_source_row_id(&store) == Some(expected_row_id),
+    );
 
     match result {
         Ok(_) => {
             crate::ingest::spawn_kb_loops(app.clone());
             eprintln!("[anymatter:account] source active (kind=mbox)");
-            Ok(account_status_snapshot(&app))
+            Ok(account_status_snapshot(app))
         }
         Err(error) => {
             let code = import_error_code(&error);
@@ -218,6 +223,19 @@ pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<Account
             }
         }
     }
+}
+
+#[tauri::command]
+pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<AccountStatus, String> {
+    // Blocking body: the async runtime worker must not stall on the
+    // parse and the single write transaction inside it.
+    tauri::async_runtime::spawn_blocking(move || import_body(&app, &path))
+        .await
+        .map_err(|error| {
+            eprintln!("[anymatter:account] import task failed: {error}");
+            ERR_IMPORT_FAILED.to_string()
+        })
+        .and_then(|outcome| outcome)
 }
 
 /// Reset-first clear: the full store reset runs before anything is
@@ -236,6 +254,21 @@ fn reset_store_then_forget_consent(
     Ok(())
 }
 
+/// Blocking body of `account_clear`: the reset deletes database
+/// files, the consent-flag removal and the snapshot touch disk.
+fn clear_body(app: &AppHandle) -> Result<AccountStatus, String> {
+    let store = app.state::<Store>();
+    let mut forget = || crate::ingest::forget_consent(app);
+    reset_store_then_forget_consent(&store, &mut forget).map_err(|code| code.to_string())?;
+    crate::jobs::reset(app);
+    // The ingest phase and stats describe the wiped account; the jobs
+    // reset event is followed by the ingest reset event, so the
+    // frontend never reconciles the new source against stale progress.
+    crate::ingest::reset_state(app);
+    eprintln!("[anymatter:account] source cleared");
+    Ok(account_status_snapshot(app))
+}
+
 /// Replace-by-wipe support: stop everything, run the full reset (the
 /// registry lives in the db, so it clears with the rest), drop the
 /// consent flag only once the reset succeeded, leave no active
@@ -249,19 +282,12 @@ pub async fn account_clear(
     if !crate::store::reset_allowed_from(window.label()) {
         return Err("account clear is not allowed from this window".to_string());
     }
-    let store = app
-        .try_state::<Store>()
-        .ok_or(ERR_STORE_UNAVAILABLE)
-        .map_err(|code| code.to_string())?;
-    let mut forget = || crate::ingest::forget_consent(&app);
-    reset_store_then_forget_consent(&store, &mut forget).map_err(|code| code.to_string())?;
-    crate::jobs::reset(&app);
-    // The ingest phase and stats describe the wiped account; the jobs
-    // reset emits first, then the ingest reset, so the frontend never
-    // reconciles the new source against stale progress.
-    crate::ingest::reset_state(&app);
-    eprintln!("[anymatter:account] source cleared");
-    Ok(account_status_snapshot(&app))
+    // The destructive body hops to the blocking pool; the window-label
+    // guard has already run inline.
+    tauri::async_runtime::spawn_blocking(move || clear_body(&app))
+        .await
+        .map_err(|error| format!("[anymatter:account] clear task failed: {error}"))
+        .and_then(|outcome| outcome)
 }
 
 #[cfg(test)]

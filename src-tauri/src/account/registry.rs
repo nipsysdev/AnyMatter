@@ -50,6 +50,8 @@ pub struct AccountSource {
     pub label: String,
 }
 
+pub(crate) const APPLE_MAIL_LABEL: &str = "Apple Mail";
+
 pub(crate) fn active_source(store: &Store) -> Option<ActiveSource> {
     use rusqlite::OptionalExtension;
     store

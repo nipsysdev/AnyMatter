@@ -940,6 +940,18 @@ pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
     start_with_consent(&app);
 }
 
+/// The consent flag's one writer: user-private (0600), written in one
+/// call so `start_with_consent` and `restore_consent` cannot drift.
+fn write_consent_flag(flag: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(flag)
+        .and_then(|mut file| file.write_all(b"1"))
+}
+
 /// The account flow's Apple-Mail start: persist consent (Apple-Mail-only —
 /// never written for an mbox source), then run the shared start path.
 pub(crate) fn start_with_consent(app: &AppHandle) {
@@ -951,16 +963,35 @@ pub(crate) fn start_with_consent(app: &AppHandle) {
         g.started = true;
         g.flag_path.clone()
     };
-    // Persist consent OUTSIDE the state lock (disk IO must not block the
-    // poll loop) and user-private (0600).
-    let _ = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&flag)
-        .and_then(|mut f| f.write_all(b"1"));
+    // Persist consent OUTSIDE the state lock (disk IO must not block
+    // the poll loop).
+    let _ = write_consent_flag(&flag);
     start_internal(app, true);
+}
+
+/// Startup consent restoration: an active apple registry row is the
+/// user's recorded choice, so a missing consent flag (a crash between
+/// the row insert and the flag write, or a hand-deleted flag) is
+/// re-created through the same writer as a manual start; the Apple
+/// Mail autostart then runs on the restored flag.
+pub(crate) fn restore_consent<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let Some(flag) = app
+        .try_state::<IngestServer>()
+        .map(|state| state.0.lock().unwrap().flag_path.clone())
+    else {
+        return;
+    };
+    match write_consent_flag(&flag) {
+        Ok(()) => {
+            eprintln!("[anymatter:ingest] consent flag restored from the active apple source")
+        }
+        Err(error) => {
+            eprintln!(
+                "[anymatter:ingest] consent flag restore failed ({})",
+                error.kind()
+            );
+        }
+    }
 }
 
 /// The account-clear path: drop the started marker and delete the
@@ -1037,6 +1068,23 @@ mod tests {
         let flag = consent_flag_path(&dir);
         std::fs::write(&flag, b"1").unwrap();
         assert!(flag.exists(), "the flag lives at <data_dir>/ingest.enabled");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The startup restoration re-creates a lost flag through the same
+    /// writer as a manual start, user-private.
+    #[test]
+    fn restore_consent_recreates_a_lost_flag_user_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let app = tauri::test::mock_app();
+        let dir = crate::store::testutil::scratch("restore-consent");
+        app.manage(IngestServer::new(consent_flag_path(&dir)));
+        restore_consent(app.handle());
+        let flag = consent_flag_path(&dir);
+        assert!(flag.exists(), "the flag is re-created");
+        let mode = std::fs::metadata(&flag).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the restored flag is user-private");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

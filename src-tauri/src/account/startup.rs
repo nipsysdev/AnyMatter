@@ -11,6 +11,10 @@ use super::registry::SourceKind;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum StartupAction {
     SpawnKbLoops,
+    /// Re-create the consent flag for an active apple row that lost
+    /// it (crash between the row insert and the flag write, or a
+    /// hand-deleted flag): the row is the user's recorded choice.
+    RestoreConsent,
     RunAppleAutostart,
 }
 
@@ -18,6 +22,12 @@ pub(crate) fn startup_plan(active: Option<SourceKind>, consent_flag: bool) -> Ve
     match active {
         Some(SourceKind::Mbox) => vec![StartupAction::SpawnKbLoops],
         Some(SourceKind::Apple) if consent_flag => vec![StartupAction::RunAppleAutostart],
+        Some(SourceKind::Apple) => {
+            vec![
+                StartupAction::RestoreConsent,
+                StartupAction::RunAppleAutostart,
+            ]
+        }
         _ => Vec::new(),
     }
 }
@@ -51,7 +61,22 @@ mod tests {
             startup_plan(Some(SourceKind::Apple), true),
             vec![StartupAction::RunAppleAutostart]
         );
-        assert_eq!(startup_plan(Some(SourceKind::Apple), false), Vec::new());
+    }
+
+    /// An active apple row IS the recorded choice: the crash window
+    /// between the registry insert and the consent-flag write (or a
+    /// hand-deleted flag) must not leave the app looking alive while
+    /// it never mirrors or indexes — the plan restores consent first,
+    /// then runs the Apple Mail autostart on the restored flag.
+    #[test]
+    fn apple_row_without_flag_restores_consent_and_autostarts() {
+        assert_eq!(
+            startup_plan(Some(SourceKind::Apple), false),
+            vec![
+                StartupAction::RestoreConsent,
+                StartupAction::RunAppleAutostart
+            ]
+        );
     }
 
     #[test]
