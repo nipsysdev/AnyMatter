@@ -7,8 +7,8 @@ import {
   $accountDialog,
   $accountStatusFailed,
   initAccount,
+  STATUS_RETRY_DELAYS_MS,
 } from "../account/store";
-import { STATUS_RETRY_DELAYS_MS } from "../account/store";
 import { appleAccount, noSourceAccount } from "../account/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";

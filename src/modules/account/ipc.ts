@@ -51,6 +51,7 @@ export const ACCOUNT_ERROR_CODES = [
   "import_store",
   "rollback_failed",
   "clear_not_allowed",
+  "action_not_allowed",
 ] as const;
 
 export type AccountErrorCode = (typeof ACCOUNT_ERROR_CODES)[number];

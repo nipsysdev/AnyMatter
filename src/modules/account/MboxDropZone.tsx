@@ -27,6 +27,15 @@ export default function MboxDropZone({
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const acceptInFlight = useRef(false);
 
+  // The reset keeps the guard tied to one accept: if the zone is ever
+  // kept mounted across an error recovery, a stuck guard would
+  // silently ignore every later drop.
+  useEffect(() => {
+    return () => {
+      acceptInFlight.current = false;
+    };
+  }, []);
+
   // The drag-drop event is webview-scoped: its position is physical
   // pixels relative to the webview's top-left corner (Tauri
   // DragDropEvent), while getBoundingClientRect is CSS pixels from the

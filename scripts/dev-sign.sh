@@ -98,6 +98,12 @@ EOF
   import_waited=0
   while kill -0 "$import_pid" 2>/dev/null; do
     if [ "$import_waited" -ge "$IMPORT_WAIT_SECONDS" ]; then
+      # Kill before the EXIT trap deletes the scratch dir: an orphaned
+      # import would keep owning the keychain prompt and could complete
+      # after this run already reported failure. While it waits on the
+      # unlock prompt nothing has entered the keychain, so the kill is
+      # lossless.
+      kill "$import_pid" 2>/dev/null || true
       echo "error: the keychain import did not finish within ${IMPORT_WAIT_SECONDS}s — a keychain prompt is waiting for you; approve it and rerun: deno task dev:sign" >&2
       exit 1
     fi

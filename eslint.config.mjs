@@ -6,24 +6,20 @@ import testingLibrary from 'eslint-plugin-testing-library';
 import globals from 'globals';
 
 export default [
+  // Vendored shadcn/ui registry source stays verbatim upstream; the
+  // global ignore exempts it from every rule set instead of patching
+  // the vendored files.
   {
     ignores: ['dist/', 'src-tauri/', 'node_modules/', 'anymatter_eval/', 'skills/', 'src/components/ui/**'],
   },
   js.configs.recommended,
-  // Vendored shadcn/ui registry source stays verbatim upstream; the
-  // opinionated house rule sets are scoped off it instead of patching
-  // the vendored files.
-  {
-    ...sonarjs.configs.recommended,
-    ignores: ['src/components/ui/**'],
-  },
+  sonarjs.configs.recommended,
   // The type-aware rule sets must stay scoped to src: their rules need
   // the parser project service below, which only covers the files in
   // tsconfig's include — applying them elsewhere is a hard error.
   ...tseslint.configs.strictTypeChecked.map((config) => ({
     ...config,
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/components/ui/**'],
   })),
   {
     files: ['src/**/*.{ts,tsx}'],

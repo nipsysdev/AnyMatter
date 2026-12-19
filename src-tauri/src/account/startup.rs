@@ -68,7 +68,7 @@ pub(crate) fn drive_startup_plan(
     }
 }
 
-/// The launch-time plan for THIS app state, executed for real. The
+/// The launch-time plan for this app state, executed for real. The
 /// spawn-once loop guards and the idempotent flag writes make repeat
 /// calls safe — the account_status read path runs it again after a
 /// successful late reopen, where a failed startup open read as "no

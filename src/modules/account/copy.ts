@@ -19,6 +19,9 @@ export const APPLE_INGEST_ERROR_TITLES: Record<FailedIngestPhase, string> = {
   unavailable: "Apple Mail isn't available right now. Try again.",
 };
 
+const WINDOW_ACTION_UNAVAILABLE =
+  "This action isn't available from this window.";
+
 export const ERROR_COPY: Record<AccountErrorCode, string> = {
   source_exists: "Another source is already active.",
   store_unavailable: "The local archive isn't available. Try again.",
@@ -36,7 +39,8 @@ export const ERROR_COPY: Record<AccountErrorCode, string> = {
   import_store: "Saving the import failed. Try again.",
   rollback_failed:
     "The import failed and its cleanup did not complete. Start over to wipe it.",
-  clear_not_allowed: "This action isn't available from this window.",
+  clear_not_allowed: WINDOW_ACTION_UNAVAILABLE,
+  action_not_allowed: WINDOW_ACTION_UNAVAILABLE,
 };
 
 export function progressFailureTitle(cause: ProgressFailureCause): string {

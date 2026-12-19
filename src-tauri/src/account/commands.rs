@@ -13,8 +13,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::errors::{
-    import_error_code, ERR_CLEAR_NOT_ALLOWED, ERR_IMPORT_FAILED, ERR_IMPORT_NOT_MBOX,
-    ERR_IMPORT_READ, ERR_SOURCE_EXISTS, ERR_STORE_RESET_FAILED, ERR_STORE_UNAVAILABLE,
+    import_error_code, ERR_ACTION_NOT_ALLOWED, ERR_CLEAR_NOT_ALLOWED, ERR_IMPORT_FAILED,
+    ERR_IMPORT_NOT_MBOX, ERR_IMPORT_READ, ERR_SOURCE_EXISTS, ERR_STORE_RESET_FAILED,
+    ERR_STORE_UNAVAILABLE,
 };
 use super::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use super::registry::{
@@ -57,7 +58,7 @@ fn source_guard(active: Option<&ActiveSource>, wanted: SourceKind) -> Result<(),
 /// advisory only). Accepts a regular `.mbox` file, or an Apple Mail
 /// export package — a folder named `*.mbox` holding the real mailbox
 /// file named `mbox` — resolved to that inner file. The registry label
-/// is the NAME WITH its `.mbox` extension, exactly what the dialog
+/// is the name with its `.mbox` extension, exactly what the dialog
 /// showed when the user chose it; the import's own url stem stays the
 /// extension-less id-space form. Everything else answers
 /// `import_not_mbox`; the raw path never crosses the command boundary.
@@ -208,7 +209,7 @@ pub async fn account_choose_apple_mail(
     // surfaces only, like the clear.
     if !crate::store::reset_allowed_from(window.label()) {
         eprintln!("[anymatter:account] apple choose rejected: not allowed from this window");
-        return Err("choosing a mail source is not allowed from this window".to_string());
+        return Err(ERR_ACTION_NOT_ALLOWED.to_string());
     }
     tauri::async_runtime::spawn_blocking(move || choose_apple_mail_body(&app))
         .await
@@ -219,8 +220,8 @@ pub async fn account_choose_apple_mail(
         .and_then(|outcome| outcome)
 }
 
-/// Tracking for the import's freshness gate, which runs before AND
-/// after the write transaction: a false answer AFTER a true one means
+/// Tracking for the import's freshness gate, which runs before and
+/// after the write transaction: a false answer after a true one means
 /// the transaction committed and was then superseded — the undo is
 /// the full wipe, not the row rollback.
 #[derive(Default)]
@@ -242,7 +243,7 @@ impl SourceGateState {
 
 /// Undo path for a superseded import whose write transaction
 /// committed into the store a wipe had already replaced: the user's
-/// clear asked for a wipe, so the undo performs the SAME full reset
+/// clear asked for a wipe, so the undo performs the same full reset
 /// the clear performs (store reset, then the jobs and ingest state).
 /// A registry-row-only rollback would leave the imported mail rows
 /// behind, and a later launch's backfill would resurrect the account
@@ -251,8 +252,10 @@ fn rollback_wiped_import(
     store: &Store,
     reset_side_effects: &mut dyn FnMut(),
 ) -> Result<(), &'static str> {
-    if let Err(error) = store.reset(crate::store::now_unix_ms()) {
-        eprintln!("[anymatter:account] superseded import reset failed: {error}");
+    if store.reset(crate::store::now_unix_ms()).is_err() {
+        // Store::reset's error text can embed the db path; the log
+        // carries the code only.
+        eprintln!("[anymatter:account] superseded import reset failed (code=store_reset_failed)");
         return Err(ERR_STORE_RESET_FAILED);
     }
     reset_side_effects();
@@ -327,8 +330,10 @@ fn reset_store_then_forget_consent(
     store: &Store,
     forget_consent: &mut dyn FnMut(),
 ) -> Result<(), &'static str> {
-    if let Err(error) = store.reset(crate::store::now_unix_ms()) {
-        eprintln!("[anymatter:account] store reset failed: {error}");
+    if store.reset(crate::store::now_unix_ms()).is_err() {
+        // Store::reset's error text can embed the db path; the log
+        // carries the code only.
+        eprintln!("[anymatter:account] store reset failed (code=store_reset_failed)");
         return Err(ERR_STORE_RESET_FAILED);
     }
     forget_consent();

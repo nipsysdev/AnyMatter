@@ -8,6 +8,7 @@ pub(crate) const ERR_SOURCE_STORE: &str = "source_store";
 pub(crate) const ERR_STORE_RESET_FAILED: &str = "store_reset_failed";
 pub(crate) const ERR_ROLLBACK_FAILED: &str = "rollback_failed";
 pub(crate) const ERR_CLEAR_NOT_ALLOWED: &str = "clear_not_allowed";
+pub(crate) const ERR_ACTION_NOT_ALLOWED: &str = "action_not_allowed";
 pub(crate) const ERR_IMPORT_FAILED: &str = "import_failed";
 pub(crate) const ERR_IMPORT_NOT_MBOX: &str = "import_not_mbox";
 pub(crate) const ERR_IMPORT_READ: &str = "import_read";
@@ -62,6 +63,7 @@ mod tests {
             ERR_STORE_RESET_FAILED,
             ERR_ROLLBACK_FAILED,
             ERR_CLEAR_NOT_ALLOWED,
+            ERR_ACTION_NOT_ALLOWED,
             ERR_IMPORT_FAILED,
             ERR_IMPORT_NOT_MBOX,
             ERR_IMPORT_READ,
@@ -87,6 +89,7 @@ mod tests {
             ERR_STORE_RESET_FAILED,
             ERR_ROLLBACK_FAILED,
             ERR_CLEAR_NOT_ALLOWED,
+            ERR_ACTION_NOT_ALLOWED,
             ERR_IMPORT_FAILED,
             ERR_IMPORT_NOT_MBOX,
             ERR_IMPORT_READ,

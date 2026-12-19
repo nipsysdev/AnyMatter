@@ -60,7 +60,7 @@ pub fn resolve_override_os(value: Option<&std::ffi::OsStr>) -> Result<Option<Pat
     resolve_override(Some(text))
 }
 
-/// The resolved data dir, resolved ONCE per process: the override when
+/// The resolved data dir, resolved once per process: the override when
 /// set and valid, otherwise Tauri's app_data_dir, falling back to
 /// `default_data_dir` under $HOME when app_data_dir is unavailable (a
 /// bare temp dir only when HOME is unset too). Every later call — and

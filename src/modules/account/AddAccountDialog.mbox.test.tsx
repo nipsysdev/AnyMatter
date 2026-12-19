@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import AddAccountDialog from "./AddAccountDialog";
 import { CONNECTED_SCREEN_MS } from "./useAddAccountFlow";
@@ -229,6 +229,46 @@ describe("drop zone guards", () => {
     ).toHaveLength(1);
     expect(screen.getByText("Importing Archive.mbox")).toBeDefined();
     expect(screen.queryByText("Importing Export.mbox")).toBeNull();
+  });
+
+  it("accepts a new drop after a failed import returns to the zone", async () => {
+    const log: InvokeLog[] = [];
+    let failImport = true;
+    mockCommands(
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => {
+            if (failImport) throw new Error("import_no_messages");
+            return accountStatusFixture("mbox");
+          },
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+
+    await act(async () => {
+      dropFile(["/Users/x/Empty.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("That file contains no messages.")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await flush();
+    stubDropZoneRect();
+
+    failImport = false;
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(
+      log.filter((call) => call.cmd === "account_import_mbox"),
+    ).toHaveLength(2);
+    expect(screen.getByText("Connected")).toBeDefined();
   });
 
   it("clears the previous rejection when a new drag enters the zone", async () => {

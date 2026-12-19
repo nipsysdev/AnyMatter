@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import AddAccountDialog from "./AddAccountDialog";
-import { ACCESS_POLL_INTERVAL_MS } from "./useAddAccountFlow";
+import { ACCESS_POLL_INTERVAL_MS, CONNECTED_SCREEN_MS } from "./useAddAccountFlow";
 import {
   appleStatus,
   chooseSource,
@@ -22,7 +22,6 @@ import { $jobs } from "../jobs/store";
 import { jobsStatus } from "../jobs/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
-import { CONNECTED_SCREEN_MS } from "./useAddAccountFlow";
 
 setupDialogTest();
 

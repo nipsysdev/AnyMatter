@@ -65,7 +65,7 @@ async fn relaunch_app(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Re
     // surfaces, like the destructive reset.
     if !crate::store::reset_allowed_from(window.label()) {
         eprintln!("[anymatter] relaunch rejected: not allowed from this window");
-        return Err("relaunching is not allowed from this window".to_string());
+        return Err(crate::account::ERR_ACTION_NOT_ALLOWED.to_string());
     }
     app.restart();
 }

@@ -932,15 +932,16 @@ pub fn ingest_start(
     app: AppHandle,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, IngestServer>,
-) {
+) -> Result<(), String> {
     if !crate::store::reset_allowed_from(window.label()) {
         eprintln!("[anymatter:ingest] start rejected: not allowed from this window");
-        return;
+        return Err(crate::account::ERR_ACTION_NOT_ALLOWED.to_string());
     }
     if state.0.lock().unwrap().started {
-        return;
+        return Ok(());
     }
     start_with_consent(&app);
+    Ok(())
 }
 
 /// The consent flag's one writer: user-private (0600), written in one
