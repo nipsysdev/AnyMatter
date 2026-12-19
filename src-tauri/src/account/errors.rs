@@ -72,4 +72,42 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), codes.len(), "one code per rejection");
     }
+
+    /// Rust↔TS drift guard: every stable code the backend can answer
+    /// must appear literally in the frontend's ACCOUNT_ERROR_CODES
+    /// mirror — a code added here without its mirror fails this test
+    /// the day the two sides drift.
+    #[test]
+    fn every_stable_code_appears_in_the_frontend_error_mirror() {
+        const FRONTEND_ACCOUNT_IPC: &str = include_str!("../../../src/modules/account/ipc.ts");
+        let rejection_codes = [
+            ERR_SOURCE_EXISTS,
+            ERR_STORE_UNAVAILABLE,
+            ERR_SOURCE_STORE,
+            ERR_STORE_RESET_FAILED,
+            ERR_ROLLBACK_FAILED,
+            ERR_CLEAR_NOT_ALLOWED,
+            ERR_IMPORT_FAILED,
+            ERR_IMPORT_NOT_MBOX,
+            ERR_IMPORT_READ,
+        ];
+        let import_errors = [
+            crate::import::ImportError::Read,
+            crate::import::ImportError::TooLarge,
+            crate::import::ImportError::LeadingGarbage,
+            crate::import::ImportError::NoMessages,
+            crate::import::ImportError::StoreInactive,
+            crate::import::ImportError::Store,
+            crate::import::ImportError::Superseded,
+        ];
+        let codes = rejection_codes
+            .into_iter()
+            .chain(import_errors.iter().map(import_error_code));
+        for code in codes {
+            assert!(
+                FRONTEND_ACCOUNT_IPC.contains(&format!("\"{code}\"")),
+                "stable code {code:?} is missing from src/modules/account/ipc.ts ACCOUNT_ERROR_CODES"
+            );
+        }
+    }
 }

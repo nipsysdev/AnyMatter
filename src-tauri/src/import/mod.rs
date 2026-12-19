@@ -1933,7 +1933,11 @@ mod tests {
         // command) sees Superseded and rolls its registry row back; a
         // following wipe removes the messages with the store itself.
         let messages: i64 = store
-            .with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)))
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM messages", [], |message_row| {
+                    message_row.get(0)
+                })
+            })
             .unwrap()
             .unwrap();
         assert_eq!(messages, 2);

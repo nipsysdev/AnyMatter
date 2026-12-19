@@ -52,42 +52,44 @@ pub struct AccountSource {
 
 pub(crate) const APPLE_MAIL_LABEL: &str = "Apple Mail";
 
-pub(crate) fn active_source(store: &Store) -> Option<ActiveSource> {
+/// The one active-source SELECT: the row's identity and kind read
+/// together, so every consumer (status reads, guards, the import
+/// freshness gate) runs one query shape.
+pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     use rusqlite::OptionalExtension;
-    store
+    let row: Option<(String, String, i64)> = store
         .with_conn(|conn| {
             conn.query_row(
-                "SELECT kind, label FROM sources WHERE active = 1 LIMIT 1",
+                "SELECT kind, label, id FROM sources WHERE active = 1 LIMIT 1",
                 [],
-                |row| {
-                    Ok(ActiveSource {
-                        kind: SourceKind::from_db(&row.get::<_, String>(0)?)
-                            .expect("sources.kind is CHECK-constrained"),
-                        label: row.get(1)?,
-                    })
-                },
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .ok()
             .flatten()
         })
-        .flatten()
+        .flatten();
+    row.and_then(|(kind, label, id)| match SourceKind::from_db(&kind) {
+        Some(parsed_kind) => Some((
+            ActiveSource {
+                kind: parsed_kind,
+                label,
+            },
+            id,
+        )),
+        None => {
+            eprintln!("[anymatter:account] active source kind not recognized — ignored");
+            None
+        }
+    })
+}
+
+pub(crate) fn active_source(store: &Store) -> Option<ActiveSource> {
+    active_source_row(store).map(|(active, _)| active)
 }
 
 pub(crate) fn active_source_row_id(store: &Store) -> Option<i64> {
-    use rusqlite::OptionalExtension;
-    store
-        .with_conn(|conn| {
-            conn.query_row(
-                "SELECT id FROM sources WHERE active = 1 LIMIT 1",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .ok()
-            .flatten()
-        })
-        .flatten()
+    active_source_row(store).map(|(_, id)| id)
 }
 
 /// Insert the one active source and return its row identity. Stable
@@ -117,7 +119,8 @@ pub(crate) fn insert_active(
         Some(Err(e)) => {
             let unique_race =
                 e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation);
-            eprintln!("[anymatter:account] source insert failed: {e}");
+            let sql_code = e.sqlite_error_code();
+            eprintln!("[anymatter:account] source insert failed (sql_code={sql_code:?})");
             if unique_race {
                 Err(ERR_SOURCE_EXISTS)
             } else {
@@ -161,7 +164,7 @@ pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<
         Some(Err(error)) => {
             let sql_code = error.sqlite_error_code();
             eprintln!(
-                "[anymatter:account] rollback failed (code=source_store, sql_code={sql_code:?})"
+                "[anymatter:account] rollback failed (code=rollback_failed, sql_code={sql_code:?})"
             );
             Err(ERR_ROLLBACK_FAILED)
         }
@@ -174,15 +177,17 @@ pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<
 
 pub(crate) fn message_count(store: &Store) -> i64 {
     store
-        .with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)))
+        .with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM messages", [], |message_row| {
+                message_row.get(0)
+            })
+        })
         .and_then(|count| count.ok())
         .unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::account::errors::{ERR_ROLLBACK_FAILED, ERR_SOURCE_EXISTS, ERR_STORE_UNAVAILABLE};
     use crate::account::test_support::open_store;
@@ -275,6 +280,29 @@ mod tests {
             "done advances one per message"
         );
         assert_eq!(message_count(&store), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_kind_row_answers_none_instead_of_panicking() {
+        let (store, dir) = open_store("registry-unknown-kind");
+        store
+            .with_conn(|conn| {
+                // The column is CHECK-constrained, so the bad row needs
+                // the constraint off for the insert alone.
+                conn.execute("PRAGMA ignore_check_constraints = ON", [])?;
+                let inserted = conn.execute(
+                    "INSERT INTO sources (kind, label, active, created_at_unix_ms)
+                     VALUES ('carrier-pigeon', 'Archive', 1, 1)",
+                    [],
+                );
+                conn.execute("PRAGMA ignore_check_constraints = OFF", [])?;
+                inserted
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(active_source(&store), None);
+        assert_eq!(active_source_row_id(&store), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
