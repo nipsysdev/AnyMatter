@@ -7,7 +7,14 @@ import { openFullDiskAccessSettings } from "../ingest/store";
 import { $ingestStatus } from "../ingest/store";
 import type { IngestStatus } from "../ingest/store";
 import { toError } from "../ipc";
-import { formatCount, percent } from "@/lib/format";
+import { percent } from "@/lib/format";
+import {
+  ERROR_COPY,
+  GENERIC_ERROR_TITLE,
+  MAIL_ABSENT_TITLE,
+  progressFailureTitle,
+  progressLine,
+} from "./copy";
 import {
   $accountStatus,
   closeAccountDialog,
@@ -30,36 +37,11 @@ import {
   ACCOUNT_CLOSE_CONDITION,
   closeConditionMet,
   progressFailure,
-  type ProgressFailureCause,
 } from "./closeCondition";
 
 export const ACCESS_POLL_INTERVAL_MS = 1500;
 
 export const CONNECTED_SCREEN_MS = 1200;
-
-const MAIL_ABSENT_TITLE =
-  "Apple Mail isn't set up on this Mac. Set it up first, or import a .mbox file instead.";
-
-const GENERIC_ERROR_TITLE = "Something went wrong.";
-
-const ERROR_COPY: Record<AccountErrorCode, string> = {
-  source_exists: "Another source is already active.",
-  store_unavailable: "The local archive isn't available. Try again.",
-  source_store: "The local archive isn't available. Try again.",
-  store_reset_failed: "The wipe didn't complete. Nothing was changed. Try again.",
-  import_failed: "The import didn't complete. Try again.",
-  import_not_mbox: "That isn't a mailbox file or an Apple Mail export.",
-  import_read: "That file could not be read.",
-  import_too_large: "That file is too large to import.",
-  import_leading_garbage: "That file does not look like an .mbox export.",
-  import_no_messages: "That file contains no messages.",
-  import_superseded: "The source changed during the import. Try again.",
-  import_store_inactive: "The local archive isn't available. Try again.",
-  import_store: "Saving the import failed. Try again.",
-  rollback_failed:
-    "The import failed and its cleanup did not complete. Start over to wipe it.",
-  clear_not_allowed: "This action isn't available from this window.",
-};
 
 export type Step =
   | { name: "choose" }
@@ -80,23 +62,6 @@ export type Step =
       title: string;
       detail: string | null;
     };
-
-const APPLE_MIRROR_ERROR_TITLE = "Syncing your mail failed. Try again.";
-
-const APPLE_INGEST_ERROR_TITLES: Record<
-  "error" | "needs_permission" | "unavailable",
-  string
-> = {
-  error: "Reading your mail failed. Try again.",
-  needs_permission:
-    "AnyMatter lost Full Disk Access. Grant it again in System Settings.",
-  unavailable: "Apple Mail isn't available right now. Try again.",
-};
-
-function progressFailureTitle(cause: ProgressFailureCause): string {
-  if (cause.kind === "mirror_sync_failed") return APPLE_MIRROR_ERROR_TITLE;
-  return APPLE_INGEST_ERROR_TITLES[cause.phase];
-}
 
 // The Apple Mail progress step never sits on a failed first pass: the
 // error screen is derived from the live job/ingest stores, so it
@@ -123,21 +88,6 @@ function appleProgressFailureView(
   };
 }
 
-function progressLine(
-  source: SourceKind,
-  done: number,
-  total: number,
-  ingestMessageCount: number | null,
-): string {
-  if (source === "mbox") {
-    return `${formatCount(done)} of ${formatCount(total)} messages`;
-  }
-  if (ingestMessageCount === null) {
-    return "Counting your mail...";
-  }
-  return `${formatCount(ingestMessageCount)} messages`;
-}
-
 function appleIngestMessageCount(
   ingest: IngestStatus | null,
 ): number | null {
@@ -149,12 +99,6 @@ function appleIngestMessageCount(
     return null;
   }
   return ingest.messageCount;
-}
-
-export function sourceName(source: SourceKind | null): string {
-  if (source === "apple") return "Apple Mail";
-  if (source === "mbox") return "a .mbox file";
-  return "your chosen source";
 }
 
 function errorStep(source: SourceKind, cause: unknown): Step {

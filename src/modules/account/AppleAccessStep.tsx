@@ -28,8 +28,7 @@ export default function AppleAccessStep({
       </DialogHeader>
       <Alert>
         <AlertTitle>
-          AnyMatter would like to read your Mail so that you can
-          search it and ask questions about it.
+          So that you can search your mail and ask questions about it.
         </AlertTitle>
         <AlertDescription>
           Full Disk Access is a broad Mac permission that covers more than

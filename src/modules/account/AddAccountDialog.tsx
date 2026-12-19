@@ -41,7 +41,7 @@ export default function AddAccountDialog({
           onInteractOutside={(event) => {
             if (!flow.closable) event.preventDefault();
           }}
-          className="max-w-md"
+          className="sm:max-w-md"
         >
           {flow.step.name === "choose" && <ChooseStep flow={flow} />}
           {flow.step.name === "apple-access" && <AppleAccessStep flow={flow} />}

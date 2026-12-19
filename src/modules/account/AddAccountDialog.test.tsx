@@ -148,6 +148,15 @@ describe("first-run choose step", () => {
         .disabled,
     ).toBe(true);
   });
+
+  it("wins the width override at the sm variant, replacing the vendored sm:max-w-sm", () => {
+    mockCommands(() => null);
+    render(<AddAccountDialog mode="first-run" />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("sm:max-w-md");
+    expect(dialog.className).not.toContain("sm:max-w-sm");
+  });
 });
 
 describe("apple path", () => {
@@ -278,6 +287,11 @@ describe("apple path", () => {
 
     expect(screen.getByText("AnyMatter would like to read your Mail")).toBeDefined();
     expect(screen.getByRole("button", { name: "Open System Settings" })).toBeDefined();
+    expect(
+      screen.getByText(
+        "So that you can search your mail and ask questions about it.",
+      ),
+    ).toBeDefined();
     expect(
       screen.getByText(
         "Full Disk Access is a broad Mac permission that covers more than Mail. AnyMatter only reads your Mail data, never writes anything, and you can change this later in System Settings.",

@@ -7,7 +7,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { sourceName } from "./useAddAccountFlow";
+import { sourceName } from "./copy";
 import type { AddAccountFlow } from "./useAddAccountFlow";
 
 export default function SwapConfirm({
