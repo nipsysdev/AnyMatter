@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { basename } from "@tauri-apps/api/path";
-import { $jobs } from "../jobs/store";
+import { $jobs, findJob } from "../jobs/store";
 import type { JobsStatus } from "../jobs/store";
 import { openFullDiskAccessSettings } from "../ingest/store";
 import { $ingestStatus } from "../ingest/store";
@@ -22,6 +22,7 @@ import {
   onAccountProgress,
   relaunchApp,
   type AccountErrorCode,
+  type AccountProgressEvent,
   type AccountSource,
   type SourceKind,
 } from "./ipc";
@@ -55,6 +56,9 @@ const ERROR_COPY: Record<AccountErrorCode, string> = {
   import_superseded: "The source changed during the import. Try again.",
   import_store_inactive: "The local archive isn't available. Try again.",
   import_store: "Saving the import failed. Try again.",
+  rollback_failed:
+    "The import failed and its cleanup did not complete. Start over to wipe it.",
+  clear_not_allowed: "This action isn't available from this window.",
 };
 
 export type Step =
@@ -69,7 +73,13 @@ export type Step =
       total: number;
     }
   | { name: "closed" }
-  | { name: "error"; source: SourceKind; title: string; detail: string | null };
+  | {
+      name: "error";
+      source: SourceKind;
+      code: AccountErrorCode | null;
+      title: string;
+      detail: string | null;
+    };
 
 const APPLE_MIRROR_ERROR_TITLE = "Syncing your mail failed. Try again.";
 
@@ -98,7 +108,7 @@ function appleProgressFailureView(
 ): Step | null {
   const failure = progressFailure({
     importDone: false,
-    mirrorSync: jobs?.jobs.find((job) => job.id === "mirror_sync") ?? null,
+    mirrorSync: findJob(jobs, "mirror_sync"),
     embedding: null,
     ingestPhase: ingest?.phase ?? null,
     ingestMessageCount: ingest?.messageCount ?? null,
@@ -107,6 +117,7 @@ function appleProgressFailureView(
   return {
     name: "error",
     source: "apple",
+    code: null,
     title: progressFailureTitle(failure),
     detail: null,
   };
@@ -152,11 +163,18 @@ function errorStep(source: SourceKind, cause: unknown): Step {
     return {
       name: "error",
       source,
+      code: null,
       title: GENERIC_ERROR_TITLE,
       detail: toError(cause),
     };
   }
-  return { name: "error", source, title: ERROR_COPY[code], detail: null };
+  return {
+    name: "error",
+    source,
+    code,
+    title: ERROR_COPY[code],
+    detail: null,
+  };
 }
 
 export type AddAccountFlow = {
@@ -177,6 +195,7 @@ export type AddAccountFlow = {
   importFile: (path: string) => void;
   relaunchInstead: () => void;
   retryFromError: () => void;
+  startOver: () => void;
   backToChoose: () => void;
   close: () => void;
 };
@@ -219,6 +238,7 @@ export function useAddAccountFlow(
             setStep({
               name: "error",
               source: "apple",
+              code: null,
               title: MAIL_ABSENT_TITLE,
               detail: null,
             });
@@ -326,21 +346,30 @@ export function useAddAccountFlow(
     };
   }, [step.name, startApple]);
 
-  const progressSource = step.name === "progress" ? step.source : null;
   const appleProgress = step.name === "progress" && step.source === "apple";
 
-  // The backend emits import progress during the write transaction;
-  // only the counter display follows it — flow control rides the
-  // importMbox promise.
-  useEffect(() => {
-    if (progressSource !== "mbox") return;
-    const subscription = onAccountProgress((progress) => {
+  // The subscription lives with the flow, not with the progress step:
+  // the backend emits the pre-count progress(0, total) immediately after
+  // the import invoke, and a subscription created in the progress
+  // step's own effect loses that first event ("0 of 0" stays on
+  // screen). Non-importing payloads are ignored — only the importing
+  // shape carries counters.
+  const handleAccountProgress = useCallback(
+    (progress: AccountProgressEvent) => {
+      if (progress.phase !== "importing") return;
+      const { done, total } = progress;
+      if (done === undefined || total === undefined) return;
       setStep((current) =>
-        current.name === "progress"
-          ? { ...current, done: progress.done, total: progress.total }
+        current.name === "progress" && current.source === "mbox"
+          ? { ...current, done, total }
           : current,
       );
-    });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const subscription = onAccountProgress(handleAccountProgress);
     return () => {
       void subscription
         .then((unlisten) => {
@@ -350,7 +379,7 @@ export function useAddAccountFlow(
           console.error("[anymatter] progress unlisten failed:", e);
         });
     };
-  }, [progressSource]);
+  }, [handleAccountProgress]);
 
   // The connected screen is derived, not a step: closeConditionMet turns
   // true from store updates that arrive while the step is still
@@ -368,8 +397,8 @@ export function useAddAccountFlow(
     failureStep === null &&
     closeConditionMet(ACCOUNT_CLOSE_CONDITION, {
       importDone,
-      mirrorSync: jobs?.jobs.find((job) => job.id === "mirror_sync") ?? null,
-      embedding: jobs?.jobs.find((job) => job.id === "embedding_backfill") ?? null,
+      mirrorSync: findJob(jobs, "mirror_sync"),
+      embedding: findJob(jobs, "embedding_backfill"),
       ingestPhase: appleProgress ? ingest?.phase ?? null : null,
       ingestMessageCount: appleProgress ? ingest?.messageCount ?? null : null,
     });
@@ -389,6 +418,22 @@ export function useAddAccountFlow(
     if (view.name !== "error") return;
     enterSource(view.source);
   }, [view, enterSource]);
+
+  // The escape hatch from any walled-in state: source_exists (and a
+  // rollback that failed mid-import) leave an active source behind, so
+  // only a wipe returns the dialog to a usable choose step.
+  const startOver = useCallback(() => {
+    const source = view.name === "error" ? view.source : null;
+    if (source === null) return;
+    void clearAccount()
+      .then((status) => {
+        $accountStatus.set(status);
+        setStep({ name: "choose" });
+      })
+      .catch((cause: unknown) => {
+        setStep(errorStep(source, cause));
+      });
+  }, [view]);
 
   const backToChoose = useCallback(() => {
     setStep({ name: "choose" });
@@ -429,6 +474,7 @@ export function useAddAccountFlow(
     importFile,
     relaunchInstead,
     retryFromError,
+    startOver,
     backToChoose,
     close,
   };

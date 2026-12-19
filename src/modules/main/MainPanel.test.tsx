@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import MainPanel from "./MainPanel";
@@ -13,13 +13,13 @@ const appleStatus = appleAccount();
 const noSourceStatus = noSourceAccount();
 
 beforeEach(() => {
+  // Reset before the mock install, never after it: the dialog's always-on
+  // progress subscription unlistens during RTL cleanup, and an unlisten
+  // landing on a cleared mock rejects unhandled.
+  clearMocks();
   $mlxStatus.set(null);
   $accountStatus.set(null);
   $accountDialog.set(null);
-});
-
-afterEach(() => {
-  clearMocks();
 });
 
 function setup(account: AccountStatus | null = appleStatus) {

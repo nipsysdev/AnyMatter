@@ -25,14 +25,22 @@ export type ProgressFailureCause =
   | { kind: "mirror_sync_failed" }
   | {
       kind: "ingest_failed";
-      phase: "error" | "needs_permission" | "unavailable";
+      phase: FailedIngestPhase;
     };
 
-const FAILED_INGEST_PHASES: readonly IngestPhase[] = [
+export const FAILED_INGEST_PHASES = [
   "error",
   "needs_permission",
   "unavailable",
-];
+] as const;
+
+export type FailedIngestPhase = (typeof FAILED_INGEST_PHASES)[number];
+
+function isFailedIngestPhase(
+  phase: IngestPhase,
+): phase is FailedIngestPhase {
+  return (FAILED_INGEST_PHASES as readonly string[]).includes(phase);
+}
 
 // The first-run dialog must always have an exit: a first mirror pass
 // that failed (mirror_sync error, or the source entering an ingest
@@ -46,18 +54,14 @@ export function progressFailure(
   }
   if (
     input.ingestPhase !== null &&
-    FAILED_INGEST_PHASES.includes(input.ingestPhase)
+    isFailedIngestPhase(input.ingestPhase)
   ) {
     return {
       kind: "ingest_failed",
-      phase: input.ingestPhase as "error" | "needs_permission" | "unavailable",
+      phase: input.ingestPhase,
     };
   }
   return null;
-}
-
-export function progressFailed(input: CloseConditionInput): boolean {
-  return progressFailure(input) !== null;
 }
 
 function jobFinished(job: JobProgress | null): boolean {

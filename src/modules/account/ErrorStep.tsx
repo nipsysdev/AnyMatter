@@ -13,6 +13,8 @@ export default function ErrorStep({
 }) {
   const view = flow.view;
   if (view.name !== "error") return null;
+  const canStartOver =
+    view.code === "source_exists" || view.code === "rollback_failed";
   return (
     <>
       <DialogHeader>
@@ -24,6 +26,11 @@ export default function ErrorStep({
         )}
       </DialogHeader>
       <div className="flex justify-end gap-2">
+        {canStartOver && (
+          <Button type="button" variant="outline" onClick={flow.startOver}>
+            Start over
+          </Button>
+        )}
         <Button type="button" variant="outline" onClick={flow.backToChoose}>
           Back
         </Button>

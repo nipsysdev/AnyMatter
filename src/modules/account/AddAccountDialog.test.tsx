@@ -14,12 +14,14 @@ import { $ingestStatus } from "../ingest/store";
 import {
   errorIngest,
   needsPermissionIngest,
+  offIngest,
   readingIngest,
   unavailableIngest,
 } from "../ingest/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
 import { jobsStatus } from "../jobs/fixtures";
+import { EVENTS } from "../ipc";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus, SourceKind } from "./ipc";
 
@@ -71,6 +73,31 @@ async function chooseSource(name: RegExp | string) {
   fireEvent.click(screen.getByRole("radio", { name }));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
+}
+
+const DROP_ZONE_LABEL = "Drop your .mbox file or exported mailbox here";
+const DRAG_INSIDE = { x: 60, y: 40 };
+const DRAG_OUTSIDE = { x: 420, y: 320 };
+
+// happy-dom lays nothing out, so the hit-test's bounding rect is pinned
+// to a fixed box and drag points are emitted against it.
+function stubDropZoneRect() {
+  const zone = screen.getByRole("button", { name: DROP_ZONE_LABEL });
+  zone.getBoundingClientRect = () => ({
+    x: 0,
+    y: 0,
+    width: 320,
+    height: 200,
+    left: 0,
+    top: 0,
+    right: 320,
+    bottom: 200,
+    toJSON: () => ({}),
+  });
+}
+
+function dropFile(paths: string[], position: { x: number; y: number }) {
+  void emit("tauri://drag-drop", { paths, position });
 }
 
 beforeEach(() => {
@@ -316,8 +343,8 @@ describe("mbox path", () => {
           account_import_mbox: () =>
             new Promise<AccountStatus>((resolve) => {
               resolveImport = (status) => {
-                void emit("account://progress", { phase: "importing", done: 400, total: 2000 });
-                void emit("account://progress", {
+                void emit(EVENTS.accountProgress, { phase: "importing", done: 400, total: 2000 });
+                void emit(EVENTS.accountProgress, {
                   phase: "import_done",
                   messages: 2000,
                   conversations: 1900,
@@ -336,11 +363,9 @@ describe("mbox path", () => {
     expect(
       screen.getByRole("button", { name: "Drop your .mbox file or exported mailbox here" }),
     ).toBeDefined();
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/Mail/Archive.mbox"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -348,7 +373,7 @@ describe("mbox path", () => {
     expect(screen.getByText("Importing Archive.mbox")).toBeDefined();
 
     await act(async () => {
-      void emit("account://progress", { phase: "importing", done: 400, total: 2000 });
+      void emit(EVENTS.accountProgress, { phase: "importing", done: 400, total: 2000 });
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.getByText("400 of 2,000 messages")).toBeDefined();
@@ -376,11 +401,9 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/Mail/Export.mbox"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/Mail/Export.mbox"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -398,11 +421,9 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/Notes"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/Notes"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -416,11 +437,9 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/notes.txt"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/notes.txt"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -434,11 +453,9 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/a.mbox", "/b.mbox"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/a.mbox", "/b.mbox"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -461,16 +478,15 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/Empty.mbox"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/Empty.mbox"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
     expect(screen.getByText("That file contains no messages.")).toBeDefined();
     expect(screen.queryByText("Something went wrong.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
     expect(
@@ -495,11 +511,9 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/Archive.mbox"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/Archive.mbox"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -532,11 +546,9 @@ describe("mbox path", () => {
     render(<AddAccountDialog mode="first-run" />);
     await chooseSource(/\.mbox file/);
 
+    stubDropZoneRect();
     await act(async () => {
-      void emit("tauri://drag-drop", {
-        paths: ["/Users/x/Archive.mbox"],
-        position: { x: 0, y: 0 },
-      });
+      dropFile(["/Users/x/Archive.mbox"], DRAG_INSIDE);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -544,6 +556,181 @@ describe("mbox path", () => {
     expect(screen.queryByText("Something went wrong.")).toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Back" })).toBeDefined();
+  });
+});
+
+describe("drop zone hit-test", () => {
+  it("highlights only while the drag is over the zone", async () => {
+    mockCommands(loggingHandler([], {}));
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+    const zone = () =>
+      screen.getByRole("button", { name: DROP_ZONE_LABEL });
+
+    await act(async () => {
+      void emit("tauri://drag-enter", {
+        paths: ["/Users/x/Mail/Archive.mbox"],
+        position: DRAG_OUTSIDE,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(zone().dataset.dragOver).toBeUndefined();
+
+    await act(async () => {
+      void emit("tauri://drag-over", { position: DRAG_INSIDE });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(zone().dataset.dragOver).toBe("true");
+
+    await act(async () => {
+      void emit("tauri://drag-over", { position: DRAG_OUTSIDE });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(zone().dataset.dragOver).toBeUndefined();
+  });
+
+  it("ignores a drop outside the zone without calling the backend", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(loggingHandler(log, {}));
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_OUTSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(log.some((call) => call.cmd === "account_import_mbox")).toBe(false);
+    expect(screen.queryByText(/That's not a \.mbox file/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: DROP_ZONE_LABEL }),
+    ).toBeDefined();
+  });
+});
+
+describe("import progress subscription", () => {
+  it("renders the pre-count progress event emitted synchronously after the invoke", async () => {
+    mockCommands(
+      loggingHandler(
+        [],
+        withBasename({
+          account_import_mbox: () => {
+            void emit(EVENTS.accountProgress, {
+              phase: "importing",
+              done: 0,
+              total: 2000,
+            });
+            return new Promise<AccountStatus>(() => {});
+          },
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("Importing Archive.mbox")).toBeDefined();
+    expect(screen.getByText("0 of 2,000 messages")).toBeDefined();
+  });
+
+  it("ignores progress payloads that are not the importing phase", async () => {
+    mockCommands(
+      loggingHandler(
+        [],
+        withBasename({
+          account_import_mbox: () => new Promise<AccountStatus>(() => {}),
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      void emit(EVENTS.accountProgress, {
+        phase: "import_done",
+        messages: 2000,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("0 of 0 messages")).toBeDefined();
+  });
+});
+
+describe("escape hatch", () => {
+  it("offers Start over on source_exists in first-run and wipes back to the choose step", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => {
+            throw new Error("source_exists");
+          },
+          account_clear: () => freshStatus,
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("Another source is already active.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    await flush();
+
+    expect(log.some((call) => call.cmd === "account_clear")).toBe(true);
+    expect(
+      screen.getByRole("dialog", { name: "Connect a mail source" }),
+    ).toBeDefined();
+  });
+
+  it("maps rollback_failed to its copy with the same Start over escape", async () => {
+    mockCommands(
+      loggingHandler(
+        [],
+        withBasename({
+          account_import_mbox: () => {
+            throw new Error("rollback_failed");
+          },
+          account_clear: () => freshStatus,
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await chooseSource(/\.mbox file/);
+    stubDropZoneRect();
+
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(
+      screen.getByText(
+        "The import failed and its cleanup did not complete. Start over to wipe it.",
+      ),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Start over" }),
+    ).toBeDefined();
   });
 });
 
@@ -591,6 +778,75 @@ describe("switcher mode", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
+  });
+
+  it("never closes or errors from the previous account's state across a swap", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(
+      loggingHandler(log, {
+        // The backend answers the clear only after emitting the
+        // jobs://status and ingest://status resets; the harness has no
+        // initStatusStream subscribers, so the resets land by setting
+        // the atoms those events would update.
+        account_clear: () => {
+          $jobs.set(jobsStatus());
+          $ingestStatus.set(offIngest());
+          return freshStatus;
+        },
+        account_check_access: () => ({ access: "granted" }),
+        account_choose_apple_mail: () => appleStatus,
+      }),
+    );
+    // The old account's progress is still in the stores when the swap
+    // starts — the reset events are what must keep it from closing the
+    // dialog or titling an error before the new source's own progress
+    // arrives.
+    $jobs.set(
+      jobsStatus({
+        mirror_sync: {
+          phase: "done",
+          processed: 12400,
+          total: 12400,
+          updatedAtUnixMs: 1,
+        },
+      }),
+    );
+    $ingestStatus.set(
+      readingIngest({
+        messageCount: 4200,
+        mailboxCount: 3,
+        conversationCount: 90,
+        addressCount: 2,
+      }),
+    );
+    $accountStatus.set(accountStatusFixture("mbox"));
+    render(<AddAccountDialog mode="switcher" />);
+
+    await chooseSource(/Apple Mail/);
+    fireEvent.click(screen.getByRole("button", { name: "Replace and wipe" }));
+    await flush();
+
+    expect(log.some((call) => call.cmd === "account_clear")).toBe(true);
+    expect(screen.getByText("Reading Apple Mail")).toBeDefined();
+    expect(screen.queryByText("Connected")).toBeNull();
+
+    await flush(CONNECTED_SCREEN_MS);
+    expect(screen.getByRole("dialog")).toBeDefined();
+
+    await act(async () => {
+      $jobs.set(
+        jobsStatus({
+          mirror_sync: {
+            phase: "done",
+            processed: 4200,
+            total: 4200,
+            updatedAtUnixMs: 2,
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("Connected")).toBeDefined();
   });
 });
 

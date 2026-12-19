@@ -53,6 +53,7 @@
 }
 
 :root {
+    /* Sidebar and chart tokens ship with the registry theme as one unit, kept whole even where no consumer exists yet. */
     --background: rgb(246 246 248 / 0.98);
     --foreground: rgb(0 0 0 / 0.85);
     --card: oklch(1 0 0);

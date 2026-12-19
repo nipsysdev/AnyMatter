@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { PhysicalPosition } from "@tauri-apps/api/dpi";
 
 const MBOX_EXTENSION = /\.mbox$/i;
 
@@ -23,6 +24,25 @@ export default function MboxDropZone({
 }) {
   const [dragOver, setDragOver] = useState(false);
   const [rejection, setRejection] = useState<string | null>(null);
+  const zoneRef = useRef<HTMLDivElement | null>(null);
+
+  // The drag-drop event is webview-scoped: its position is physical
+  // pixels relative to the webview's top-left corner (Tauri
+  // DragDropEvent), while getBoundingClientRect is CSS pixels from the
+  // same corner, so the payload is divided by the device scale factor
+  // before the hit-test. Without it the zone highlights and accepts
+  // drops anywhere in the window.
+  function isInsideZone(position: PhysicalPosition): boolean {
+    const element = zoneRef.current;
+    if (element === null) return false;
+    const scaleFactor = window.devicePixelRatio || 1;
+    const x = position.x / scaleFactor;
+    const y = position.y / scaleFactor;
+    const rect = element.getBoundingClientRect();
+    return (
+      x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+    );
+  }
 
   const accept = useCallback(
     (paths: string[]) => {
@@ -45,10 +65,13 @@ export default function MboxDropZone({
   useEffect(() => {
     const subscription = getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type === "enter") {
-        setDragOver(true);
+        setDragOver(isInsideZone(event.payload.position));
+      } else if (event.payload.type === "over") {
+        setDragOver(isInsideZone(event.payload.position));
       } else if (event.payload.type === "leave") {
         setDragOver(false);
-      } else if (event.payload.type === "drop") {
+      } else {
+        if (!isInsideZone(event.payload.position)) return;
         setDragOver(false);
         accept(event.payload.paths);
       }
@@ -82,6 +105,7 @@ export default function MboxDropZone({
   return (
     <div>
       <div
+        ref={zoneRef}
         role="button"
         tabIndex={0}
         aria-label="Drop your .mbox file or exported mailbox here"

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_CLOSE_CONDITION,
   closeConditionMet,
-  progressFailed,
   progressFailure,
 } from "./closeCondition";
 import type { JobId, JobPhase, JobProgress } from "../jobs/store";
@@ -107,37 +106,29 @@ describe("closeConditionMet", () => {
   });
 });
 
-describe("progressFailed", () => {
+describe("progressFailure", () => {
   it("fails on a mirror_sync error", () => {
     expect(
-      progressFailed(
-        closeInput({ mirrorSync: job("mirror_sync", "error") }),
-      ),
-    ).toBe(true);
+      progressFailure(closeInput({ mirrorSync: job("mirror_sync", "error") })),
+    ).not.toBeNull();
     expect(
-      progressFailed(
-        closeInput({ mirrorSync: job("mirror_sync", "running") }),
-      ),
-    ).toBe(false);
-    expect(progressFailed(closeInput())).toBe(false);
+      progressFailure(closeInput({ mirrorSync: job("mirror_sync", "running") })),
+    ).toBeNull();
+    expect(progressFailure(closeInput())).toBeNull();
   });
 
   it("fails on ingest phases that cannot recover on their own", () => {
     expect(
-      progressFailed(closeInput({ ingestPhase: "error" })),
-    ).toBe(true);
+      progressFailure(closeInput({ ingestPhase: "error" })),
+    ).not.toBeNull();
     expect(
-      progressFailed(closeInput({ ingestPhase: "needs_permission" })),
-    ).toBe(true);
+      progressFailure(closeInput({ ingestPhase: "needs_permission" })),
+    ).not.toBeNull();
     expect(
-      progressFailed(closeInput({ ingestPhase: "unavailable" })),
-    ).toBe(true);
-    expect(
-      progressFailed(closeInput({ ingestPhase: "reading" })),
-    ).toBe(false);
-    expect(
-      progressFailed(closeInput({ ingestPhase: "off" })),
-    ).toBe(false);
+      progressFailure(closeInput({ ingestPhase: "unavailable" })),
+    ).not.toBeNull();
+    expect(progressFailure(closeInput({ ingestPhase: "reading" }))).toBeNull();
+    expect(progressFailure(closeInput({ ingestPhase: "off" }))).toBeNull();
   });
 
   it("names the cause so the dialog can title it", () => {

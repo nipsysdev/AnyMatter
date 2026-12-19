@@ -17,13 +17,21 @@ export type AccountStatus = {
   access: AccessResult;
 };
 
-/** Import progress; only the counter display follows it — flow
- * control rides the importMbox promise. */
-export type AccountProgress = {
-  phase: "importing";
-  done: number;
-  total: number;
+/** Any account://progress payload, keyed by its phase tag; only the
+ * importing phase carries counters. */
+export type AccountProgressEvent = {
+  phase: string;
+  done?: number;
+  total?: number;
 };
+
+export function onAccountProgress(
+  handler: (progress: AccountProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<AccountProgressEvent>(EVENTS.accountProgress, (event) => {
+    handler(event.payload);
+  });
+}
 
 /** Stable rejection codes the backend answers with; the dialog keys
  * its branching (wipe before re-choose, error copy) on these. */
@@ -41,6 +49,8 @@ export const ACCOUNT_ERROR_CODES = [
   "import_superseded",
   "import_store_inactive",
   "import_store",
+  "rollback_failed",
+  "clear_not_allowed",
 ] as const;
 
 export type AccountErrorCode = (typeof ACCOUNT_ERROR_CODES)[number];
@@ -54,14 +64,6 @@ export function accountErrorCode(e: unknown): AccountErrorCode | null {
   }
   const known = (ACCOUNT_ERROR_CODES as readonly string[]).includes(message);
   return known ? (message as AccountErrorCode) : null;
-}
-
-export function onAccountProgress(
-  handler: (progress: AccountProgress) => void,
-): Promise<UnlistenFn> {
-  return listen<AccountProgress>(EVENTS.accountProgress, (event) => {
-    handler(event.payload);
-  });
 }
 
 export function fetchAccountStatus(): Promise<AccountStatus> {
