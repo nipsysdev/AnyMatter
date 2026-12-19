@@ -10,7 +10,7 @@ export default [
   // global ignore exempts it from every rule set instead of patching
   // the vendored files.
   {
-    ignores: ['dist/', 'src-tauri/', 'node_modules/', 'anymatter_eval/', 'skills/', 'src/components/ui/**'],
+    ignores: ['dist/', 'src-tauri/', 'node_modules/', 'anymatter_eval/', 'skills/', 'src/components/ui/**', '.venv/'],
   },
   js.configs.recommended,
   sonarjs.configs.recommended,
