@@ -15,9 +15,11 @@ export default [
   // the vendored files.
   {
     ...sonarjs.configs.recommended,
-    files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/components/ui/**'],
   },
+  // The type-aware rule sets must stay scoped to src: their rules need
+  // the parser project service below, which only covers the files in
+  // tsconfig's include — applying them elsewhere is a hard error.
   ...tseslint.configs.strictTypeChecked.map((config) => ({
     ...config,
     files: ['src/**/*.{ts,tsx}'],
