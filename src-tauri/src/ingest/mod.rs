@@ -924,9 +924,19 @@ pub(crate) fn consent_flag_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ingest.enabled")
 }
 
-/// The gate: start ingestion (idempotent) and persist the user's consent.
+/// The gate: start ingestion (idempotent) and persist the user's
+/// consent. Consent is a user decision, so it is only writable from
+/// the app's own window surfaces.
 #[tauri::command]
-pub fn ingest_start(app: AppHandle, state: tauri::State<'_, IngestServer>) {
+pub fn ingest_start(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, IngestServer>,
+) {
+    if !crate::store::reset_allowed_from(window.label()) {
+        eprintln!("[anymatter:ingest] start rejected: not allowed from this window");
+        return;
+    }
     if state.0.lock().unwrap().started {
         return;
     }
@@ -965,24 +975,28 @@ pub(crate) fn start_with_consent(app: &AppHandle) {
 /// Startup consent restoration: an active apple registry row is the
 /// user's recorded choice, so a missing consent flag (a crash between
 /// the row insert and the flag write, or a hand-deleted flag) is
-/// re-created through the same writer as a manual start; the Apple
-/// Mail autostart then runs on the restored flag.
-pub(crate) fn restore_consent<R: tauri::Runtime>(app: &AppHandle<R>) {
+/// re-created through the same writer as a manual start. The failure
+/// is answered, not swallowed: the startup executor must skip the
+/// Apple Mail autostart when the flag could not be written, or the
+/// account sits active with no loops running until a later launch.
+pub(crate) fn restore_consent<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), std::io::Error> {
     let Some(flag) = app
         .try_state::<IngestServer>()
         .map(|state| state.0.lock().unwrap().flag_path.clone())
     else {
-        return;
+        return Ok(());
     };
     match write_consent_flag(&flag) {
         Ok(()) => {
-            eprintln!("[anymatter:ingest] consent flag restored from the active apple source")
+            eprintln!("[anymatter:ingest] consent flag restored from the active apple source");
+            Ok(())
         }
         Err(error) => {
             eprintln!(
                 "[anymatter:ingest] consent flag restore failed ({})",
                 error.kind()
             );
+            Err(error)
         }
     }
 }
@@ -1071,14 +1085,44 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let app = tauri::test::mock_app();
-        let dir = crate::store::testutil::scratch("restore-consent");
-        app.manage(IngestServer::new(consent_flag_path(&dir)));
-        restore_consent(app.handle());
-        let flag = consent_flag_path(&dir);
+        let dir = crate::account::test_support::ScratchGuard::new("restore-consent");
+        app.manage(IngestServer::new(consent_flag_path(dir.path())));
+        restore_consent(app.handle()).unwrap();
+        let flag = consent_flag_path(dir.path());
         assert!(flag.exists(), "the flag is re-created");
         let mode = std::fs::metadata(&flag).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "the restored flag is user-private");
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A failing flag write is answered, never swallowed: the startup
+    /// executor skips the autostart on this Err, so the launch does
+    /// not present an apple account that would never mirror.
+    #[test]
+    fn restore_consent_answers_err_when_the_flag_write_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // The chmod-0o500 failure injection needs a non-root euid:
+        // root reads and writes straight through the mode bits.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let app = tauri::test::mock_app();
+        let dir = crate::account::test_support::ScratchGuard::new("restore-consent-denied");
+        let unwritable = dir.path().join("locked");
+        std::fs::create_dir_all(&unwritable).unwrap();
+        app.manage(IngestServer::new(consent_flag_path(&unwritable)));
+        let mut permissions = std::fs::metadata(&unwritable).unwrap().permissions();
+        permissions.set_mode(0o500);
+        std::fs::set_permissions(&unwritable, permissions).unwrap();
+        let outcome = restore_consent(app.handle());
+        let mut restore = std::fs::metadata(&unwritable).unwrap().permissions();
+        restore.set_mode(0o755);
+        std::fs::set_permissions(&unwritable, restore).unwrap();
+        assert!(
+            outcome.is_err(),
+            "a failed consent write must be answered so the autostart is skipped"
+        );
+        assert!(!consent_flag_path(&unwritable).exists(), "no flag appeared");
     }
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;

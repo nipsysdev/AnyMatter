@@ -1,3 +1,12 @@
+//! Blocking bodies note: the account commands take the store lock and
+//! touch the disk (registry reads, flag writes, the import parse and
+//! its single write transaction, the reset), so every body runs on
+//! the blocking pool via `spawn_blocking` — an async-runtime worker
+//! must not stall inside them. A `spawn_blocking` join failure means
+//! the body panicked: the panic text goes to stderr, and the command
+//! answers one stable error code — never prose across the IPC
+//! boundary.
+
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -48,14 +57,15 @@ fn source_guard(active: Option<&ActiveSource>, wanted: SourceKind) -> Result<(),
 /// advisory only). Accepts a regular `.mbox` file, or an Apple Mail
 /// export package — a folder named `*.mbox` holding the real mailbox
 /// file named `mbox` — resolved to that inner file. The registry label
-/// comes from the name the user chose (the package's stem), never the
-/// inner file. Everything else answers `import_not_mbox`; the raw
-/// path never crosses the command boundary.
+/// is the NAME WITH its `.mbox` extension, exactly what the dialog
+/// showed when the user chose it; the import's own url stem stays the
+/// extension-less id-space form. Everything else answers
+/// `import_not_mbox`; the raw path never crosses the command boundary.
 fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
-    let stem = wanted
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
+    let chosen_name = wanted
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
         .ok_or(ERR_IMPORT_NOT_MBOX)?;
     let is_mbox_named = |candidate: &Path| {
         candidate
@@ -78,12 +88,14 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
         }
     };
     if canonical.is_file() && is_mbox_named(&canonical) {
-        return Ok((canonical, stem));
+        return Ok((canonical, chosen_name));
     }
     if canonical.is_dir() && is_mbox_named(&canonical) {
-        let inner = canonical.join("mbox");
+        let Ok(inner) = canonical.join("mbox").canonicalize() else {
+            return Err(ERR_IMPORT_NOT_MBOX);
+        };
         if inner.is_file() {
-            return Ok((inner, stem));
+            return Ok((inner, chosen_name));
         }
     }
     Err(ERR_IMPORT_NOT_MBOX)
@@ -100,7 +112,14 @@ fn access_label(probe: &crate::ingest::access::AccessProbe) -> &'static str {
 fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
     let store = app.try_state::<Store>();
     if let Some(store) = store.as_ref() {
-        store.reopen_if_closed_on_disk(crate::store::now_unix_ms());
+        if store.reopen_if_closed_on_disk(crate::store::now_unix_ms()) {
+            // A failed startup open reads as "no source" and the
+            // launch plan spawns nothing; once a later read path
+            // reopens the store successfully, the source-dependent
+            // actions run here. The spawn-once loop guards and the
+            // idempotent flag writes make the repeat call safe.
+            super::startup::run_startup_plan(app);
+        }
     }
     let source = store.as_ref().and_then(|store| active_source(store));
     let probe = crate::ingest::access::probe();
@@ -149,21 +168,22 @@ fn open_guarded_store<'a>(
 
 #[tauri::command]
 pub async fn account_status(app: AppHandle) -> Result<AccountStatus, String> {
-    // The snapshot takes the store lock and probes the disk; async
-    // commands run on async-runtime workers, so this goes to the
-    // blocking pool instead of stalling the runtime.
     tauri::async_runtime::spawn_blocking(move || account_status_snapshot(&app))
         .await
-        .map_err(|error| format!("[anymatter:account] status task failed: {error}"))
+        .map_err(|error| {
+            eprintln!("[anymatter:account] status task failed: {error}");
+            ERR_STORE_UNAVAILABLE.to_string()
+        })
 }
 
 #[tauri::command]
 pub async fn account_check_access() -> Result<AccessStatus, String> {
-    // The probe reads the disk; async commands run on async-runtime
-    // workers, so this goes to the blocking pool.
     tauri::async_runtime::spawn_blocking(access_status)
         .await
-        .map_err(|error| format!("[anymatter:account] access probe task failed: {error}"))
+        .map_err(|error| {
+            eprintln!("[anymatter:account] access probe task failed: {error}");
+            ERR_STORE_UNAVAILABLE.to_string()
+        })
 }
 
 /// Blocking body of `account_choose_apple_mail`: registry reads, the
@@ -180,24 +200,75 @@ fn choose_apple_mail_body(app: &AppHandle) -> Result<AccountStatus, String> {
 }
 
 #[tauri::command]
-pub async fn account_choose_apple_mail(app: AppHandle) -> Result<AccountStatus, String> {
-    // Blocking body: the async runtime worker must not stall on the
-    // store and flag IO inside it.
+pub async fn account_choose_apple_mail(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<AccountStatus, String> {
+    // The one-account rules are writable from the app's own window
+    // surfaces only, like the clear.
+    if !crate::store::reset_allowed_from(window.label()) {
+        eprintln!("[anymatter:account] apple choose rejected: not allowed from this window");
+        return Err("choosing a mail source is not allowed from this window".to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || choose_apple_mail_body(&app))
         .await
-        .map_err(|error| format!("[anymatter:account] apple choose task failed: {error}"))
+        .map_err(|error| {
+            eprintln!("[anymatter:account] apple choose task failed: {error}");
+            ERR_STORE_UNAVAILABLE.to_string()
+        })
         .and_then(|outcome| outcome)
+}
+
+/// Tracking for the import's freshness gate, which runs before AND
+/// after the write transaction: a false answer AFTER a true one means
+/// the transaction committed and was then superseded — the undo is
+/// the full wipe, not the row rollback.
+#[derive(Default)]
+struct SourceGateState {
+    saw_current: bool,
+    superseded_after_write: bool,
+}
+
+impl SourceGateState {
+    fn check(&mut self, source_current: bool) -> bool {
+        if source_current {
+            self.saw_current = true;
+        } else if self.saw_current {
+            self.superseded_after_write = true;
+        }
+        source_current
+    }
+}
+
+/// Undo path for a superseded import whose write transaction
+/// committed into the store a wipe had already replaced: the user's
+/// clear asked for a wipe, so the undo performs the SAME full reset
+/// the clear performs (store reset, then the jobs and ingest state).
+/// A registry-row-only rollback would leave the imported mail rows
+/// behind, and a later launch's backfill would resurrect the account
+/// from them.
+fn rollback_wiped_import(
+    store: &Store,
+    reset_side_effects: &mut dyn FnMut(),
+) -> Result<(), &'static str> {
+    if let Err(error) = store.reset(crate::store::now_unix_ms()) {
+        eprintln!("[anymatter:account] superseded import reset failed: {error}");
+        return Err(ERR_STORE_RESET_FAILED);
+    }
+    reset_side_effects();
+    Ok(())
 }
 
 /// Blocking body of `account_import_mbox`: path resolution, registry
 /// writes, the import transaction, and the rollback all touch disk.
 fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
-    let (import_path, stem) = resolve_mbox_source(path).map_err(|code| code.to_string())?;
+    let (import_path, label) = resolve_mbox_source(path).map_err(|code| code.to_string())?;
     let store = open_guarded_store(app, SourceKind::Mbox)?;
     let created: ActiveSourceRow =
-        insert_active(&store, SourceKind::Mbox, &stem).map_err(|code| code.to_string())?;
+        insert_active(&store, SourceKind::Mbox, &label).map_err(|code| code.to_string())?;
 
     let expected_row_id = created.id;
+    let mut gate = SourceGateState::default();
     let result = crate::import::import_mbox_with_progress(
         &store,
         &import_path,
@@ -207,7 +278,7 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
                 let _ = app.emit(ACCOUNT_EVENT, AccountProgress::Importing { done, total });
             }
         },
-        &mut || active_source_row_id(&store) == Some(expected_row_id),
+        &mut || gate.check(active_source_row_id(&store) == Some(expected_row_id)),
     );
 
     match result {
@@ -221,7 +292,15 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
             // The original import code only answers when the rollback
             // took the row with it: a surviving row walls the first-run
             // dialog in on `source_exists`, so it gets its own code.
-            match delete_source_row(&store, &created) {
+            let rollback = if gate.superseded_after_write {
+                rollback_wiped_import(&store, &mut || {
+                    crate::jobs::reset(app);
+                    crate::ingest::reset_state(app);
+                })
+            } else {
+                delete_source_row(&store, &created)
+            };
+            match rollback {
                 Ok(()) => Err(code.to_string()),
                 Err(rollback_code) => Err(rollback_code.to_string()),
             }
@@ -231,8 +310,6 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
 
 #[tauri::command]
 pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<AccountStatus, String> {
-    // Blocking body: the async runtime worker must not stall on the
-    // parse and the single write transaction inside it.
     tauri::async_runtime::spawn_blocking(move || import_body(&app, &path))
         .await
         .map_err(|error| {
@@ -291,7 +368,10 @@ pub async fn account_clear(
     // guard has already run inline.
     tauri::async_runtime::spawn_blocking(move || clear_body(&app))
         .await
-        .map_err(|error| format!("[anymatter:account] clear task failed: {error}"))
+        .map_err(|error| {
+            eprintln!("[anymatter:account] clear task failed: {error}");
+            ERR_STORE_RESET_FAILED.to_string()
+        })
         .and_then(|outcome| outcome)
 }
 
@@ -335,21 +415,39 @@ mod tests {
 
     #[test]
     fn mbox_path_resolution_accepts_file_package_and_rejects_the_rest() {
-        let dir = crate::store::testutil::scratch("import-resolve");
+        let scratch = crate::account::test_support::ScratchGuard::new("import-resolve");
+        let dir = scratch.path().to_path_buf();
         let plain = dir.join("Archive.mbox");
         std::fs::write(&plain, two_message_mbox()).unwrap();
 
-        let (resolved, stem) = resolve_mbox_source(&plain.to_string_lossy()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&plain.to_string_lossy()).unwrap();
         assert_eq!(resolved, plain.canonicalize().unwrap());
-        assert_eq!(stem, "Archive");
+        assert_eq!(
+            label, "Archive.mbox",
+            "the registry label carries the .mbox extension, like the dialog's copy"
+        );
 
         let package = dir.join("Mail Export.mbox");
         std::fs::create_dir_all(package.join("Messages")).unwrap();
         std::fs::write(package.join("Info.plist"), b"").unwrap();
         std::fs::write(package.join("mbox"), two_message_mbox()).unwrap();
-        let (resolved, stem) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
         assert_eq!(resolved, package.join("mbox").canonicalize().unwrap());
-        assert_eq!(stem, "Mail Export", "the label keeps the chosen name");
+        assert_eq!(
+            label, "Mail Export.mbox",
+            "the label keeps the chosen name, extension included"
+        );
+
+        // The inner mbox path is canonicalized and re-checked: a
+        // symlinked inner file resolves to its target's identity.
+        let linked = dir.join("Linked.mbox");
+        std::fs::create_dir_all(&linked).unwrap();
+        let target = dir.join("real-corpus.mbox");
+        std::fs::write(&target, two_message_mbox()).unwrap();
+        std::os::unix::fs::symlink(&target, linked.join("mbox")).unwrap();
+        let (resolved, label) = resolve_mbox_source(&linked.to_string_lossy()).unwrap();
+        assert_eq!(resolved, target.canonicalize().unwrap());
+        assert_eq!(label, "Linked.mbox");
 
         let bare_dir = dir.join("Broken.mbox");
         std::fs::create_dir_all(&bare_dir).unwrap();
@@ -370,7 +468,6 @@ mod tests {
             resolve_mbox_source(&dir.join("missing.mbox").to_string_lossy()),
             Err(ERR_IMPORT_NOT_MBOX)
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A parent directory that denies traversal reads as a read
@@ -435,5 +532,82 @@ mod tests {
         reset_store_then_forget_consent(&store, &mut forget).unwrap();
         assert!(forgotten);
         assert!(flag.exists(), "the helper deletes nothing itself");
+    }
+
+    /// The gate flags only the committed-then-superseded shape: a
+    /// false answer after a true one. A pre-write supersede (false
+    /// first) keeps the registry-row-only rollback.
+    #[test]
+    fn the_gate_marks_only_a_false_after_a_true_as_superseded_after_write() {
+        let mut gate = SourceGateState::default();
+        assert!(gate.check(true));
+        assert!(!gate.check(false));
+        assert!(gate.superseded_after_write);
+
+        let mut pre_write = SourceGateState::default();
+        assert!(!pre_write.check(false));
+        assert!(
+            !pre_write.superseded_after_write,
+            "nothing was written, so the row-only rollback applies"
+        );
+    }
+
+    /// A clear that lands while the import is parsing must not leave
+    /// the import's write committed into the fresh post-wipe store
+    /// under a registry-row-only rollback — the undo performs the
+    /// full wipe the user asked for, or the next launch's backfill
+    /// would resurrect the account from the surviving mail rows.
+    #[test]
+    fn a_superseded_after_write_import_resets_the_whole_store() {
+        let (store, scratch) =
+            crate::account::test_support::open_store_guarded("import-superseded-reset");
+        let dir = scratch.path().to_path_buf();
+        insert_active(&store, SourceKind::Mbox, "Archive.mbox").unwrap();
+        let mbox = dir.join("Archive.mbox");
+        std::fs::write(&mbox, two_message_mbox()).unwrap();
+
+        // The freshness gate answers true at the pre-write check and
+        // false after the write — the shape of a wipe landing
+        // mid-parse.
+        let mut gate = SourceGateState::default();
+        let mut first_gate = true;
+        let outcome = crate::import::import_mbox_with_progress(
+            &store,
+            &mbox,
+            crate::import::MailboxKind::Archive,
+            &mut |_, _| {},
+            &mut || {
+                let source_current = first_gate;
+                first_gate = false;
+                gate.check(source_current)
+            },
+        );
+        assert_eq!(outcome, Err(crate::import::ImportError::Superseded));
+        assert!(
+            gate.superseded_after_write,
+            "the committed-then-superseded shape is recognized"
+        );
+        assert_eq!(
+            message_count(&store),
+            2,
+            "the write committed into the store before the supersede"
+        );
+
+        let mut side_effects = 0;
+        rollback_wiped_import(&store, &mut || side_effects += 1).unwrap();
+        assert_eq!(
+            side_effects, 1,
+            "the jobs and ingest resets follow the store reset, like the clear"
+        );
+        let table_count = |sql: &str| -> i64 {
+            store
+                .with_conn(|conn| conn.query_row(sql, [], |count_row| count_row.get::<_, i64>(0)))
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(message_count(&store), 0, "no imported mail survives");
+        assert_eq!(table_count("SELECT COUNT(*) FROM mailboxes"), 0);
+        assert_eq!(table_count("SELECT COUNT(*) FROM sources"), 0);
+        assert_eq!(active_source(&store), None);
     }
 }

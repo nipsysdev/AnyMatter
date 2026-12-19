@@ -4,7 +4,10 @@ use super::registry::{active_source, insert_active, ActiveSource, SourceKind, AP
 use crate::store::Store;
 
 /// (origin, url) for every mailbox row, lowest mail_rowid first.
-fn mailbox_origin_urls(store: &Store) -> Vec<(String, String)> {
+/// None when the read itself fails — a transient failure must not
+/// read as "no data", or a legacy install would be registered from
+/// the consent fallback while its real mbox data sits unread.
+fn mailbox_origin_urls(store: &Store) -> Option<Vec<(String, String)>> {
     store
         .with_conn(|conn| -> rusqlite::Result<Vec<(String, String)>> {
             let mut statement =
@@ -17,7 +20,6 @@ fn mailbox_origin_urls(store: &Store) -> Vec<(String, String)> {
             Ok(rows)
         })
         .and_then(|rows| rows.ok())
-        .unwrap_or_default()
 }
 
 /// The pure backfill decision for an install whose data predates the
@@ -84,7 +86,10 @@ pub(crate) fn backfill_source(store: &Store, data_dir: &Path) {
     if active_source(store).is_some() {
         return;
     }
-    let rows = mailbox_origin_urls(store);
+    let Some(rows) = mailbox_origin_urls(store) else {
+        eprintln!("[anymatter:account] upgrade backfill skipped: mailbox read failed");
+        return;
+    };
     let consent = crate::ingest::consent_flag_path(data_dir).exists();
     let Some(decision) = backfill_choice(&rows, consent) else {
         return;
@@ -127,6 +132,27 @@ mod tests {
         backfill_source(&store, &dir);
         assert_eq!(active_source(&store), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A failed mailbox read must not read as "no data": the backfill
+    /// skips instead of registering a source the rows contradict (a
+    /// legacy install's real mbox data would be shadowed by the
+    /// consent fallback).
+    #[test]
+    fn a_mailbox_read_failure_skips_the_backfill() {
+        let (store, scratch) =
+            crate::account::test_support::open_store_guarded("backfill-read-failure");
+        let dir = scratch.path().to_path_buf();
+        store
+            .with_conn(|conn| conn.execute("DROP TABLE mailboxes", []))
+            .unwrap()
+            .unwrap();
+        backfill_source(&store, &dir);
+        assert_eq!(
+            active_source(&store),
+            None,
+            "a failed read registers nothing"
+        );
     }
 
     #[test]
@@ -172,7 +198,7 @@ mod tests {
         assert_eq!(active.kind, SourceKind::Apple);
         assert_eq!(active.label, APPLE_MAIL_LABEL);
         assert_eq!(
-            backfill_choice(&mailbox_origin_urls(&store), false).unwrap(),
+            backfill_choice(&mailbox_origin_urls(&store).unwrap(), false).unwrap(),
             BackfillDecision {
                 source: active,
                 residue_kept: true,

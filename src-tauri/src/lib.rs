@@ -60,7 +60,13 @@ fn quit(app: tauri::AppHandle) {
 /// command resolves never settles: `restart()` exits the process
 /// mid-await by design.
 #[tauri::command]
-async fn relaunch_app(app: tauri::AppHandle) {
+async fn relaunch_app(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    // Process-wide actions run only from the app's own window
+    // surfaces, like the destructive reset.
+    if !crate::store::reset_allowed_from(window.label()) {
+        eprintln!("[anymatter] relaunch rejected: not allowed from this window");
+        return Err("relaunching is not allowed from this window".to_string());
+    }
     app.restart();
 }
 
@@ -209,9 +215,12 @@ pub fn run() {
             // override env var and the default resolve in paths.rs —
             // the only place in the app allowed to know the base.
             let data_dir = paths::data_dir(app.handle());
-            let fresh_dir = !data_dir.exists();
             match std::fs::create_dir_all(&data_dir) {
-                Ok(()) if fresh_dir => {
+                Ok(()) => {
+                    // The chmod runs even when the dir already existed
+                    // and the app owns it: a pre-created override dir
+                    // must not stay world-readable. Best-effort — the
+                    // failure is logged and the launch continues.
                     let private = std::fs::Permissions::from_mode(0o700);
                     if let Err(error) = std::fs::set_permissions(&data_dir, private) {
                         eprintln!(
@@ -220,8 +229,6 @@ pub fn run() {
                         );
                     }
                 }
-                // An existing dir keeps whatever it had.
-                Ok(()) => {}
                 Err(error) => {
                     eprintln!(
                         "[anymatter:data] data dir creation failed ({})",
@@ -300,26 +307,13 @@ pub fn run() {
             // panel's request ids. Managed before the window can send.
             app.manage(ask::AskAborts::default());
 
-            // The loops are spawn-once guarded, so an Apple autostart
-            // and the mbox kb-loop spawn below share the same guards as
-            // the dialog commands. The open and the backfill above are
-            // the plan's unconditional prefix; the plan decides only
-            // the source-dependent actions.
-            let plan = account::startup_plan(
-                account::active_kind(app.handle()),
-                ingest::consent_flag_present(app.handle()),
-            );
-            for action in plan {
-                match action {
-                    account::StartupAction::SpawnKbLoops => {
-                        ingest::spawn_kb_loops(app.handle().clone())
-                    }
-                    account::StartupAction::RestoreConsent => ingest::restore_consent(app.handle()),
-                    account::StartupAction::RunAppleAutostart => {
-                        ingest::autostart(app.handle().clone())
-                    }
-                }
-            }
+            // The loops are spawn-once guarded, so the plan's
+            // actions never multiply threads, and the plan is
+            // idempotent — the account_status read path runs it again
+            // after a successful late reopen. The open and the
+            // backfill above are the plan's unconditional prefix; the
+            // plan decides only the source-dependent actions.
+            account::run_startup_plan(app.handle());
 
             // MLX server lifecycle: acquire the shared SwiftLM sidecar through
             // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an
