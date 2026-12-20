@@ -54,13 +54,13 @@ function isModelBusy(mlx: MlxStatus | null): boolean {
 }
 
 // The header's one state: the owner's address stays the label, and the
-// indicator beside it carries everything else — an import spinner, a job
-// loader, or the error dot whose details live in the popover. Import
-// outranks everything; any recorded error outranks the other processing
-// signals (the dot wins, processing indicators stop); any running job or
-// a model that has not reached ready keeps a loader showing — the thin
-// bar when the total is known, the spinner when it is not. The address
-// alone means idle and healthy.
+// indicator carries everything else — an import spinner, a job loader,
+// or the error dot whose details live in the popover. Import outranks
+// everything; any recorded error outranks the other processing signals
+// (the dot wins, processing indicators stop); any running job or a
+// model that has not reached ready keeps a loader showing — the thin
+// bar when the total is known, the spinner when it is not. The
+// indicator being null means idle and healthy.
 export function selectHandleState(
   account: AccountStatus | null,
   importing: boolean,
@@ -145,6 +145,18 @@ function progressLine(
   return base;
 }
 
+// The address shows in exactly one place at a time. While any
+// processing is ongoing — an import, a running job, a model starting —
+// the header is indicator-only and the popover carries the address;
+// when idle, or on a recorded error (the red dot accompanies the
+// address), the header shows the address and the popover drops the
+// identity line.
+export function isProcessingIndicator(
+  indicator: HandleIndicator | null,
+): boolean {
+  return indicator !== null && indicator.kind !== "error";
+}
+
 function Indicator({ indicator }: { readonly indicator: HandleIndicator }) {
   if (indicator.kind === "spinner") {
     return <span className="source-handle-spinner" aria-hidden="true" />;
@@ -203,6 +215,7 @@ function SourceHandle() {
 
   const state = selectHandleState(account, importing, mlx, store, jobs);
   if (state === null) return null;
+  const processing = isProcessingIndicator(state.indicator);
 
   const status = selectPopoverStatus(
     mlx,
@@ -221,12 +234,16 @@ function SourceHandle() {
             className="source-handle-button"
             aria-haspopup="dialog"
           >
-            <span className="source-handle-name">{state.label}</span>
+            {!processing && (
+              <span className="source-handle-name">{state.label}</span>
+            )}
             {state.indicator !== null && <Indicator indicator={state.indicator} />}
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-64" align="start" aria-label={state.label}>
-          <div className="text-muted-foreground text-xs">{state.label}</div>
+          {processing && (
+            <div className="text-muted-foreground text-xs">{state.label}</div>
+          )}
           <div className="text-muted-foreground text-xs" data-status={status.kind}>
             {status.text}
           </div>
