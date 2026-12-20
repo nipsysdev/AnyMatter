@@ -1,25 +1,3 @@
 [tools]
 deno = "2.9.9"
-python = "3.14"
 rust = { version = "1.98.1", components = ["rustfmt", "clippy"] }
-# uv is only the pip-compatible installer for requirements.txt; mise owns Python.
-uv = "0.13.10"
-
-[env]
-_.python.venv = { path = ".venv", create = true }
-UV_PYTHON_DOWNLOADS = "never"
-
-[settings]
-python.venv_stdlib = true
-
-[tasks.install-deps]
-description = "Install the pinned Python dependencies into the project virtualenv"
-run = "uv pip install -r requirements.txt"
-
-[tasks.test]
-description = "Run the Python script unit tests"
-run = "python -m pytest -q scripts/tests"
-
-[tasks.dev-sign]
-description = "Re-sign the debug binary with the stable AnyMatter Dev self-signed identity (mints the identity on first run)"
-run = "python scripts/dev_sign.py"
