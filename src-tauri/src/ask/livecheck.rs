@@ -63,7 +63,7 @@ use super::{
 };
 use crate::ask::greeting::greeting;
 use crate::ask::router::RouterDecision;
-use crate::ingest::envelope::percent_encode_path;
+use crate::store::sync::percent_encode_path;
 use crate::mlx::frontdoor::{self, ClaimGuard};
 use crate::mlx::lifecycle::kill_group;
 use crate::mlx::runtime::{FrontDoor, DEFAULT_MODEL};
