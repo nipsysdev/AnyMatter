@@ -31,6 +31,7 @@ impl SourceKind {
 pub(crate) struct ActiveSource {
     pub kind: SourceKind,
     pub label: String,
+    pub address: Option<String>,
 }
 
 /// The registry row one command call created, with the full identity
@@ -48,6 +49,9 @@ pub(crate) struct ActiveSourceRow {
 pub struct AccountSource {
     pub kind: SourceKind,
     pub label: String,
+    /// The mailbox owner's derived email address; None keeps the label
+    /// as the source's identity.
+    pub address: Option<String>,
 }
 
 /// The one active-source SELECT: the row's identity and kind read
@@ -55,31 +59,34 @@ pub struct AccountSource {
 /// freshness gate) runs one query shape.
 pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     use rusqlite::OptionalExtension;
-    let row: Option<(String, String, i64)> = store
+    let row: Option<(String, String, Option<String>, i64)> = store
         .with_conn(|conn| {
             conn.query_row(
-                "SELECT kind, label, id FROM sources WHERE active = 1 LIMIT 1",
+                "SELECT kind, label, address, id FROM sources WHERE active = 1 LIMIT 1",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .ok()
             .flatten()
         })
         .flatten();
-    row.and_then(|(kind, label, id)| match SourceKind::from_db(&kind) {
-        Some(parsed_kind) => Some((
-            ActiveSource {
-                kind: parsed_kind,
-                label,
-            },
-            id,
-        )),
-        None => {
-            eprintln!("[anymatter:account] active source kind not recognized — ignored");
-            None
-        }
-    })
+    row.and_then(
+        |(kind, label, address, id)| match SourceKind::from_db(&kind) {
+            Some(parsed_kind) => Some((
+                ActiveSource {
+                    kind: parsed_kind,
+                    label,
+                    address,
+                },
+                id,
+            )),
+            None => {
+                eprintln!("[anymatter:account] active source kind not recognized — ignored");
+                None
+            }
+        },
+    )
 }
 
 pub(crate) fn active_source(store: &Store) -> Option<ActiveSource> {
@@ -173,6 +180,36 @@ pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<
     }
 }
 
+/// Stamp the derived mailbox-owner address onto the row an import
+/// created. A failed write surfaces as an error: the caller keeps the
+/// import's success and the label fallback rather than failing a
+/// finished import over its presentation metadata.
+pub(crate) fn set_source_address(
+    store: &Store,
+    row_id: i64,
+    address: &str,
+) -> Result<(), &'static str> {
+    use super::errors::{ERR_SOURCE_STORE, ERR_STORE_UNAVAILABLE};
+    let written = store.with_conn(|conn| -> rusqlite::Result<usize> {
+        conn.execute(
+            "UPDATE sources SET address = ?1 WHERE id = ?2",
+            params![address, row_id],
+        )
+    });
+    match written {
+        Some(Ok(_)) => Ok(()),
+        Some(Err(error)) => {
+            let sql_code = error.sqlite_error_code();
+            eprintln!("[anymatter:account] address stamp failed (sql_code={sql_code:?})");
+            Err(ERR_SOURCE_STORE)
+        }
+        None => {
+            eprintln!("[anymatter:account] address stamp failed: store closed");
+            Err(ERR_STORE_UNAVAILABLE)
+        }
+    }
+}
+
 pub(crate) fn message_count(store: &Store) -> i64 {
     store
         .with_conn(|conn| {
@@ -205,6 +242,24 @@ mod tests {
         let active = active_source(&store).unwrap();
         assert_eq!(active.kind, SourceKind::Mbox);
         assert_eq!(active.label, "Archive 2024");
+        assert_eq!(
+            active.address, None,
+            "a fresh row starts on the label fallback"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_derived_address_round_trips_through_the_active_row() {
+        let (store, dir) = open_store("registry-address");
+        let created = insert_active(&store, SourceKind::Mbox, "Archive.mbox").unwrap();
+        set_source_address(&store, created.id, "owner@example.test").unwrap();
+        let active = active_source(&store).unwrap();
+        assert_eq!(active.address.as_deref(), Some("owner@example.test"));
+        assert_eq!(
+            active.label, "Archive.mbox",
+            "the label is untouched by the address stamp"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -30,6 +30,11 @@
   color: rgba(0, 0, 0, 0.55);
 }
 
+.settings-owner-address {
+  color: rgba(0, 0, 0, 0.85);
+  font-weight: 500;
+}
+
 .settings-action {
   border: none;
   border-radius: 8px;
@@ -67,6 +72,10 @@
 
   .settings-row-desc {
     color: rgba(255, 255, 255, 0.55);
+  }
+
+  .settings-owner-address {
+    color: rgba(255, 255, 255, 0.9);
   }
 
   .settings-action {

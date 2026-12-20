@@ -1,7 +1,8 @@
 import "./SourceHandle.css";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
-import { $accountStatus } from "../account/store";
+import { $accountStatus, $importing } from "../account/store";
+import { sourceIdentity } from "../account/identity";
 import type { AccountStatus } from "../account/ipc";
 import { $jobs, type JobsStatus } from "../jobs/store";
 import {
@@ -21,39 +22,49 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 
-export type HandleState = { label: string; trailing: string | null };
+export type HandleIndicator =
+  | { kind: "spinner" }
+  | { kind: "progress"; percent: number }
+  | { kind: "error" };
 
-const SYNC_ERROR_TRAILING = "Sync error - open for details";
+export type HandleState = { label: string; indicator: HandleIndicator | null };
+
 // Re-render cadence while a job runs, so the estimate ages (and falls
 // back to the plain count on a stall) even when no job event arrives.
 const TICK_MS = 1_000;
 
-// Trailing state priority: lifecycle ("Starting...") first, then any
-// recorded error, then the quiet index percentage. Error and state text
-// lives here; the popover the handle opens carries the same priority as
-// its status line (see selectPopoverStatus).
+function hasRecordedError(
+  mlx: MlxStatus | null,
+  store: StoreStatus | null,
+  jobs: JobsStatus | null,
+): boolean {
+  if (mlx?.phase === "failed") return true;
+  if (jobs?.jobs.some((job) => job.phase === "error")) return true;
+  return (
+    (store?.lastError !== null && store?.lastError !== undefined) ||
+    (store?.lastSyncError !== null && store?.lastSyncError !== undefined)
+  );
+}
+
+// The header's one state: the owner's address stays the label, and the
+// indicator beside it carries everything else — an import spinner, the
+// index job's progress bar, or the error dot whose details live in the
+// popover. Import outranks everything; any recorded error outranks the
+// quiet index bar; the address alone means idle and healthy (a loading
+// model is not an error, so it shows the address too).
 export function selectHandleState(
   account: AccountStatus | null,
+  importing: boolean,
   mlx: MlxStatus | null,
   store: StoreStatus | null,
   jobs: JobsStatus | null,
 ): HandleState | null {
   if (account === null || account.source === null) return null;
-  const label = accountLabel(account);
-  if (mlx === null || (mlx.phase !== "ready" && mlx.phase !== "failed")) {
-    return { label, trailing: "Starting..." };
-  }
-  if (mlx.phase === "failed") {
-    return { label, trailing: "Model error - open for details" };
-  }
-  if (jobs?.jobs.some((job) => job.phase === "error")) {
-    return { label, trailing: SYNC_ERROR_TRAILING };
-  }
-  if (store?.lastError !== null && store?.lastError !== undefined) {
-    return { label, trailing: SYNC_ERROR_TRAILING };
-  }
-  if (store?.lastSyncError !== null && store?.lastSyncError !== undefined) {
-    return { label, trailing: SYNC_ERROR_TRAILING };
+  const identity = sourceIdentity(account);
+  if (identity === null) return null;
+  if (importing) return { label: identity, indicator: { kind: "spinner" } };
+  if (hasRecordedError(mlx, store, jobs)) {
+    return { label: identity, indicator: { kind: "error" } };
   }
   const indexJob = jobs?.jobs.find((job) => job.id === "embedding_backfill");
   if (
@@ -61,10 +72,15 @@ export function selectHandleState(
     (indexJob.phase === "running" || indexJob.phase === "fetching_model") &&
     indexJob.total > 0
   ) {
-    const percentValue = percent(indexJob.processed, indexJob.total);
-    return { label, trailing: `Index ${formatCount(percentValue)}%` };
+    return {
+      label: identity,
+      indicator: {
+        kind: "progress",
+        percent: percent(indexJob.processed, indexJob.total),
+      },
+    };
   }
-  return { label, trailing: null };
+  return { label: identity, indicator: null };
 }
 
 export type PopoverStatusKind =
@@ -121,14 +137,26 @@ function progressLine(
   return base;
 }
 
-function accountLabel(account: AccountStatus): string {
-  const source = account.source;
-  if (source === null) return "";
-  return `${source.label} - ${formatCount(account.messageCount)} messages`;
+function Indicator({ indicator }: { readonly indicator: HandleIndicator }) {
+  if (indicator.kind === "spinner") {
+    return <span className="source-handle-spinner" aria-hidden="true" />;
+  }
+  if (indicator.kind === "progress") {
+    return (
+      <span className="source-handle-progress" aria-hidden="true">
+        <span
+          className="source-handle-progress-fill"
+          style={{ width: `${String(indicator.percent)}%` }}
+        />
+      </span>
+    );
+  }
+  return <span className="source-handle-error-dot" aria-hidden="true" />;
 }
 
 function SourceHandle() {
   const account = useStore($accountStatus);
+  const importing = useStore($importing);
   const mlx = useStore($mlxStatus);
   const store = useStore($storeStatus);
   const jobs = useStore($jobs);
@@ -165,7 +193,7 @@ function SourceHandle() {
     };
   }, [hasActiveJob]);
 
-  const state = selectHandleState(account, mlx, store, jobs);
+  const state = selectHandleState(account, importing, mlx, store, jobs);
   if (state === null) return null;
 
   const status = selectPopoverStatus(
@@ -186,9 +214,7 @@ function SourceHandle() {
             aria-haspopup="dialog"
           >
             <span className="source-handle-name">{state.label}</span>
-            {state.trailing !== null && (
-              <span className="source-handle-trailing">{state.trailing}</span>
-            )}
+            {state.indicator !== null && <Indicator indicator={state.indicator} />}
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-64" align="start" aria-label={state.label}>

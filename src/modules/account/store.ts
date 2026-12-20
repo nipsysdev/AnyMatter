@@ -1,6 +1,10 @@
 import { atom } from "nanostores";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { fetchAccountStatus, type AccountStatus } from "./ipc";
+import {
+  fetchAccountStatus,
+  onAccountProgress,
+  type AccountStatus,
+} from "./ipc";
 
 export type AccountDialogMode = "first-run" | "switcher";
 
@@ -15,6 +19,15 @@ export const $accountStatus = atom<AccountStatus | null>(null);
 export const $accountStatusFailed = atom(false);
 
 export const $accountDialog = atom<AccountDialog>(null);
+
+// True while an import command is writing: the account://progress
+// stream drives it, and any account-status refresh closes it — the
+// importing command answers the finished source row.
+export const $importing = atom(false);
+
+$accountStatus.subscribe(() => {
+  $importing.set(false);
+});
 
 export const STATUS_RETRY_DELAYS_MS = [250, 1000, 4000] as const;
 
@@ -92,6 +105,13 @@ export function initAccount(): void {
   if (inited) return;
   inited = true;
   pullAccountStatus();
+  onAccountProgress((progress) => {
+    if (progress.phase === "importing") {
+      $importing.set(true);
+    }
+  }).catch((cause: unknown) => {
+    console.error("[anymatter] account progress listener failed:", cause);
+  });
   getCurrentWindow()
     .onFocusChanged(({ payload: focused }) => {
       if (focused) pullAccountStatus();

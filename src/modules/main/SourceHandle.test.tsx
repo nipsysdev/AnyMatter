@@ -4,8 +4,12 @@ import SourceHandle, {
   selectHandleState,
   selectPopoverStatus,
 } from "./SourceHandle";
-import { mboxAccount, noSourceAccount } from "../account/fixtures";
-import { $accountDialog, $accountStatus } from "../account/store";
+import {
+  mboxAccount,
+  mboxSource,
+  noSourceAccount,
+} from "../account/fixtures";
+import { $accountDialog, $accountStatus, $importing } from "../account/store";
 import { failedStatus, readyStatus, startingStatus } from "../mlx/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { storeStatus } from "../store/fixtures";
@@ -15,6 +19,7 @@ import { $jobs } from "../jobs/store";
 import { STALL_AFTER_MS, type ProgressSample } from "../jobs/eta";
 
 const readyJobs = jobsStatus();
+const owner = "sarah.chen@northlightstudio.example";
 
 // Fake-clock base for the popover tests: every ETA assertion below is
 // anchored to this instant through vi.setSystemTime.
@@ -23,6 +28,7 @@ const T0 = 1_700_000_000_000;
 beforeEach(() => {
   $accountStatus.set(null);
   $accountDialog.set(null);
+  $importing.set(false);
   $mlxStatus.set(null);
   $storeStatus.set(null);
   $jobs.set(null);
@@ -56,7 +62,7 @@ function setRunningJob(processed: number, atMs: number): void {
 }
 
 function setHealthy(): void {
-  $accountStatus.set(mboxAccount("Archive"));
+  $accountStatus.set(mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }));
   $mlxStatus.set(readyStatus);
   $storeStatus.set(storeStatus());
 }
@@ -68,75 +74,116 @@ function openPopover(): HTMLElement {
 
 describe("selectHandleState", () => {
   it("returns nothing without an active source — the dialog blocks instead", () => {
-    expect(selectHandleState(null, null, null, null)).toBeNull();
-    expect(selectHandleState(noSourceAccount(), null, null, null)).toBeNull();
+    expect(selectHandleState(null, false, null, null, null)).toBeNull();
+    expect(selectHandleState(noSourceAccount(), false, null, null, null)).toBeNull();
     expect(
-      selectHandleState(mboxAccount("Archive", { source: null }), null, null, null),
+      selectHandleState(mboxAccount("Archive", { source: null }), false, null, null, null),
     ).toBeNull();
   });
 
-  it("labels the source with its message count", () => {
-    expect(selectHandleState(mboxAccount("Archive"), readyStatus, storeStatus(), readyJobs)).toEqual({
-      label: "Archive - 12,400 messages",
-      trailing: null,
-    });
+  it("shows the owner's email address alone when ready", () => {
     expect(
       selectHandleState(
-        mboxAccount("Archive", { messageCount: 2000 }),
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
         readyStatus,
         storeStatus(),
         readyJobs,
       ),
-    ).toEqual({ label: "Archive - 2,000 messages", trailing: null });
+    ).toEqual({ label: owner, indicator: null });
   });
 
-  it("keeps the lifecycle state visible while the model starts", () => {
-    expect(selectHandleState(mboxAccount("Archive"), startingStatus, null, null)).toEqual({
-      label: "Archive - 12,400 messages",
-      trailing: "Starting...",
-    });
-  });
-
-  it("reports the lifecycle state until the model is ready", () => {
-    expect(selectHandleState(mboxAccount("Archive"), null, null, null)).toEqual({
-      label: "Archive - 12,400 messages",
-      trailing: "Starting...",
-    });
-    expect(selectHandleState(mboxAccount("Archive"), failedStatus, null, null)).toEqual({
-      label: "Archive - 12,400 messages",
-      trailing: "Model error - open for details",
-    });
-  });
-
-  it("names the failure mode instead of tinting a dot", () => {
+  it("falls back to the file label on a source with no derived address", () => {
     expect(
-      selectHandleState(mboxAccount("Archive"), readyStatus, storeStatus({ lastSyncError: "boom" }), readyJobs),
-    ).toEqual({ label: "Archive - 12,400 messages", trailing: "Sync error - open for details" });
+      selectHandleState(mboxAccount("Archive.mbox"), false, readyStatus, storeStatus(), readyJobs),
+    ).toEqual({ label: "Archive.mbox", indicator: null });
+  });
+
+  it("shows a spinner while an import runs", () => {
     expect(
       selectHandleState(
-        mboxAccount("Archive"),
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        true,
         readyStatus,
-        storeStatus({ lastError: "boom" }),
+        storeStatus(),
+        readyJobs,
+      ),
+    ).toEqual({ label: owner, indicator: { kind: "spinner" } });
+  });
+
+  it("shows the error dot for a model failure or a sync error", () => {
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        failedStatus,
+        storeStatus(),
+        readyJobs,
+      ),
+    ).toEqual({ label: owner, indicator: { kind: "error" } });
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        readyStatus,
+        storeStatus({ lastSyncError: "boom" }),
+        readyJobs,
+      ),
+    ).toEqual({ label: owner, indicator: { kind: "error" } });
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        readyStatus,
+        storeStatus(),
         jobsStatus({ extraction_backfill: { phase: "error" } }),
       ),
-    ).toEqual({ label: "Archive - 12,400 messages", trailing: "Sync error - open for details" });
+    ).toEqual({ label: owner, indicator: { kind: "error" } });
   });
 
-  it("shows the quiet index percentage while the semantic index runs", () => {
+  it("shows a thin progress bar with the index percentage", () => {
     expect(
       selectHandleState(
-        mboxAccount("Archive"),
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
         readyStatus,
         storeStatus(),
         jobsStatus({ embedding_backfill: { phase: "running", processed: 4500, total: 10000 } }),
       ),
-    ).toEqual({ label: "Archive - 12,400 messages", trailing: "Index 45%" });
+    ).toEqual({ label: owner, indicator: { kind: "progress", percent: 45 } });
   });
 
-  it("labels an mbox source by its file", () => {
+  it("keeps the address alone while the model starts — no trailing text", () => {
     expect(
-      selectHandleState(mboxAccount("Archive", { messageCount: 2000 }), readyStatus, storeStatus(), readyJobs),
-    ).toEqual({ label: "Archive - 2,000 messages", trailing: null });
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        startingStatus,
+        null,
+        null,
+      ),
+    ).toEqual({ label: owner, indicator: null });
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        null,
+        null,
+        null,
+      ),
+    ).toEqual({ label: owner, indicator: null });
+  });
+
+  it("lets an import outrank a recorded error", () => {
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        true,
+        failedStatus,
+        storeStatus({ lastSyncError: "boom" }),
+        readyJobs,
+      ),
+    ).toEqual({ label: owner, indicator: { kind: "spinner" } });
   });
 });
 
@@ -295,18 +342,74 @@ describe("selectPopoverStatus", () => {
 });
 
 describe("SourceHandle popover", () => {
-  it("opens the status popover on click instead of the account dialog", () => {
+  it("opens with the owner's address as the source line, not the file name", () => {
     setHealthy();
     $jobs.set(readyJobs);
     render(<SourceHandle />);
 
+    expect(screen.getByRole("button").textContent).toBe(owner);
+    expect(screen.queryByText(/Archive\.mbox/)).toBeNull();
     const dialog = openPopover();
-    expect(within(dialog).getByText("Archive - 12,400 messages")).toBeDefined();
+    expect(within(dialog).getByText(owner)).toBeDefined();
     expect(within(dialog).getByText("Up to date")).toBeDefined();
     expect($accountDialog.get()).toBeNull();
   });
 
-  it("surfaces error states as the popover's status line", () => {
+  it("falls back to the file label when no address was derived", () => {
+    $accountStatus.set(mboxAccount("Archive.mbox"));
+    $mlxStatus.set(readyStatus);
+    $storeStatus.set(storeStatus());
+    $jobs.set(readyJobs);
+    render(<SourceHandle />);
+
+    const dialog = openPopover();
+    expect(within(dialog).getByText("Archive.mbox")).toBeDefined();
+    expect(within(dialog).getByText("Up to date")).toBeDefined();
+  });
+
+  it("shows a spinner in the header while an import runs", () => {
+    setHealthy();
+    $jobs.set(readyJobs);
+    act(() => {
+      $importing.set(true);
+    });
+    const { container } = render(<SourceHandle />);
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".source-handle-spinner")).not.toBeNull();
+  });
+
+  it("shows a thin progress bar while the index job runs", () => {
+    useFakeClock();
+    setHealthy();
+    $jobs.set(
+      jobsStatus({
+        embedding_backfill: { phase: "running", processed: 4500, total: 10000 },
+      }),
+    );
+    const { container } = render(<SourceHandle />);
+
+    expect(screen.queryByText(/Index \d+%/)).toBeNull();
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    const bar = container.querySelector<HTMLElement>(".source-handle-progress");
+    expect(bar).not.toBeNull();
+    // eslint-disable-next-line testing-library/no-node-access
+    const fill = bar?.querySelector<HTMLElement>(".source-handle-progress-fill");
+    expect(fill).not.toBeNull();
+    expect(fill?.style.width).toBe("45%");
+  });
+
+  it("shows the error dot while the details stay in the popover", () => {
+    setHealthy();
+    $mlxStatus.set(failedStatus);
+    const { container } = render(<SourceHandle />);
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".source-handle-error-dot")).not.toBeNull();
+    expect(within(openPopover()).getByText("Model error")).toBeDefined();
+  });
+
+  it("surfaces the lifecycle state as the popover's status line", () => {
     setHealthy();
     $mlxStatus.set(startingStatus);
     render(<SourceHandle />);

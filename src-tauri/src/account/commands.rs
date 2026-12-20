@@ -19,7 +19,7 @@ use super::errors::{
 use super::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use super::registry::{
     active_source, active_source_row_id, delete_source_row, insert_active, message_count,
-    AccountSource, ActiveSource, ActiveSourceRow, SourceKind,
+    set_source_address, AccountSource, ActiveSource, ActiveSourceRow, SourceKind,
 };
 use crate::store::Store;
 
@@ -112,6 +112,7 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
         source: source.map(|active| AccountSource {
             kind: active.kind,
             label: active.label,
+            address: active.address,
         }),
         message_count,
     }
@@ -212,7 +213,14 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
     );
 
     match result {
-        Ok(_) => {
+        Ok(report) => {
+            // The derived address is presentation metadata: a failed
+            // stamp keeps the import's success on the label fallback.
+            if let Some(address) = report.owner_address.as_deref() {
+                if let Err(code) = set_source_address(&store, created.id, address) {
+                    eprintln!("[anymatter:account] address stamp failed (code={code})");
+                }
+            }
             crate::ingest::spawn_kb_loops(app.clone());
             eprintln!("[anymatter:account] source active (kind=mbox)");
             Ok(account_status_snapshot(app))
@@ -307,14 +315,12 @@ mod tests {
         let mbox = ActiveSource {
             kind: SourceKind::Mbox,
             label: "Archive".to_string(),
+            address: None,
         };
         assert_eq!(source_guard(None), Ok(()));
         // Any active source blocks: a same-stem retry could import a
         // different file's contents under the same label.
-        assert_eq!(
-            source_guard(Some(&mbox)),
-            Err(ERR_SOURCE_EXISTS)
-        );
+        assert_eq!(source_guard(Some(&mbox)), Err(ERR_SOURCE_EXISTS));
     }
 
     #[test]
@@ -372,6 +378,46 @@ mod tests {
             resolve_mbox_source(&dir.join("missing.mbox").to_string_lossy()),
             Err(ERR_IMPORT_NOT_MBOX)
         );
+    }
+
+    /// An Apple Mail export package resolves to its inner mbox file,
+    /// and the derivation reads the owner from exactly those bytes —
+    /// the folder wrapper never hides the headers.
+    #[test]
+    fn a_package_folder_import_derives_from_the_inner_mbox() {
+        let scratch = crate::account::test_support::ScratchGuard::new("package-owner");
+        let dir = scratch.path().to_path_buf();
+        let package = dir.join("Mail Export.mbox");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("mbox"),
+            b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+                 Delivered-To: owner@example.test\n\
+                 From: a@example.test\n\
+                 To: owner@example.test\n\
+                 Subject: Root\n\
+                 Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+                 \n\
+                 Root body.\n\
+                 \n\
+                 From b@example.test Fri Feb 21 09:00:00 2025\n\
+                 Delivered-To: owner@example.test\n\
+                 From: b@example.test\n\
+                 To: owner@example.test\n\
+                 Subject: Second root\n\
+                 Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+                 \n\
+                 Second body.\n",
+        )
+        .unwrap();
+        let (resolved, label) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
+        assert_eq!(label, "Mail Export.mbox");
+        let (store, dir) = open_store("package-owner-store");
+        let report =
+            crate::import::import_mbox(&store, &resolved, crate::import::MailboxKind::Archive)
+                .unwrap();
+        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A parent directory that denies traversal reads as a read

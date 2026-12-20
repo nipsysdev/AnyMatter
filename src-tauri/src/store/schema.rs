@@ -878,6 +878,15 @@ CREATE TABLE sources (
 CREATE UNIQUE INDEX idx_sources_one_active ON sources(active) WHERE active = 1;
 "#,
     ),
+    M::up(
+        r#"
+-- The mailbox owner's email address, derived from the imported file's
+-- headers at import time. NULL keeps the label as the identity: the
+-- store holds no Delivered-To copy, so nothing can backfill older
+-- rows.
+ALTER TABLE sources ADD COLUMN address TEXT;
+"#,
+    ),
 ];
 
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
@@ -1087,7 +1096,7 @@ mod tests {
         {
             let mut conn = Connection::open(&db).unwrap();
             MIGRATIONS
-                .to_version(&mut conn, MIGRATION_ARRAY.len() - 1)
+                .to_version(&mut conn, MIGRATION_ARRAY.len() - 2)
                 .unwrap();
             assert_eq!(table_count(&conn, "sources"), 0);
             conn.execute(
@@ -1115,6 +1124,39 @@ mod tests {
             [],
         );
         assert!(second_active.is_err());
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The address migration applies on a database parked at the
+    /// previous head without touching existing rows: the column
+    /// arrives NULL, which is the label-fallback signal.
+    #[test]
+    fn address_migration_applies_from_the_previous_head() {
+        let dir = scratch("address-migration");
+        let db = dir.join("anymatter.db");
+        {
+            let mut conn = Connection::open(&db).unwrap();
+            MIGRATIONS
+                .to_version(&mut conn, MIGRATION_ARRAY.len() - 1)
+                .unwrap();
+            conn.execute(
+                "INSERT INTO sources (kind, label, active, created_at_unix_ms)
+                 VALUES ('mbox', 'Archive.mbox', 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&db).unwrap();
+        let (label, address): (String, Option<String>) = conn
+            .query_row(
+                "SELECT label, address FROM sources WHERE active = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(label, "Archive.mbox");
+        assert_eq!(address, None);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -1244,7 +1286,7 @@ mod tests {
     fn fresh_open_defaults_rows_to_pending_body_state() {
         let dir = scratch("fresh-pending");
         let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 29);
+        assert_eq!(user_version(&conn), 30);
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
 
@@ -2709,7 +2751,7 @@ mod tests {
         drop(conn);
 
         let reopened = open(&db).unwrap();
-        assert_eq!(user_version(&reopened), 29);
+        assert_eq!(user_version(&reopened), 30);
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);

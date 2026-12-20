@@ -157,6 +157,39 @@ describe("mail source section", () => {
     ).toBeDefined();
   });
 
+  it("shows the derived address as its own line between the title and the source info", () => {
+    connectSource();
+    $accountStatus.set(
+      mboxAccount("Archive.mbox", {
+        source: {
+          kind: "mbox",
+          label: "Archive.mbox",
+          address: "sarah.chen@northlightstudio.example",
+        },
+      }),
+    );
+    render(<SettingsView />);
+
+    const title = screen.getByText("Mail source");
+    const address = screen.getByText("sarah.chen@northlightstudio.example");
+    const sourceInfo = screen.getByText("Archive.mbox - 12,400 messages");
+    expect(title.compareDocumentPosition(address) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      address.compareDocumentPosition(sourceInfo) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(address.textContent).toBe("sarah.chen@northlightstudio.example");
+  });
+
+  it("shows no address line when no address was derived — the source info keeps the label", () => {
+    connectSource();
+    render(<SettingsView />);
+
+    expect(
+      screen.queryByText("sarah.chen@northlightstudio.example"),
+    ).toBeNull();
+    expect(screen.getByText("Archive - 12,400 messages")).toBeDefined();
+  });
+
   it("narrates a running job through the popover status selection", () => {
     connectSource();
     $jobs.set(

@@ -19,10 +19,12 @@ pub(crate) struct ParsedMessage {
     pub sender: Option<String>,
     pub sender_name: Option<String>,
     pub recipients: Option<String>,
+    pub to_addresses: Vec<String>,
     pub to_names: String,
     pub date_sent: Option<i64>,
     pub threading: ThreadMessage,
     pub sniff: SniffHeaders,
+    pub delivered_to: Option<String>,
 }
 
 impl Default for ParsedMessage {
@@ -32,10 +34,12 @@ impl Default for ParsedMessage {
             sender: None,
             sender_name: None,
             recipients: None,
+            to_addresses: Vec::new(),
             to_names: "{}".to_string(),
             date_sent: None,
             threading: ThreadMessage::default(),
             sniff: SniffHeaders::default(),
+            delivered_to: None,
         }
     }
 }
@@ -44,9 +48,15 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     // The header scan runs even when the MIME parse fails: headers are
     // a separate concern from body parseability.
     let sniff = SniffHeaders::from_raw_message(raw);
+    // Delivered-To stamps the receiving mailbox; the raw scan reads it
+    // even when the MIME parse rejects the message. Trim: folded
+    // continuations are joined with spaces.
+    let delivered_to =
+        raw_header(raw, "Delivered-To").and_then(|value| envelope_address(value.trim()));
     let Some(message) = MessageParser::default().parse(raw) else {
         return ParsedMessage {
             sender: envelope_sender.and_then(envelope_address),
+            delivered_to,
             sniff,
             ..ParsedMessage::default()
         };
@@ -95,6 +105,10 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
         sender,
         sender_name,
         recipients,
+        to_addresses: to
+            .iter()
+            .filter_map(|addr| addr.address.as_deref().map(str::to_string))
+            .collect(),
         to_names: to_names_json(&to),
         date_sent: message.date().and_then(|date| checked_date_sent(date, raw)),
         threading: ThreadMessage {
@@ -107,6 +121,7 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
                 .unwrap_or_default(),
         },
         sniff,
+        delivered_to,
     }
 }
 
@@ -172,10 +187,13 @@ fn checked_date_sent(date: &DateTime, raw: &[u8]) -> Option<i64> {
     Some(date.to_timestamp())
 }
 
-/// The Date header's raw text with folded continuation lines joined,
-/// read straight from the message bytes — the parsed value can
-/// disagree with exactly these tokens.
-fn raw_date_header(raw: &[u8]) -> Option<String> {
+/// One message header's raw text with folded continuation lines
+/// joined, read straight from the message bytes — the parsed value can
+/// disagree with exactly these tokens. The first occurrence wins; a
+/// folded continuation never opens a header, and any later
+/// non-continuation line ends the scan.
+fn raw_header(raw: &[u8], name: &str) -> Option<String> {
+    let name_bytes = name.as_bytes();
     let mut value: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
         // The CR belongs to the line ending: a lone CR is the blank
@@ -195,11 +213,18 @@ fn raw_date_header(raw: &[u8]) -> Option<String> {
             }
         } else if value.is_some() {
             break;
-        } else if line.len() >= 5 && line[..4].eq_ignore_ascii_case(b"Date") && line[4] == b':' {
-            value = Some(line[5..].to_vec());
+        } else if line.len() > name_bytes.len()
+            && line[..name_bytes.len()].eq_ignore_ascii_case(name_bytes)
+            && line[name_bytes.len()] == b':'
+        {
+            value = Some(line[name_bytes.len() + 1..].to_vec());
         }
     }
     Some(String::from_utf8_lossy(&value?).into_owned())
+}
+
+fn raw_date_header(raw: &[u8]) -> Option<String> {
+    raw_header(raw, "Date")
 }
 
 /// First occurrence of each RFC 5322 core date token in the header:

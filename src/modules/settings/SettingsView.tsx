@@ -50,6 +50,9 @@ function MailSourceSection() {
   return (
     <section className="settings-row">
       <span className="settings-row-title">Mail source</span>
+      {source?.address != null && (
+        <p className="settings-row-desc settings-owner-address">{source.address}</p>
+      )}
       <p className="settings-row-desc">{sourceLine}</p>
       {status !== null && (
         <p className="settings-row-desc" data-status={status.kind}>

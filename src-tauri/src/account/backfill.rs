@@ -45,6 +45,9 @@ fn backfill_choice(rows: &[(String, String)]) -> Option<BackfillDecision> {
         source: ActiveSource {
             kind: SourceKind::Mbox,
             label,
+            // A backfilled source has no import-time headers to
+            // re-derive from: the label stays the identity.
+            address: None,
         },
         residue_kept: has_apple,
     })

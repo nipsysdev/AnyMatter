@@ -15,7 +15,10 @@ import { readyStatus } from "../mlx/fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus } from "../account/ipc";
 
-const appleStatus = mboxAccount("Archive");
+const OWNER_ADDRESS = "sarah.chen@northlightstudio.example";
+const appleStatus = mboxAccount("Archive.mbox", {
+  source: { kind: "mbox", label: "Archive.mbox", address: OWNER_ADDRESS },
+});
 const noSourceStatus = noSourceAccount();
 
 beforeEach(() => {
@@ -63,7 +66,7 @@ describe("MainPanel composition", () => {
     render(<MainPanel />);
 
     const buttons = within(screen.getByRole("banner")).getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["Archive - 12,400 messages"]);
+    expect(buttons.map((button) => button.textContent)).toEqual([OWNER_ADDRESS]);
   });
 
   it("opens the status popover from the handle instead of the switcher dialog", () => {
@@ -71,7 +74,7 @@ describe("MainPanel composition", () => {
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Archive - 12,400 messages" }));
+    fireEvent.click(screen.getByRole("button", { name: OWNER_ADDRESS }));
     expect($accountDialog.get()).toBeNull();
     expect(within(screen.getByRole("dialog")).getByText("Up to date")).toBeDefined();
   });
