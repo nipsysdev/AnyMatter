@@ -115,15 +115,12 @@ export function formatEta(etaMs: number): string {
   return `about ${String(hours)} h ${String(minutes)} min left`;
 }
 
-// The job the popover narrates: the freshest runner with a known total.
-// Ties keep the earlier slot (extraction first), so the pick stays
-// deterministic across renders.
-export function selectActiveJob(status: JobsStatus | null): JobProgress | null {
+// The freshest job the backend is actively working, whether or not it
+// has counted its work yet (the total may still be unknown).
+export function selectRunningJob(status: JobsStatus | null): JobProgress | null {
   const active =
     status?.jobs.filter(
-      (job) =>
-        (job.phase === "running" || job.phase === "fetching_model") &&
-        job.total > 0,
+      (job) => job.phase === "running" || job.phase === "fetching_model",
     ) ?? [];
   let best: JobProgress | undefined;
   for (const job of active) {
@@ -132,6 +129,14 @@ export function selectActiveJob(status: JobsStatus | null): JobProgress | null {
     }
   }
   return best ?? null;
+}
+
+// The job the popover narrates: the freshest runner with a known total.
+// Ties keep the earlier slot (extraction first), so the pick stays
+// deterministic across renders.
+export function selectActiveJob(status: JobsStatus | null): JobProgress | null {
+  const job = selectRunningJob(status);
+  return job !== null && job.total > 0 ? job : null;
 }
 
 export function jobVerb(id: JobId): string {

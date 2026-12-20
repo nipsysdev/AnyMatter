@@ -11,6 +11,7 @@ import {
   formatEta,
   jobVerb,
   selectActiveJob,
+  selectRunningJob,
   type ProgressSample,
 } from "../jobs/eta";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
@@ -46,12 +47,20 @@ function hasRecordedError(
   );
 }
 
+// The model lifecycle counts as processing until it lands on ready or
+// failed — a status that has not arrived yet is still a model starting.
+function isModelBusy(mlx: MlxStatus | null): boolean {
+  return mlx === null || (mlx.phase !== "ready" && mlx.phase !== "failed");
+}
+
 // The header's one state: the owner's address stays the label, and the
-// indicator beside it carries everything else — an import spinner, the
-// index job's progress bar, or the error dot whose details live in the
-// popover. Import outranks everything; any recorded error outranks the
-// quiet index bar; the address alone means idle and healthy (a loading
-// model is not an error, so it shows the address too).
+// indicator beside it carries everything else — an import spinner, a job
+// loader, or the error dot whose details live in the popover. Import
+// outranks everything; any recorded error outranks the other processing
+// signals (the dot wins, processing indicators stop); any running job or
+// a model that has not reached ready keeps a loader showing — the thin
+// bar when the total is known, the spinner when it is not. The address
+// alone means idle and healthy.
 export function selectHandleState(
   account: AccountStatus | null,
   importing: boolean,
@@ -66,20 +75,19 @@ export function selectHandleState(
   if (hasRecordedError(mlx, store, jobs)) {
     return { label: identity, indicator: { kind: "error" } };
   }
-  const indexJob = jobs?.jobs.find((job) => job.id === "embedding_backfill");
-  if (
-    indexJob !== undefined &&
-    (indexJob.phase === "running" || indexJob.phase === "fetching_model") &&
-    indexJob.total > 0
-  ) {
-    return {
-      label: identity,
-      indicator: {
-        kind: "progress",
-        percent: percent(indexJob.processed, indexJob.total),
-      },
-    };
+  const runningJob = selectRunningJob(jobs);
+  if (runningJob !== null) {
+    return runningJob.total > 0
+      ? {
+          label: identity,
+          indicator: {
+            kind: "progress",
+            percent: percent(runningJob.processed, runningJob.total),
+          },
+        }
+      : { label: identity, indicator: { kind: "spinner" } };
   }
+  if (isModelBusy(mlx)) return { label: identity, indicator: { kind: "spinner" } };
   return { label: identity, indicator: null };
 }
 
@@ -218,7 +226,7 @@ function SourceHandle() {
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-64" align="start" aria-label={state.label}>
-          <div className="font-medium">{state.label}</div>
+          <div className="text-muted-foreground text-xs">{state.label}</div>
           <div className="text-muted-foreground text-xs" data-status={status.kind}>
             {status.text}
           </div>

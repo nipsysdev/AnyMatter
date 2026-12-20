@@ -9,6 +9,7 @@ import {
   WINDOW_MS,
   jobVerb,
   selectActiveJob,
+  selectRunningJob,
   type ProgressSample,
 } from "./eta";
 import { jobsStatus } from "./fixtures";
@@ -237,6 +238,50 @@ describe("selectActiveJob", () => {
       },
     });
     expect(selectActiveJob(status)?.id).toBe("extraction_backfill");
+  });
+});
+
+describe("selectRunningJob", () => {
+  it("follows a runner even before its total is known", () => {
+    expect(selectRunningJob(null)).toBeNull();
+    expect(selectRunningJob(jobsStatus())).toBeNull();
+    expect(
+      selectRunningJob(
+        jobsStatus({ extraction_backfill: { phase: "running", total: 0 } }),
+      )?.id,
+    ).toBe("extraction_backfill");
+    expect(
+      selectRunningJob(
+        jobsStatus({
+          embedding_backfill: { phase: "fetching_model", total: 0 },
+        }),
+      )?.id,
+    ).toBe("embedding_backfill");
+  });
+
+  it("ignores jobs that are not actively running", () => {
+    expect(
+      selectRunningJob(
+        jobsStatus({
+          extraction_backfill: { phase: "done", total: 10 },
+          embedding_backfill: { phase: "error", total: 10 },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("prefers the most recently updated runner", () => {
+    const status = jobsStatus({
+      extraction_backfill: {
+        phase: "running",
+        updatedAtUnixMs: T0,
+      },
+      embedding_backfill: {
+        phase: "running",
+        updatedAtUnixMs: T0 + 5_000,
+      },
+    });
+    expect(selectRunningJob(status)?.id).toBe("embedding_backfill");
   });
 });
 

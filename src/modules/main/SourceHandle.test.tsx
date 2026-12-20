@@ -153,7 +153,7 @@ describe("selectHandleState", () => {
     ).toEqual({ label: owner, indicator: { kind: "progress", percent: 45 } });
   });
 
-  it("keeps the address alone while the model starts — no trailing text", () => {
+  it("shows a spinner while the model starts or its status has not arrived", () => {
     expect(
       selectHandleState(
         mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
@@ -162,7 +162,7 @@ describe("selectHandleState", () => {
         null,
         null,
       ),
-    ).toEqual({ label: owner, indicator: null });
+    ).toEqual({ label: owner, indicator: { kind: "spinner" } });
     expect(
       selectHandleState(
         mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
@@ -171,7 +171,45 @@ describe("selectHandleState", () => {
         null,
         null,
       ),
-    ).toEqual({ label: owner, indicator: null });
+    ).toEqual({ label: owner, indicator: { kind: "spinner" } });
+  });
+
+  it("shows a spinner for a running job with no known total", () => {
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        readyStatus,
+        storeStatus(),
+        jobsStatus({
+          extraction_backfill: {
+            phase: "running",
+            processed: 120,
+            total: 0,
+            updatedAtUnixMs: T0,
+          },
+        }),
+      ),
+    ).toEqual({ label: owner, indicator: { kind: "spinner" } });
+  });
+
+  it("lets the error dot win over other processing signals", () => {
+    expect(
+      selectHandleState(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+        false,
+        startingStatus,
+        storeStatus({ lastSyncError: "boom" }),
+        jobsStatus({
+          extraction_backfill: {
+            phase: "running",
+            processed: 120,
+            total: 31_000,
+            updatedAtUnixMs: T0,
+          },
+        }),
+      ),
+    ).toEqual({ label: owner, indicator: { kind: "error" } });
   });
 
   it("lets an import outrank a recorded error", () => {
@@ -355,6 +393,17 @@ describe("SourceHandle popover", () => {
     expect($accountDialog.get()).toBeNull();
   });
 
+  it("renders content lines only — no title element", () => {
+    setHealthy();
+    $jobs.set(readyJobs);
+    render(<SourceHandle />);
+
+    const dialog = openPopover();
+    expect(within(dialog).getByText(owner)).toBeDefined();
+    expect(within(dialog).getByText("Up to date")).toBeDefined();
+    expect(dialog.textContent).toBe(`${owner}Up to date`);
+  });
+
   it("falls back to the file label when no address was derived", () => {
     $accountStatus.set(mboxAccount("Archive.mbox"));
     $mlxStatus.set(readyStatus);
@@ -377,6 +426,19 @@ describe("SourceHandle popover", () => {
 
     // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
     expect(container.querySelector(".source-handle-spinner")).not.toBeNull();
+  });
+
+  it("shows a spinner in the header while the model starts", () => {
+    setHealthy();
+    $jobs.set(readyJobs);
+    act(() => {
+      $mlxStatus.set(startingStatus);
+    });
+    const { container } = render(<SourceHandle />);
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".source-handle-spinner")).not.toBeNull();
+    expect(within(openPopover()).getByText("Starting...")).toBeDefined();
   });
 
   it("shows a thin progress bar while the index job runs", () => {
