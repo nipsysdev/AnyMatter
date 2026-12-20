@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import AddAccountDialog from "./AddAccountDialog";
 import {
-  chooseSource,
   dropFile,
   DRAG_INSIDE,
   flush,
@@ -26,6 +25,7 @@ describe("mbox import errors", () => {
       loggingHandler(
         log,
         withBasename({
+          account_status: () => freshStatus,
           account_import_mbox: () => {
             throw new Error("import_no_messages");
           },
@@ -33,7 +33,7 @@ describe("mbox import errors", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -49,8 +49,6 @@ describe("mbox import errors", () => {
     expect(
       screen.getByRole("button", { name: "Drop your .mbox file or exported mailbox here" }),
     ).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByRole("dialog", { name: "Connect a mail source" })).toBeDefined();
   });
 
   it("shows an unknown rejection as the generic title with its detail", async () => {
@@ -66,7 +64,7 @@ describe("mbox import errors", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -101,7 +99,7 @@ describe("mbox import errors", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -132,7 +130,7 @@ describe("escape hatch", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {
@@ -147,7 +145,7 @@ describe("escape hatch", () => {
     expect(log.some((call) => call.cmd === "account_status")).toBe(true);
     expect(log.some((call) => call.cmd === "account_clear")).toBe(true);
     expect(
-      screen.getByRole("dialog", { name: "Connect a mail source" }),
+      screen.getByRole("dialog", { name: "Connect a .mbox file" }),
     ).toBeDefined();
   });
 
@@ -165,7 +163,7 @@ describe("escape hatch", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {
@@ -179,7 +177,7 @@ describe("escape hatch", () => {
 
     expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
     expect(
-      screen.getByRole("dialog", { name: "Connect a mail source" }),
+      screen.getByRole("dialog", { name: "Connect a .mbox file" }),
     ).toBeDefined();
   });
 
@@ -197,7 +195,7 @@ describe("escape hatch", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {
@@ -237,12 +235,13 @@ describe("unreadable archive", () => {
     );
     $accountStatusFailed.set(true);
     render(<AddAccountDialog mode="first-run" />);
+    await flush();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
 
     expect(
-      screen.getByRole("dialog", { name: "Connect a mail source" }),
+      screen.getByRole("dialog", { name: "Connect a .mbox file" }),
     ).toBeDefined();
     expect($accountStatusFailed.get()).toBe(false);
   });
@@ -257,6 +256,7 @@ describe("unreadable archive", () => {
     );
     $accountStatusFailed.set(true);
     render(<AddAccountDialog mode="first-run" />);
+    await flush();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush(5300);

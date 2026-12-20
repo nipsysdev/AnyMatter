@@ -1,8 +1,6 @@
 import type { JobId, JobProgress, JobsStatus } from "./store";
 
 const SLOT_ORDER: JobId[] = [
-  "mirror_sync",
-  "body_backfill",
   "extraction_backfill",
   "embedding_backfill",
 ];

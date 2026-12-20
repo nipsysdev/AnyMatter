@@ -1,23 +1,15 @@
 import { afterEach, beforeEach, vi } from "vitest";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { $accountStatus, $accountStatusFailed } from "./store";
-import { appleAccount, mboxAccount, noSourceAccount } from "./fixtures";
+import { mboxAccount, noSourceAccount } from "./fixtures";
 import { $jobs } from "../jobs/store";
-import { $ingestStatus } from "../ingest/store";
 import { $mlxStatus } from "../mlx/store";
-import type { AccountStatus, SourceKind } from "./ipc";
+import type { AccountStatus } from "./ipc";
 
-export const appleStatus = appleAccount();
 export const freshStatus = noSourceAccount();
-
-export function accountStatusFixture(
-  source: SourceKind | null,
-): AccountStatus {
-  if (source === null) return freshStatus;
-  return source === "apple" ? appleStatus : mboxAccount("Archive");
-}
+export const archiveStatus = mboxAccount("Archive");
 
 export type InvokeLog = { cmd: string; payload?: unknown };
 
@@ -46,19 +38,13 @@ export function withBasename(
   };
 }
 
-// Fake timers power the poll and the connected-screen countdown, so all
-// async settling goes through timer advancement — waitFor's real
-// timers would hang under them.
+// Fake timers power the connected-screen countdown, so all async
+// settling goes through timer advancement — waitFor's real timers
+// would hang under them.
 export async function flush(ms = 0) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
-}
-
-export async function chooseSource(name: RegExp | string) {
-  fireEvent.click(screen.getByRole("radio", { name }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await flush();
 }
 
 export const DROP_ZONE_LABEL =
@@ -99,11 +85,24 @@ export function setupDialogTest() {
     $accountStatus.set(null);
     $accountStatusFailed.set(false);
     $jobs.set(null);
-    $ingestStatus.set(null);
     $mlxStatus.set(null);
   });
   afterEach(() => {
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
   });
+}
+
+// The dialog always opens on the drop zone; drop a file the way the
+// drag events arrive and settle the synchronous invoke.
+export async function dropAndSettle(path = "/Users/x/Mail/Archive.mbox") {
+  stubDropZoneRect();
+  await act(async () => {
+    dropFile([path], DRAG_INSIDE);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+export function mboxStatusFixture(): AccountStatus {
+  return mboxAccount("Archive");
 }

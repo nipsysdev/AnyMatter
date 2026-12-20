@@ -7,8 +7,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { sourceName } from "./copy";
 import type { AddAccountFlow } from "./useAddAccountFlow";
+
+// The swap target is the dropped file's path; name it the way the
+// dialog did when the user chose it.
+function basenameLabel(path: string | null): string | null {
+  if (path === null) return null;
+  const lastSlash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return path.slice(lastSlash + 1);
+}
 
 export default function SwapConfirm({
   flow,
@@ -20,7 +27,7 @@ export default function SwapConfirm({
       <AlertDialogHeader>
         <AlertDialogTitle>
           Replace {flow.currentSource?.label ?? "your current source"} with{" "}
-          {sourceName(flow.swapTarget)}?
+          {basenameLabel(flow.swapTarget) ?? "a .mbox file"}?
         </AlertDialogTitle>
         <AlertDialogDescription>
           Switching replaces your current source. Everything AnyMatter

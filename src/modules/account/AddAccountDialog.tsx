@@ -5,8 +5,6 @@ import {
   Dialog,
   DialogContent,
 } from "@/components/ui/dialog";
-import AppleAccessStep from "./AppleAccessStep";
-import ChooseStep from "./ChooseStep";
 import ErrorStep from "./ErrorStep";
 import MboxStep from "./MboxStep";
 import ProgressStep from "./ProgressStep";
@@ -40,8 +38,6 @@ export default function AddAccountDialog({
           onInteractOutside={keepOpen}
           className="sm:max-w-md"
         >
-          {flow.step.name === "choose" && <ChooseStep flow={flow} />}
-          {flow.step.name === "apple-access" && <AppleAccessStep flow={flow} />}
           {flow.step.name === "mbox" && <MboxStep flow={flow} />}
           {flow.view.name === "progress" && <ProgressStep flow={flow} />}
           {flow.view.name === "error" && <ErrorStep flow={flow} />}

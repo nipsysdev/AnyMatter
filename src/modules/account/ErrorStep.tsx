@@ -31,7 +31,7 @@ export default function ErrorStep({
             Start over
           </Button>
         )}
-        <Button type="button" variant="outline" onClick={flow.backToChoose}>
+        <Button type="button" variant="outline" onClick={flow.backToImport}>
           Back
         </Button>
         <Button type="button" onClick={flow.retryFromError}>

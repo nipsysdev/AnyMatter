@@ -9,12 +9,9 @@ export type AccountSource = {
   label: string;
 };
 
-export type AccessResult = "granted" | "denied" | "mail_absent";
-
 export type AccountStatus = {
   source: AccountSource | null;
   messageCount: number;
-  access: AccessResult;
 };
 
 /** Any account://progress payload, keyed by its phase tag; only the
@@ -51,7 +48,6 @@ export const ACCOUNT_ERROR_CODES = [
   "import_store",
   "rollback_failed",
   "clear_not_allowed",
-  "action_not_allowed",
 ] as const;
 
 export type AccountErrorCode = (typeof ACCOUNT_ERROR_CODES)[number];
@@ -71,24 +67,10 @@ export function fetchAccountStatus(): Promise<AccountStatus> {
   return invoke<AccountStatus>(COMMANDS.accountStatus);
 }
 
-export function chooseAppleMail(): Promise<AccountStatus> {
-  return invoke<AccountStatus>(COMMANDS.accountChooseAppleMail);
-}
-
 export function importMbox(path: string): Promise<AccountStatus> {
   return invoke<AccountStatus>(COMMANDS.accountImportMbox, { path });
 }
 
 export function clearAccount(): Promise<AccountStatus> {
   return invoke<AccountStatus>(COMMANDS.accountClear);
-}
-
-export type AccessStatus = { access: AccessResult };
-
-export function checkAccess(): Promise<AccessStatus> {
-  return invoke<AccessStatus>(COMMANDS.accountCheckAccess);
-}
-
-export function relaunchApp(): Promise<void> {
-  return invoke(COMMANDS.relaunchApp).then(() => undefined);
 }
