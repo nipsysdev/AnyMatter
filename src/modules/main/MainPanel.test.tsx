@@ -66,14 +66,14 @@ describe("MainPanel composition", () => {
     expect(buttons.map((button) => button.textContent)).toEqual(["Archive - 12,400 messages"]);
   });
 
-  it("opens the switcher dialog from the handle", () => {
+  it("opens the status popover from the handle instead of the switcher dialog", () => {
     setup();
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
     fireEvent.click(screen.getByRole("button", { name: "Archive - 12,400 messages" }));
-    expect($accountDialog.get()).toEqual({ mode: "switcher" });
-    expect(screen.getByRole("dialog", { name: "Connect a .mbox file" })).toBeDefined();
+    expect($accountDialog.get()).toBeNull();
+    expect(within(screen.getByRole("dialog")).getByText("Up to date")).toBeDefined();
   });
 
   it("blocks with the first-run dialog while no source is set, hiding the main panel", () => {
