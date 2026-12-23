@@ -237,9 +237,7 @@ pub async fn ask(
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root: Option<PathBuf> = Some(crate::embeddings::models_home(
-        &crate::paths::data_dir(&app),
-    ));
+    let cache_root = crate::embeddings::app_models_home(&app);
     let abort = aborts.flag_for(request_id);
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -266,7 +264,7 @@ pub async fn ask(
             &model,
             &question,
             resource_root.as_deref(),
-            cache_root.as_deref(),
+            Some(cache_root.as_path()),
             &mut responder,
             &mut emit,
             &mut trace,

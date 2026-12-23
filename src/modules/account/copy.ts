@@ -12,7 +12,7 @@ const WINDOW_ACTION_UNAVAILABLE =
 export const ERROR_COPY: Record<AccountErrorCode, string> = {
   source_exists: "Another source is already active.",
   store_unavailable: "The local archive isn't available. Try again.",
-  source_store: "The local archive isn't available. Try again.",
+  source_store: "The source change didn't complete. Try again.",
   store_reset_failed:
     "The wipe didn't complete. Nothing was changed. Try again.",
   import_failed: "The import didn't complete. Try again.",

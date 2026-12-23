@@ -27,6 +27,13 @@ pub fn models_home(app_data: &std::path::Path) -> std::path::PathBuf {
     app_data.join("models")
 }
 
+/// The app's model cache under the resolved data dir — the one
+/// derivation shared by the ask path and the embedding sweep (both
+/// would otherwise re-spell `models_home(&paths::data_dir(..))`).
+pub fn app_models_home(app: &tauri::AppHandle) -> std::path::PathBuf {
+    models_home(&crate::paths::data_dir(app))
+}
+
 /// Env mutation is process-global: tests that touch ENV_MODEL_DIR
 /// serialize on this lock so parallel test threads never see each
 /// other's values.

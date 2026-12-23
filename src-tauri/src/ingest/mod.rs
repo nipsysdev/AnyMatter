@@ -13,7 +13,7 @@
 #[cfg(test)]
 pub(crate) mod fixture;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -389,13 +389,11 @@ fn spawn_embedding_backfill(app: AppHandle) {
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root: Option<PathBuf> = Some(crate::embeddings::models_home(
-        &crate::paths::data_dir(&app),
-    ));
+    let cache_root = crate::embeddings::app_models_home(&app);
     thread::spawn(move || {
         let mut embedder = match crate::embeddings::model_resolution(
             resource_root.as_deref(),
-            cache_root.as_deref(),
+            Some(cache_root.as_path()),
         ) {
             crate::embeddings::ModelResolution::Ready(dir) => {
                 match crate::embeddings::open_embedder(&dir) {

@@ -120,10 +120,10 @@ pub(crate) fn insert_active(
             eprintln!("[anymatter:account] source insert failed: store closed");
             Err(ERR_STORE_UNAVAILABLE)
         }
-        Some(Err(e)) => {
+        Some(Err(error)) => {
             let unique_race =
-                e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation);
-            let sql_code = e.sqlite_error_code();
+                error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation);
+            let sql_code = error.sqlite_error_code();
             eprintln!("[anymatter:account] source insert failed (sql_code={sql_code:?})");
             if unique_race {
                 Err(ERR_SOURCE_EXISTS)

@@ -83,7 +83,7 @@ describe("mbox import errors", () => {
     ["import_not_mbox", "That isn't a mailbox file or an Apple Mail export."],
     ["import_superseded", "The source changed during the import. Try again."],
     ["store_unavailable", "The local archive isn't available. Try again."],
-    ["source_store", "The local archive isn't available. Try again."],
+    ["source_store", "The source change didn't complete. Try again."],
     [
       "store_reset_failed",
       "The wipe didn't complete. Nothing was changed. Try again.",

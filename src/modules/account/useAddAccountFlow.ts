@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { basename } from "@tauri-apps/api/path";
-import { $jobs, findJob } from "../jobs/store";
 import { toError } from "../ipc";
 import { percent } from "@/lib/format";
 import {
@@ -109,7 +108,6 @@ export function useAddAccountFlow(
   const [importDone, setImportDone] = useState(false);
   const importInFlight = useRef(false);
   const account = useStore($accountStatus);
-  const jobs = useStore($jobs);
   const currentSource = account?.source ?? null;
   const closable = mode === "switcher";
 
@@ -218,11 +216,7 @@ export function useAddAccountFlow(
   // "progress", and holding the dialog open is a one-line switch away —
   // see ACCOUNT_CLOSE_CONDITION.
   const closeReady =
-    step.name === "progress" &&
-    closeConditionMet(ACCOUNT_CLOSE_CONDITION, {
-      importDone,
-      embedding: findJob(jobs, "embedding_backfill"),
-    });
+    step.name === "progress" && closeConditionMet(ACCOUNT_CLOSE_CONDITION, { importDone });
 
   useEffect(() => {
     if (!closeReady) return;

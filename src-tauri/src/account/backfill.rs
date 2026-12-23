@@ -33,8 +33,8 @@ struct BackfillDecision {
 
 fn backfill_choice(rows: &[(String, String)]) -> Option<BackfillDecision> {
     let has_apple = rows.iter().any(|(origin, _)| origin == "apple");
-    // The structural if-let replaces a dead `unwrap_or("mbox")`
-    // fallback: has_import already guarantees the find succeeds.
+    // No import-origin row — a fresh store or apple-only residue —
+    // yields None: the caller leaves the install unregistered.
     let import = rows.iter().find(|(origin, _)| origin == "import")?;
     let label = import
         .1
