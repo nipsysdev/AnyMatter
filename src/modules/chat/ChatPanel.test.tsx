@@ -1658,4 +1658,21 @@ describe("chat busy hint", () => {
     expect(reduced?.[0]).toContain(".busy-hint");
     expect(reduced?.[0]).toContain("animation: none");
   });
+
+  // Centering and the gap to the input row are layout concerns, so
+  // the assertion stays at stylesheet level: the hint must be
+  // centered and spaced with the app's 8px related-group value (the
+  // answer value/tail lines), not a section gap.
+  it("centers the hint and spaces it 8px above the input row", () => {
+    const css = readFileSync(
+      join(process.cwd(), "src", "modules", "chat", "ChatPanel.css"),
+      "utf8",
+    );
+    const rule = /\.busy-hint \{[^}]*\}/.exec(css);
+    expect(rule).not.toBeNull();
+    const block = rule?.[0] ?? "";
+    expect(block).toContain("text-align: center");
+    expect(block).toContain("margin-bottom: 8px");
+    expect(block).not.toContain("align-self: flex-end");
+  });
 });
