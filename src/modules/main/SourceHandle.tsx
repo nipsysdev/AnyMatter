@@ -34,6 +34,20 @@ export type HandleState = { label: string; indicator: HandleIndicator | null };
 // back to the plain count on a stall) even when no job event arrives.
 const TICK_MS = 1_000;
 
+// The ambient label cycling beside the loader while the pipeline works.
+// Deliberately not state-driven: the words are a heartbeat, not a phase
+// readout — the precise state stays in the popover.
+const AMBIENT_WORDS = ["Reading…", "Indexing…", "Preparing…"];
+const AMBIENT_ROTATE_MS = 3_000;
+const AMBIENT_FADE_MS = 200;
+
+function prefersReducedMotion(): boolean {
+  // jsdom and older webviews may not carry matchMedia at all.
+  return typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
+}
+
 function hasRecordedError(
   mlx: MlxStatus | null,
   store: StoreStatus | null,
@@ -199,6 +213,11 @@ function SourceHandle() {
   const store = useStore($storeStatus);
   const jobs = useStore($jobs);
   const [open, setOpen] = useState(false);
+  // One reduced-motion read at mount: the label either rotates with its
+  // soft cross-fade or holds the first word, still.
+  const [reducedMotion] = useState(prefersReducedMotion);
+  const [wordIndex, setWordIndex] = useState(0);
+  const [fading, setFading] = useState(false);
   // Status inputs live in state, not refs: the estimate must only change
   // on job events and on the tick, never mid-render.
   const [snapshot, setSnapshot] = useState<{
@@ -231,6 +250,29 @@ function SourceHandle() {
     };
   }, [hasActiveJob]);
 
+  const busy = isPipelineBusy(importing, mlx, store, jobs);
+
+  // A single timer owns the rotation: the word index changes only here,
+  // so the one-second estimate tick never disturbs the cycle. Each word
+  // fades out before the swap and the next one fades back in.
+  useEffect(() => {
+    if (!busy || reducedMotion) return undefined;
+    let swap: ReturnType<typeof setTimeout> | undefined;
+    const interval = setInterval(() => {
+      setFading(true);
+      swap = setTimeout(() => {
+        setWordIndex((previous) => (previous + 1) % AMBIENT_WORDS.length);
+        setFading(false);
+      }, AMBIENT_FADE_MS);
+    }, AMBIENT_ROTATE_MS);
+    return () => {
+      clearInterval(interval);
+      if (swap !== undefined) clearTimeout(swap);
+      setFading(false);
+      setWordIndex(0);
+    };
+  }, [busy, reducedMotion]);
+
   const state = selectHandleState(account, importing, mlx, store, jobs);
   if (state === null) return null;
   const processing = isProcessingIndicator(state.indicator);
@@ -254,6 +296,15 @@ function SourceHandle() {
           >
             {!processing && (
               <span className="source-handle-name">{state.label}</span>
+            )}
+            {busy && (
+              <span
+                className={`source-handle-ambient${
+                  fading ? " source-handle-ambient-fading" : ""
+                }`}
+              >
+                {AMBIENT_WORDS[reducedMotion ? 0 : wordIndex]}
+              </span>
             )}
             {state.indicator !== null && <Indicator indicator={state.indicator} />}
           </button>
