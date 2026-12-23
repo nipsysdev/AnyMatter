@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import MainPanel from "./MainPanel";
@@ -115,6 +117,25 @@ describe("MainPanel composition", () => {
     ]) {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
     }
+  });
+});
+
+describe("MainPanel toolbar chrome", () => {
+  // The bar height is a macOS chrome concern, so the assertion stays at
+  // stylesheet level: the toolbar must be the platform title-bar height
+  // (32px on Tahoe, where the system centers the traffic lights in that
+  // band) and keep its 84px left pad clearing the overlaid buttons.
+  it("sizes the toolbar to the macOS title-bar height with the traffic-light pad", () => {
+    vi.useFakeTimers();
+    const css = readFileSync(
+      join(process.cwd(), "src", "modules", "main", "MainPanel.css"),
+      "utf8",
+    );
+    const rule = /\.toolbar \{[^}]*\}/.exec(css);
+    expect(rule).not.toBeNull();
+    const block = rule?.[0] ?? "";
+    expect(block).toContain("height: 32px");
+    expect(block).toContain("padding: 0 12px 0 84px");
   });
 });
 
