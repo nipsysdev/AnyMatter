@@ -26,8 +26,7 @@ pub(super) fn rollback_wiped_import(
 }
 
 /// The clear's full store reset: the registry lives in the db, so it
-/// clears with everything else. The error text can embed the db path;
-/// the log carries the code only.
+/// clears with everything else.
 fn reset_store(store: &Store) -> Result<(), &'static str> {
     if store.reset(crate::store::now_unix_ms()).is_err() {
         eprintln!("[anymatter:account] store reset failed (code=store_reset_failed)");
@@ -36,8 +35,6 @@ fn reset_store(store: &Store) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Blocking body of `account_clear`: the reset deletes database
-/// files and the snapshot touches disk.
 fn clear_body(app: &AppHandle) -> Result<AccountStatus, String> {
     let store = app.state::<Store>();
     reset_store(&store).map_err(|code| code.to_string())?;
@@ -60,8 +57,7 @@ pub async fn account_clear(
         eprintln!("[anymatter:account] account clear rejected (code=clear_not_allowed)");
         return Err(ERR_CLEAR_NOT_ALLOWED.to_string());
     }
-    // The destructive body hops to the blocking pool; the window-label
-    // guard has already run inline.
+    // The window-label guard has already run inline.
     tauri::async_runtime::spawn_blocking(move || clear_body(&app))
         .await
         .map_err(|error| {

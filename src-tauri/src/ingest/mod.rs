@@ -54,13 +54,10 @@ const FILING_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
 /// model dir. The interval matches the body sweep's cadence.
 const EMBEDDING_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Process-lifetime spawn guard: the kb loops gate on the active
-/// source every tick, so they are spawned once and their work is
-/// decided by the registry.
+/// Process-lifetime spawn guard.
 static KB_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
 
-/// The knowledge-base sweeps: extraction, filing, embedding. They run
-/// while a source is active.
+/// The knowledge-base sweeps: extraction, filing, embedding.
 pub(crate) fn spawn_kb_loops(app: AppHandle) {
     if KB_LOOPS_SPAWNED.swap(true, Ordering::SeqCst) {
         return;
@@ -170,16 +167,10 @@ fn spawn_extraction_backfill(app: AppHandle) {
     });
 }
 
-/// The loop's skip guard: model not ready, yielding to a user-facing
-/// ask, or paused by the cross-process ask door — any one of the
-/// three pauses the tick.
 fn extraction_paused(is_ready: bool, yielding: bool, ask_may_proceed: bool) -> bool {
     !is_ready || yielding || !ask_may_proceed
 }
 
-/// Why an isolated extraction tick failed: a store error or a panic
-/// inside the tick. The loop routes both through the same error arm;
-/// the distinction exists so the panic path stays pinnable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExtractionTickFailure {
     Store,
@@ -208,10 +199,8 @@ where
     }
 }
 
-/// One typed tick inside the loop's panic isolation, the extraction
-/// tick's contract: a panic anywhere in one tick must not kill the
-/// loop thread — nothing was committed, so the next tick re-claims
-/// the same message.
+/// One typed tick inside the loop's panic isolation — the extraction
+/// tick's SAFETY contract applies unchanged.
 fn typed_facts_tick_isolated<L>(
     store: &Store,
     model: Option<&str>,
@@ -231,10 +220,8 @@ where
     }
 }
 
-/// Loop-level handling of one isolated typed tick: cadence telemetry
-/// on non-idle outcomes, a fixed-code error line on failure. The
-/// typed pass has no jobs slot — its sweep reports through telemetry
-/// lines only.
+/// The typed pass has no jobs slot — its sweep reports through
+/// telemetry lines only.
 fn handle_typed_tick(
     result: Result<TypedTickOutcome, ExtractionTickFailure>,
     outcomes: &mut u64,
@@ -253,10 +240,8 @@ fn handle_typed_tick(
     }
 }
 
-/// Loop-level handling of one isolated tick: cadence telemetry on
-/// non-idle outcomes, the progress feed on success, the error report
-/// with the telemetry line on failure. The AppHandle edges arrive as
-/// callbacks so the glue is testable without a Tauri app.
+/// The AppHandle edges arrive as callbacks so the glue is testable
+/// without a Tauri app.
 fn handle_extraction_tick(
     result: Result<TickOutcome, ExtractionTickFailure>,
     telemetry: &ExtractionTelemetry,

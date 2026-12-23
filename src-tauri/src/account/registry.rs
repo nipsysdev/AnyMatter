@@ -97,10 +97,9 @@ pub(crate) fn active_source_row_id(store: &Store) -> Option<i64> {
     active_source_row(store).map(|(_, id)| id)
 }
 
-/// Insert the one active source and return its row identity. Stable
-/// error codes only: the raw sqlite/open detail goes to stderr, the
-/// code is what reaches the webview. A lost check-then-insert race
-/// lands on the partial unique index and answers `source_exists`.
+/// Insert the one active source and return its row identity. A lost
+/// check-then-insert race lands on the partial unique index and
+/// answers `source_exists`.
 pub(crate) fn insert_active(
     store: &Store,
     kind: SourceKind,
@@ -180,10 +179,6 @@ pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<
     }
 }
 
-/// Stamp the derived mailbox-owner address onto the row an import
-/// created. A failed write surfaces as an error: the caller keeps the
-/// import's success and the label fallback rather than failing a
-/// finished import over its presentation metadata.
 pub(crate) fn set_source_address(
     store: &Store,
     row_id: i64,

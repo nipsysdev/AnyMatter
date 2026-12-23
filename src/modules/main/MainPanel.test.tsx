@@ -24,9 +24,6 @@ const appleStatus = mboxAccount("Archive.mbox", {
 const noSourceStatus = noSourceAccount();
 
 beforeEach(() => {
-  // Reset before the mock install, never after it: the dialog's always-on
-  // progress subscription unlistens during RTL cleanup, and an unlisten
-  // landing on a cleared mock rejects unhandled.
   clearMocks();
   $mlxStatus.set(null);
   $accountStatus.set(null);

@@ -31,10 +31,6 @@ pub(crate) fn drive_startup_plan(plan: StartupPlan, spawn_kb_loops: &mut dyn FnM
     }
 }
 
-/// The launch-time plan for this app state, executed for real. The
-/// spawn-once loop guard makes repeat calls safe — the account_status
-/// read path runs it again after a successful late reopen, where a
-/// failed startup open read as "no source" and spawned nothing.
 pub(crate) fn run_startup_plan(app: &tauri::AppHandle) {
     drive_startup_plan(startup_plan(active_kind(app)), &mut || {
         crate::ingest::spawn_kb_loops(app.clone())

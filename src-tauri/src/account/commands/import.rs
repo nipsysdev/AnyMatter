@@ -82,8 +82,6 @@ impl SourceGateState {
     }
 }
 
-/// Blocking body of `account_import_mbox`: path resolution, registry
-/// writes, the import transaction, and the rollback all touch disk.
 fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
     let (import_path, label) = resolve_mbox_source(path).map_err(|code| code.to_string())?;
     let store = open_guarded_store(app)?;
