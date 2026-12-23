@@ -13,7 +13,6 @@
 //! webview-readable by design and the picker/drop path is the only
 //! UI route into the command.
 
-mod backfill;
 mod commands;
 mod errors;
 mod gating;
@@ -23,7 +22,6 @@ mod startup;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-pub(crate) use backfill::backfill_source;
 pub use commands::{account_clear, account_import_mbox, account_status};
 pub(crate) use gating::source_active;
 pub(crate) use startup::run_startup_plan;

@@ -241,18 +241,14 @@ pub fn run() {
             // A database on disk must be open before anything reads
             // it: a closed store reads as empty through every registry
             // query, which presents a working account as absent. The
-            // upgrade backfill then registers pre-registry sources
-            // against a real store, and the startup plan decides which
-            // loops run.
+            // startup plan decides which loops run once the store is
+            // open.
             if let Some(store) = app.try_state::<store::Store>() {
-                if db_exists {
-                    if store.ensure_open(store::now_unix_ms()).is_err() {
-                        // Error detail stays out of the log — it can
-                        // embed the db path; the store surfaces its
-                        // last_error through store_status.
-                        eprintln!("[anymatter:store] startup open failed");
-                    }
-                    account::backfill_source(&store);
+                if db_exists && store.ensure_open(store::now_unix_ms()).is_err() {
+                    // Error detail stays out of the log — it can
+                    // embed the db path; the store surfaces its
+                    // last_error through store_status.
+                    eprintln!("[anymatter:store] startup open failed");
                 }
             }
 
@@ -268,9 +264,9 @@ pub fn run() {
             // The loops are spawn-once guarded, so the plan's
             // actions never multiply threads, and the plan is
             // idempotent — the account_status read path runs it again
-            // after a successful late reopen. The open and the
-            // backfill above are the plan's unconditional prefix; the
-            // plan decides only the source-dependent actions.
+            // after a successful late reopen. The open above is the
+            // plan's unconditional prefix; the plan decides only the
+            // source-dependent actions.
             account::run_startup_plan(app.handle());
 
             // MLX server lifecycle: acquire the shared SwiftLM sidecar through
