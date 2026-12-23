@@ -13,7 +13,9 @@ import {
 import {
   $accountStatus,
   $accountStatusFailed,
+  $importing,
   closeAccountDialog,
+  openImportWindow,
   retryAccountStatus,
   type AccountDialogMode,
 } from "./store";
@@ -114,6 +116,10 @@ export function useAddAccountFlow(
   const runImport = useCallback((path: string) => {
     if (importInFlight.current) return;
     importInFlight.current = true;
+    // The header's loader opens at the pick — the invocation, not the
+    // first throttled progress event — and holds through the handoff
+    // to the backfill jobs (see the importing atom in account/store).
+    openImportWindow();
     void basename(path)
       .then((fileLabel) => {
         setStep({ name: "progress", fileLabel, done: 0, total: 0 });
@@ -126,6 +132,9 @@ export function useAddAccountFlow(
       })
       .catch((cause: unknown) => {
         importInFlight.current = false;
+        // A failed import leaves nothing in flight: the error step
+        // owns the flow, so the header's loader closes here.
+        $importing.set(false);
         setStep(errorStep(cause));
       });
   }, []);

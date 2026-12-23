@@ -433,6 +433,88 @@ describe("SourceHandle popover", () => {
     expect(within(dialog).getByText("Up to date")).toBeDefined();
   });
 
+  it("keeps the loader through the import-to-jobs handoff — the address only at rest", () => {
+    useFakeClock();
+    setHealthy();
+    // Both backfill slots pristine: the import command answered but
+    // no loop has reported yet.
+    $jobs.set(jobsStatus());
+    act(() => {
+      $importing.set(true);
+    });
+    const { container } = render(<SourceHandle />);
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".source-handle-spinner")).not.toBeNull();
+    expect(screen.queryByText(owner)).toBeNull();
+
+    // First reports from both loops: the running-job loader takes
+    // over seamlessly — the address still stays out of the header.
+    act(() => {
+      $jobs.set(
+        jobsStatus({
+          extraction_backfill: {
+            phase: "running",
+            processed: 100,
+            total: 31_000,
+            updatedAtUnixMs: T0 + 1,
+          },
+          embedding_backfill: {
+            phase: "running",
+            processed: 0,
+            total: 31_000,
+            updatedAtUnixMs: T0 + 1,
+          },
+        }),
+      );
+    });
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".source-handle-progress")).not.toBeNull();
+    expect(screen.queryByText(owner)).toBeNull();
+
+    // Both sweeps done — and only now the header shows the address.
+    act(() => {
+      $jobs.set(
+        jobsStatus({
+          extraction_backfill: {
+            phase: "done",
+            processed: 31_000,
+            total: 31_000,
+            updatedAtUnixMs: T0 + 2,
+          },
+          embedding_backfill: {
+            phase: "done",
+            processed: 31_000,
+            total: 31_000,
+            updatedAtUnixMs: T0 + 2,
+          },
+        }),
+      );
+    });
+    expect(screen.getByRole("button").textContent).toBe(owner);
+  });
+
+  it("keeps the loader when an account-status refresh lands mid-import", () => {
+    setHealthy();
+    $jobs.set(jobsStatus());
+    act(() => {
+      $importing.set(true);
+    });
+    const { container } = render(<SourceHandle />);
+
+    // A focus pull mid-import reads the registry row the import
+    // already stamped — the loader must not drop.
+    act(() => {
+      $accountStatus.set(
+        mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
+      );
+    });
+
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".source-handle-spinner")).not.toBeNull();
+    expect(screen.queryByText(owner)).toBeNull();
+  });
+
   it("shows a spinner in the header while the model starts — the address moves to the popover", () => {
     setHealthy();
     $jobs.set(readyJobs);

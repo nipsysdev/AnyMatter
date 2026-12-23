@@ -1,6 +1,11 @@
 import { atom } from "nanostores";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  $jobs,
+  type JobProgress,
+  type JobsStatus,
+} from "../jobs/store";
+import {
   fetchAccountStatus,
   onAccountProgress,
   type AccountStatus,
@@ -20,14 +25,56 @@ export const $accountStatusFailed = atom(false);
 
 export const $accountDialog = atom<AccountDialog>(null);
 
-// True while an import command is writing: the account://progress
-// stream drives it, and any account-status refresh closes it — the
-// importing command answers the finished source row.
+// True from the moment an import command is invoked until the job
+// registry takes over the narration. The import command answers as
+// soon as the messages are written — long before the backfill loops
+// make their first reports — and an account-status refresh can land
+// mid-import (a focus pull sees the registry row the import already
+// stamped), so closing the flag on either dropped the header's
+// loader exactly inside the pipeline. It now holds until both job
+// slots have reported since the import started, until a slot fails
+// (the error dot wins), or until the source is gone.
 export const $importing = atom(false);
 
-$accountStatus.subscribe(() => {
-  $importing.set(false);
+// The handoff's freshness baseline: a slot stamp left over from a
+// swapped-out import must never satisfy the handoff, so a terminal
+// stamp only counts once it landed after the import started. An
+// actively working slot counts regardless — its loader is already
+// narrating.
+let importStartedAtMs = 0;
+
+function slotReportedSince(job: JobProgress, startedAtMs: number): boolean {
+  if (job.phase === "running" || job.phase === "fetching_model") return true;
+  return job.updatedAtUnixMs > startedAtMs;
+}
+
+function importHandoverReached(status: JobsStatus | null): boolean {
+  const jobs = status?.jobs ?? [];
+  return (
+    jobs.length > 0 &&
+    jobs.every((job) => slotReportedSince(job, importStartedAtMs))
+  );
+}
+
+$jobs.subscribe((status) => {
+  if (!$importing.get()) return;
+  const failed = status?.jobs.some((job) => job.phase === "error") ?? false;
+  if (failed || importHandoverReached(status)) {
+    $importing.set(false);
+  }
 });
+
+$accountStatus.subscribe((status) => {
+  // A wipe leaves nothing for the loader to cover.
+  if (status !== null && status.source === null) $importing.set(false);
+});
+
+// Opens the loader at the pick — the import invocation, not the
+// first throttled progress event — and stamps the handoff baseline.
+export function openImportWindow(): void {
+  importStartedAtMs = Date.now();
+  $importing.set(true);
+}
 
 export const STATUS_RETRY_DELAYS_MS = [250, 1000, 4000] as const;
 
@@ -107,7 +154,7 @@ export function initAccount(): void {
   pullAccountStatus();
   onAccountProgress((progress) => {
     if (progress.phase === "importing") {
-      $importing.set(true);
+      openImportWindow();
     }
   }).catch((cause: unknown) => {
     console.error("[anymatter] account progress listener failed:", cause);

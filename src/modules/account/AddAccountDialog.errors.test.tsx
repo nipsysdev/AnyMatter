@@ -12,7 +12,7 @@ import {
   stubDropZoneRect,
   withBasename,
 } from "./dialog-test-helpers";
-import { $accountStatusFailed } from "./store";
+import { $accountStatusFailed, $importing } from "./store";
 import { mboxAccount } from "./fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 
@@ -44,6 +44,9 @@ describe("mbox import errors", () => {
     expect(screen.getByText("That file contains no messages.")).toBeDefined();
     expect(screen.queryByText("Something went wrong.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    // A failed import leaves nothing in flight: the header's loader
+    // must have closed with it.
+    expect($importing.get()).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
     expect(
