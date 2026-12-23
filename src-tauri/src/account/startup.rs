@@ -91,7 +91,12 @@ mod tests {
         {
             let seeded = Store::new(db_path.clone());
             seeded.ensure_open(1_000).unwrap();
-            crate::account::test_support::insert_mailbox(&seeded, 1, "mbox-import://Archive", "import");
+            crate::account::test_support::insert_mailbox(
+                &seeded,
+                1,
+                "mbox-import://Archive",
+                "import",
+            );
         }
         let store = Store::new(db_path);
         backfill_source(&store);

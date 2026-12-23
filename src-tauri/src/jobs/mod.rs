@@ -298,15 +298,25 @@ mod tests {
     #[test]
     fn apply_returns_none_when_nothing_advanced() {
         let mut slots = initial_slots();
-        assert!(
-            apply_slot(&mut slots, JobId::ExtractionBackfill, JobPhase::Running, 1, 4, 100)
-                .is_some()
-        );
+        assert!(apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Running,
+            1,
+            4,
+            100
+        )
+        .is_some());
         // Timestamp-only touch: not an advance, slot stays untouched.
-        assert!(
-            apply_slot(&mut slots, JobId::ExtractionBackfill, JobPhase::Running, 1, 4, 999)
-                .is_none()
-        );
+        assert!(apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Running,
+            1,
+            4,
+            999
+        )
+        .is_none());
         assert_eq!(slots[0].updated_at_unix_ms, 100);
         assert_eq!(slots[1].phase, JobPhase::Idle);
     }
@@ -355,7 +365,14 @@ mod tests {
     #[test]
     fn done_moves_back_to_running_when_new_pending_arrives() {
         let mut slots = initial_slots();
-        apply_slot(&mut slots, JobId::ExtractionBackfill, JobPhase::Done, 4, 4, 100);
+        apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Done,
+            4,
+            4,
+            100,
+        );
         let snap = apply_slot(
             &mut slots,
             JobId::ExtractionBackfill,
@@ -372,16 +389,34 @@ mod tests {
     #[test]
     fn error_is_sticky_and_retains_counts() {
         let mut slots = initial_slots();
-        apply_slot(&mut slots, JobId::ExtractionBackfill, JobPhase::Running, 3, 4, 100);
-        let snap =
-            apply_slot(&mut slots, JobId::ExtractionBackfill, JobPhase::Error, 3, 4, 200)
-                .unwrap();
+        apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Running,
+            3,
+            4,
+            100,
+        );
+        let snap = apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Error,
+            3,
+            4,
+            200,
+        )
+        .unwrap();
         assert_eq!(snap.jobs[0].phase, JobPhase::Error);
         assert_eq!((snap.jobs[0].processed, snap.jobs[0].total), (3, 4));
-        assert!(
-            apply_slot(&mut slots, JobId::ExtractionBackfill, JobPhase::Error, 3, 4, 300)
-                .is_none()
-        );
+        assert!(apply_slot(
+            &mut slots,
+            JobId::ExtractionBackfill,
+            JobPhase::Error,
+            3,
+            4,
+            300
+        )
+        .is_none());
     }
 
     #[test]
