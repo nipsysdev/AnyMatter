@@ -60,7 +60,7 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let is_mbox_named = |candidate: &Path| {
         candidate
             .extension()
-            .is_some_and(|extension| extension == "mbox")
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mbox"))
     };
     let canonical = match wanted.canonicalize() {
         Ok(canonical) => canonical,
@@ -378,6 +378,32 @@ mod tests {
             resolve_mbox_source(&dir.join("missing.mbox").to_string_lossy()),
             Err(ERR_IMPORT_NOT_MBOX)
         );
+    }
+
+    /// Real-world Apple Mail exports present `.mbox` in any letter
+    /// case, so the resolution matches the extension without regard
+    /// to case, and the registry label keeps the chosen name as-is.
+    #[test]
+    fn mbox_extension_matches_regardless_of_case() {
+        let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-case");
+        let dir = scratch.path().to_path_buf();
+        let upper = dir.join("Archive.MBOX");
+        std::fs::write(&upper, two_message_mbox()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&upper.to_string_lossy()).unwrap();
+        assert_eq!(resolved, upper.canonicalize().unwrap());
+        assert_eq!(label, "Archive.MBOX");
+
+        let mixed = dir.join("Archive.Mbox");
+        std::fs::write(&mixed, two_message_mbox()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&mixed.to_string_lossy()).unwrap();
+        assert_eq!(resolved, mixed.canonicalize().unwrap());
+        assert_eq!(label, "Archive.Mbox");
+
+        let lower = dir.join("Archive.mbox");
+        std::fs::write(&lower, two_message_mbox()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&lower.to_string_lossy()).unwrap();
+        assert_eq!(resolved, lower.canonicalize().unwrap());
+        assert_eq!(label, "Archive.mbox");
     }
 
     /// An Apple Mail export package resolves to its inner mbox file,
