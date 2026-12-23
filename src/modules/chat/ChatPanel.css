@@ -48,6 +48,33 @@
   align-items: center;
 }
 
+/* Busy hint above the input row: right-aligned small muted line,
+   breathing opacity while the pipeline works. Under reduced motion
+   the text holds still. */
+.busy-hint {
+  flex: 0 0 auto;
+  align-self: flex-end;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.4);
+  animation: busy-hint-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes busy-hint-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy-hint {
+    animation: none;
+  }
+}
+
 .input-row input {
   flex: 1 1 auto;
   font-size: 13px;
@@ -100,6 +127,9 @@
   }
   .generating {
     color: rgba(255, 255, 255, 0.45);
+  }
+  .busy-hint {
+    color: rgba(255, 255, 255, 0.4);
   }
   .input-row input {
     background: rgba(255, 255, 255, 0.1);

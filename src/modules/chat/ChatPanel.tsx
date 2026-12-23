@@ -8,6 +8,10 @@ import {
 } from "react";
 import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";
+import { $importing } from "../account/store";
+import { $jobs } from "../jobs/store";
+import { $storeStatus } from "../store/store";
+import { isPipelineBusy } from "../main/SourceHandle";
 import {
   $error,
   $form,
@@ -89,6 +93,9 @@ function responseBody(response: {
 
 function ChatPanel() {
   const status = useStore($mlxStatus);
+  const importing = useStore($importing);
+  const jobs = useStore($jobs);
+  const storeStatus = useStore($storeStatus);
   const input = useStore($input);
   const reply = useStore($reply);
   const sending = useStore($sending);
@@ -101,6 +108,10 @@ function ChatPanel() {
   const ready = !!status?.ready;
   const failed = status?.phase === "failed";
   const waking = !ready && !failed;
+  // The pipeline hint shares the header indicator's busy definition —
+  // an import in flight, a running job, or a model not yet ready; a
+  // recorded error is not busy (the red dot owns errors).
+  const busy = isPipelineBusy(importing, status, storeStatus, jobs);
 
   useEffect(() => {
     if (ready) void loadGreeting();
@@ -167,6 +178,11 @@ function ChatPanel() {
           {waking && !sending && (
             <div className="generating" role="status">
               {status?.detail ?? "Starting…"}
+            </div>
+          )}
+          {busy && (
+            <div className="busy-hint">
+              Still reading your mail — answers may be incomplete
             </div>
           )}
           <div className="input-row">

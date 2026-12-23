@@ -53,6 +53,23 @@ function isModelBusy(mlx: MlxStatus | null): boolean {
   return mlx === null || (mlx.phase !== "ready" && mlx.phase !== "failed");
 }
 
+// The one busy definition, shared by the header indicator and the
+// chat panel's hint: an import in flight, or — when nothing is
+// recorded as failed — a running job or a model that has not reached
+// ready or failed. A recorded error is not busy: the red dot owns
+// errors, so the hint stays quiet exactly when the indicator shows
+// the dot.
+export function isPipelineBusy(
+  importing: boolean,
+  mlx: MlxStatus | null,
+  store: StoreStatus | null,
+  jobs: JobsStatus | null,
+): boolean {
+  if (importing) return true;
+  if (hasRecordedError(mlx, store, jobs)) return false;
+  return selectRunningJob(jobs) !== null || isModelBusy(mlx);
+}
+
 // The header's one state: the owner's address stays the label, and the
 // indicator carries everything else — an import spinner, a job loader,
 // or the error dot whose details live in the popover. Import outranks
@@ -87,7 +104,8 @@ export function selectHandleState(
         }
       : { label: identity, indicator: { kind: "spinner" } };
   }
-  if (isModelBusy(mlx)) return { label: identity, indicator: { kind: "spinner" } };
+  if (isPipelineBusy(importing, mlx, store, jobs))
+    return { label: identity, indicator: { kind: "spinner" } };
   return { label: identity, indicator: null };
 }
 
