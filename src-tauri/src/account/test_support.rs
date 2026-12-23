@@ -57,7 +57,3 @@ pub(crate) fn insert_mailbox(store: &Store, mail_rowid: i64, url: &str, origin: 
         .unwrap()
         .unwrap();
 }
-
-pub(crate) fn write_consent_flag(dir: &Path) {
-    std::fs::write(crate::ingest::consent_flag_path(dir), b"").unwrap();
-}

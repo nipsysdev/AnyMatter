@@ -9,13 +9,13 @@ import {
   initAccount,
   STATUS_RETRY_DELAYS_MS,
 } from "../account/store";
-import { appleAccount, noSourceAccount } from "../account/fixtures";
+import { mboxAccount, noSourceAccount } from "../account/fixtures";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus } from "../account/ipc";
 
-const appleStatus = appleAccount();
+const appleStatus = mboxAccount("Archive");
 const noSourceStatus = noSourceAccount();
 
 beforeEach(() => {
@@ -63,7 +63,7 @@ describe("MainPanel composition", () => {
     render(<MainPanel />);
 
     const buttons = within(screen.getByRole("banner")).getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["Apple Mail - 12,400 messages"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["Archive - 12,400 messages"]);
   });
 
   it("opens the switcher dialog from the handle", () => {
@@ -71,9 +71,9 @@ describe("MainPanel composition", () => {
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Apple Mail - 12,400 messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive - 12,400 messages" }));
     expect($accountDialog.get()).toEqual({ mode: "switcher" });
-    expect(screen.getByRole("dialog", { name: "Connect a mail source" })).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Connect a .mbox file" })).toBeDefined();
   });
 
   it("blocks with the first-run dialog while no source is set, hiding the main panel", () => {
@@ -81,8 +81,8 @@ describe("MainPanel composition", () => {
     const { container } = render(<MainPanel />);
 
     expect($accountDialog.get()).toEqual({ mode: "first-run" });
-    expect(screen.getByRole("dialog", { name: "Connect a mail source" })).toBeDefined();
-    expect(screen.getByText(/Choose where your mail comes from/)).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Connect a .mbox file" })).toBeDefined();
+    expect(screen.getByText(/Import a mail archive/)).toBeDefined();
     // container query: the aria-hidden sits on the wrapper the view owns.
     // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
     expect(container.querySelector(".main")?.getAttribute("aria-hidden")).toBe("true");

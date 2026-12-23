@@ -43,7 +43,7 @@ describe("JobsRow", () => {
   it("shows the formatted counts line for a running job", () => {
     $jobs.set(
       jobsStatus({
-        body_backfill: {
+        extraction_backfill: {
           phase: "running",
           processed: 1789,
           total: 11806,
@@ -53,7 +53,7 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    const line = `${formatCount(1789)} / ${formatCount(11806)} Message bodies`;
+    const line = `${formatCount(1789)} / ${formatCount(11806)} Extraction`;
     expect(queryByClassName("jobs-label")?.textContent).toBe(line);
     const dot = screen.getByRole("status");
     expect(dot.getAttribute("data-state")).toBe("loading");
@@ -64,13 +64,13 @@ describe("JobsRow", () => {
     const now = Date.now();
     $jobs.set(
       jobsStatus({
-        mirror_sync: {
+        extraction_backfill: {
           phase: "running",
           processed: 10,
           total: 500,
           updatedAtUnixMs: now - 5000,
         },
-        body_backfill: {
+        embedding_backfill: {
           phase: "running",
           processed: 1789,
           total: 11806,
@@ -81,22 +81,22 @@ describe("JobsRow", () => {
     render(<JobsRow />);
 
     expect(queryByClassName("jobs-label")?.textContent).toBe(
-      `${formatCount(1789)} / ${formatCount(11806)} Message bodies`,
+      `${formatCount(1789)} / ${formatCount(11806)} Semantic index`,
     );
-    expect(screen.queryByText(/Mail mirror/)).toBeNull();
+    expect(screen.queryByText(/Extraction/)).toBeNull();
   });
 
-  it("prefers the mirror job when it is the most recently updated runner", () => {
+  it("prefers the extraction job when it is the most recently updated runner", () => {
     const now = Date.now();
     $jobs.set(
       jobsStatus({
-        mirror_sync: {
+        extraction_backfill: {
           phase: "running",
           processed: 10,
           total: 500,
           updatedAtUnixMs: now,
         },
-        body_backfill: {
+        embedding_backfill: {
           phase: "running",
           processed: 1789,
           total: 11806,
@@ -107,9 +107,9 @@ describe("JobsRow", () => {
     render(<JobsRow />);
 
     expect(queryByClassName("jobs-label")?.textContent).toBe(
-      `${formatCount(10)} / ${formatCount(500)} Mail mirror`,
+      `${formatCount(10)} / ${formatCount(500)} Extraction`,
     );
-    expect(screen.queryByText(/Message bodies/)).toBeNull();
+    expect(screen.queryByText(/Semantic index/)).toBeNull();
   });
 
   it("shows a done line within the dwell and hides once it expires", () => {
@@ -145,7 +145,7 @@ describe("JobsRow", () => {
           total: 42,
           updatedAtUnixMs: now - 2000,
         },
-        mirror_sync: {
+        embedding_backfill: {
           phase: "done",
           processed: 7,
           total: 7,
@@ -155,24 +155,24 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    expect(screen.getByText("Mail mirror done")).toBeDefined();
+    expect(screen.getByText("Semantic index done")).toBeDefined();
 
     act(() => {
       vi.advanceTimersByTime(DWELL_MS - 2000 + 1);
     });
-    expect(screen.getByText("Mail mirror done")).toBeDefined();
+    expect(screen.getByText("Semantic index done")).toBeDefined();
 
     act(() => {
       vi.advanceTimersByTime(2000);
     });
-    expect(screen.queryByText("Mail mirror done")).toBeNull();
+    expect(screen.queryByText("Semantic index done")).toBeNull();
   });
 
   it("hides the completion after a running job transitions to done in place", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     $jobs.set(
       jobsStatus({
-        mirror_sync: {
+        embedding_backfill: {
           phase: "running",
           processed: 7,
           total: 7,
@@ -183,13 +183,13 @@ describe("JobsRow", () => {
     render(<JobsRow />);
 
     expect(
-      screen.getByText(`${formatCount(7)} / ${formatCount(7)} Mail mirror`),
+      screen.getByText(`${formatCount(7)} / ${formatCount(7)} Semantic index`),
     ).toBeDefined();
 
     act(() => {
       $jobs.set(
         jobsStatus({
-          mirror_sync: {
+          embedding_backfill: {
             phase: "done",
             processed: 7,
             total: 7,
@@ -198,19 +198,19 @@ describe("JobsRow", () => {
         }),
       );
     });
-    expect(screen.getByText("Mail mirror done")).toBeDefined();
+    expect(screen.getByText("Semantic index done")).toBeDefined();
 
     act(() => {
       vi.advanceTimersByTime(DWELL_MS + 1);
     });
-    expect(screen.queryByText("Mail mirror done")).toBeNull();
+    expect(screen.queryByText("Semantic index done")).toBeNull();
   });
 
   it("never shows a done line that is already stale on first render", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     $jobs.set(
       jobsStatus({
-        mirror_sync: {
+        embedding_backfill: {
           phase: "done",
           processed: 7,
           total: 7,
@@ -232,7 +232,7 @@ describe("JobsRow", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     $jobs.set(
       jobsStatus({
-        body_backfill: {
+        extraction_backfill: {
           phase: "error",
           processed: 3,
           total: 9,
@@ -242,7 +242,7 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    expect(screen.getByText("Message bodies error")).toBeDefined();
+    expect(screen.getByText("Extraction error")).toBeDefined();
     expect(screen.getByRole("status").getAttribute("data-state")).toBe(
       "failed",
     );
@@ -250,20 +250,20 @@ describe("JobsRow", () => {
     act(() => {
       vi.advanceTimersByTime(600_000);
     });
-    expect(screen.getByText("Message bodies error")).toBeDefined();
+    expect(screen.getByText("Extraction error")).toBeDefined();
   });
 
   it("lets an error win over a newer running job", () => {
     const now = Date.now();
     $jobs.set(
       jobsStatus({
-        mirror_sync: {
+        extraction_backfill: {
           phase: "running",
           processed: 1,
           total: 2,
           updatedAtUnixMs: now,
         },
-        body_backfill: {
+        embedding_backfill: {
           phase: "error",
           processed: 3,
           total: 9,
@@ -273,8 +273,8 @@ describe("JobsRow", () => {
     );
     render(<JobsRow />);
 
-    expect(screen.getByText("Message bodies error")).toBeDefined();
-    expect(screen.queryByText(/Mail mirror/)).toBeNull();
+    expect(screen.getByText("Semantic index error")).toBeDefined();
+    expect(screen.queryByText(/Extraction/)).toBeNull();
   });
 });
 
@@ -435,7 +435,7 @@ describe("fetching_model", () => {
           total: 4,
           updatedAtUnixMs: now - 1000,
         },
-        body_backfill: {
+        extraction_backfill: {
           phase: "running",
           processed: 1,
           total: 2,
@@ -446,7 +446,7 @@ describe("fetching_model", () => {
     render(<JobsRow />);
 
     expect(
-      screen.getByText(`${formatCount(1)} / ${formatCount(2)} Message bodies`),
+      screen.getByText(`${formatCount(1)} / ${formatCount(2)} Extraction`),
     ).toBeDefined();
     expect(screen.queryByText(/Semantic index/)).toBeNull();
   });
@@ -476,7 +476,7 @@ describe("selectVisibleJob", () => {
   it("breaks an active tie between a running and a fetching job by recency", () => {
     const now = 5_000_000;
     const status = jobsStatus({
-      body_backfill: {
+      extraction_backfill: {
         phase: "running",
         processed: 1,
         total: 2,
@@ -513,13 +513,13 @@ describe("selectVisibleJob", () => {
   it("prefers an error over a fresh done job", () => {
     const now = 5_000_000;
     const status = jobsStatus({
-      mirror_sync: {
+      extraction_backfill: {
         phase: "error",
         processed: 1,
         total: 9,
         updatedAtUnixMs: now - 60_000,
       },
-      body_backfill: {
+      embedding_backfill: {
         phase: "done",
         processed: 5,
         total: 5,
@@ -527,19 +527,19 @@ describe("selectVisibleJob", () => {
       },
     });
 
-    expect(selectVisibleJob(status, now)?.id).toBe("mirror_sync");
+    expect(selectVisibleJob(status, now)?.id).toBe("extraction_backfill");
   });
 
   it("breaks an error tie by the most recent update", () => {
     const now = 5_000_000;
     const status = jobsStatus({
-      mirror_sync: {
+      extraction_backfill: {
         phase: "error",
         processed: 1,
         total: 9,
         updatedAtUnixMs: now - 30_000,
       },
-      body_backfill: {
+      embedding_backfill: {
         phase: "error",
         processed: 2,
         total: 9,
@@ -547,6 +547,6 @@ describe("selectVisibleJob", () => {
       },
     });
 
-    expect(selectVisibleJob(status, now)?.id).toBe("body_backfill");
+    expect(selectVisibleJob(status, now)?.id).toBe("embedding_backfill");
   });
 });

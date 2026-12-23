@@ -1,7 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
 mod account;
@@ -10,7 +9,7 @@ mod body;
 pub mod embeddings;
 pub mod headless;
 pub(crate) mod import;
-pub mod ingest;
+mod ingest;
 mod jobs;
 mod mlx;
 mod paths;
@@ -24,6 +23,14 @@ fn shutdown(app: &tauri::AppHandle) {
     if let Some(s) = app.try_state::<mlx::MlxServer>() {
         s.kill();
     }
+}
+
+/// Close the main window's app: shut the MLX server down and exit.
+/// Called from the window-close path so closing the window quits the
+/// app.
+fn quit_now(app: &tauri::AppHandle) {
+    shutdown(app);
+    app.exit(0);
 }
 
 /// CLI counterpart of the app's startup sweep: kill orphaned sidecar
@@ -48,26 +55,7 @@ pub fn cli_startup_sweep() {
 
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
-    shutdown(&app);
-    app.exit(0);
-}
-
-/// Escape hatch for the Full Disk Access step: restart the process so
-/// macOS re-evaluates permissions. `restart()` delivers
-/// ExitRequested/Exit only when called off the main thread — the async
-/// command runs on a worker thread, so the MLX sidecar shutdown in the
-/// run loop still executes before the relaunch. The future this
-/// command resolves never settles: `restart()` exits the process
-/// mid-await by design.
-#[tauri::command]
-async fn relaunch_app(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
-    // Process-wide actions run only from the app's own window
-    // surfaces, like the destructive reset.
-    if !crate::store::reset_allowed_from(window.label()) {
-        eprintln!("[anymatter] relaunch rejected: not allowed from this window");
-        return Err(crate::account::ERR_ACTION_NOT_ALLOWED.to_string());
-    }
-    app.restart();
+    quit_now(&app);
 }
 
 /// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
@@ -208,6 +196,14 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_menu_event(|app, event| {
+            // ⌘,/Settings… raises the settings window in Rust — no
+            // webview event round-trip. The predefined Quit (⌘Q)
+            // terminates through ExitRequested, where shutdown runs.
+            if event.id().as_ref() == "settings" {
+                open_settings_window(app);
+            }
+        })
         .setup(|app| {
             build_app_menu(app)?;
 
@@ -236,46 +232,8 @@ pub fn run() {
                     );
                 }
             }
-            let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            // Item order matters: ui::tray's delegate retitles item 0
-            // (the state-aware entry) at every menu open.
-            let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
-
-            let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
-                .tooltip("AnyMatter")
-                .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
-                    "../icons/menubar.png"
-                ))?)
-                .menu(&menu)
-                .on_menu_event(|app, ev| {
-                    // Tauri menu events are global: this closure sees
-                    // app-menu-bar items too, not just the tray's own.
-                    if ev.id().as_ref() == "quit" {
-                        shutdown(app);
-                        app.exit(0);
-                    } else if ev.id().as_ref() == "toggle_main" {
-                        ui::main_window::show_or_hide(app);
-                    } else if ev.id().as_ref() == "settings" {
-                        open_settings_window(app);
-                    }
-                })
-                .build(app)?;
-            #[cfg(target_os = "macos")]
-            ui::tray::install_state_aware_entry(&tray, app.handle().clone());
-            std::mem::forget(tray);
-
-            // Mail ingestion: consent-flag gating for Full Disk Access
-            // (the Envelope Index read). `pub mod` so the
-            // envelope_probe dev bin can reach it.
-            app.manage(ingest::IngestServer::new(ingest::consent_flag_path(
-                &data_dir,
-            )));
-
-            // The app-owned store (mail mirror + FTS + classification
-            // ledger) has no flag of its own: ingest start opens it
-            // via store::ensure_enabled. Managed before the loops so
+            // The app-owned store (FTS index + classification ledger
+            // over the imported archive). Managed before the loops so
             // that first call finds it.
             let db_exists = data_dir.join("anymatter.db").exists();
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
@@ -294,7 +252,7 @@ pub fn run() {
                         // last_error through store_status.
                         eprintln!("[anymatter:store] startup open failed");
                     }
-                    account::backfill_source(&store, &data_dir);
+                    account::backfill_source(&store);
                 }
             }
 
@@ -330,19 +288,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit,
-            relaunch_app,
             account::account_status,
-            account::account_choose_apple_mail,
             account::account_import_mbox,
             account::account_clear,
-            account::account_check_access,
             ask::ask,
             ask::ask_cancel,
             ask::greeting::ask_greeting,
             mlx::mlx_status,
-            ingest::ingest_status,
-            ingest::ingest_start,
-            ingest::open_full_disk_access_settings,
             jobs::jobs_status,
             store::store_status,
             store::store_reset

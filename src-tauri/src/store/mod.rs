@@ -1,7 +1,7 @@
-//! The AnyMatter-owned store: one SQLite database holding the mail
-//! mirror, FTS index, and classification ledger. Its lifecycle rides
-//! ingest's consent flag — `ensure_enabled` (called from ingest start)
-//! opens or creates it; there is no separate flag file or permission.
+//! The AnyMatter-owned store: one SQLite database holding the imported
+//! archive's FTS index and classification ledger. It opens at startup
+//! when a database file exists, and on the first import otherwise;
+//! there is no separate flag file or permission.
 //!
 //! PRIVACY: `StoreStatus` carries counts, ids, and error strings only —
 //! never message-derived text.
@@ -40,7 +40,6 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
 
 struct StoreInner {
     conn: Option<rusqlite::Connection>,
@@ -237,15 +236,6 @@ pub(crate) fn now_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-/// Lifecycle hook for the rest of the app (ingest start): open the
-/// store if it is not open yet. Cheap when already open.
-pub(crate) fn ensure_enabled<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let store = app
-        .try_state::<Store>()
-        .ok_or_else(|| "store not managed".to_string())?;
-    store.ensure_open(now_unix_ms())
 }
 
 // ---- Tauri commands ----

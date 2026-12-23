@@ -8,18 +8,28 @@
 //! PRIVACY: log lines carry phases and counts only — never
 //! message-derived text.
 
+#[cfg(test)]
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::Connection;
 
-use crate::ingest::envelope::percent_encode_path;
+#[cfg(test)]
+use rusqlite::{params, OptionalExtension};
+
+#[cfg(test)]
 use crate::jobs::JobPhase;
+#[cfg(test)]
 use crate::store::rebuild::wipe_derived;
+#[cfg(test)]
 use crate::store::{now_unix_ms, Store};
 
+#[cfg(test)]
 const BATCH: i64 = 5000;
+#[cfg(test)]
 const CHUNK: i64 = 2000;
+#[cfg(test)]
 const KEY_WATERMARK: &str = "messages_max_rowid";
+#[cfg(test)]
 const KEY_RECONCILE_CURSOR: &str = "reconcile_cursor";
 
 /// Derivation version of the mirror layer; stamp values in `meta`
@@ -32,6 +42,7 @@ pub(crate) const MIRROR_DERIVATION_VERSION: u64 = 1;
 
 pub(crate) type SyncError = rusqlite::Error;
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SyncPhase {
     Backfill,
@@ -39,6 +50,7 @@ pub(crate) enum SyncPhase {
     Reconcile,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct SyncStats {
     pub phase: SyncPhase,
@@ -50,6 +62,10 @@ pub(crate) struct SyncStats {
     pub mail_total: i64,
 }
 
+/// Copy one mailbox batch from the attached mail database into the
+/// store (test-seeding entry point; the poll loop that drove it in
+/// production is gone — imports write their rows directly).
+#[cfg(test)]
 pub(crate) fn sync_with(
     conn: &Connection,
     mail_db: &Path,
@@ -108,6 +124,7 @@ pub(crate) fn sync_with(
 /// after the first re-attempts it and folds the "already in use"
 /// failure into success. The percent-encoded URI keeps the alias
 /// read-only at the VFS level.
+#[cfg(test)]
 fn ensure_attached(conn: &Connection, mail_db: &Path) -> Result<(), SyncError> {
     let uri = format!(
         "file:{}?mode=ro",
@@ -120,6 +137,7 @@ fn ensure_attached(conn: &Connection, mail_db: &Path) -> Result<(), SyncError> {
     }
 }
 
+#[cfg(test)]
 fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     let v: Option<i64> = conn
         .query_row("SELECT v FROM sync_state WHERE k = ?1", [key], |r| r.get(0))
@@ -127,6 +145,7 @@ fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     Ok(v.unwrap_or(0))
 }
 
+#[cfg(test)]
 fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> {
     conn.execute(
         "INSERT INTO sync_state (k, v) VALUES (?1, ?2)
@@ -136,6 +155,7 @@ fn state_set(conn: &Connection, key: &str, value: i64) -> Result<(), SyncError> 
     Ok(())
 }
 
+#[cfg(test)]
 fn range_count(conn: &Connection, gt: i64, le: i64) -> Result<i64, SyncError> {
     conn.query_row(
         "SELECT COUNT(*) FROM mail.messages WHERE ROWID > ?1 AND ROWID <= ?2",
@@ -150,6 +170,7 @@ fn range_count(conn: &Connection, gt: i64, le: i64) -> Result<i64, SyncError> {
 /// URL would otherwise abort the upsert below on UNIQUE(url).
 /// `change_identifier` is TEXT in the mail schema (numeric when
 /// present) — normalized to an integer, -1 when absent or non-numeric.
+#[cfg(test)]
 fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
     let mut select = conn.prepare("SELECT ROWID, url, change_identifier FROM mail.mailboxes")?;
     let rows: Vec<(i64, String, Option<String>)> = select
@@ -210,6 +231,7 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
 /// columns fresh. The reconcile clause carries a change WHERE so
 /// unchanged rows skip the update — otherwise every reconcile pass
 /// rewrites every visited row and fires the FTS update trigger.
+#[cfg(test)]
 fn upsert_messages(
     conn: &Connection,
     gt: i64,
@@ -278,6 +300,7 @@ fn upsert_messages(
     Ok(())
 }
 
+#[cfg(test)]
 fn rollup_contacts(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncError> {
     conn.execute(
         "INSERT INTO contacts (address, first_seen, last_seen, message_count)
@@ -304,6 +327,7 @@ fn rollup_contacts(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncError>
 /// members for a conversation that was never inserted would otherwise
 /// violate the foreign key. The outer `WHERE true` disambiguates the
 /// upsert clause after INSERT...SELECT.
+#[cfg(test)]
 const TOUCHED_CONVERSATIONS: &str = "SELECT DISTINCT conversation_id FROM (
            SELECT conversation_id FROM messages
            WHERE mail_rowid > ?1 AND mail_rowid <= ?2 AND conversation_id IS NOT NULL
@@ -314,6 +338,7 @@ const TOUCHED_CONVERSATIONS: &str = "SELECT DISTINCT conversation_id FROM (
            )
          ) WHERE true";
 
+#[cfg(test)]
 const INSERT_MEMBERS_SQL: &str =
     "INSERT INTO conversation_members (conversation_id, message_id, date_sent)
          SELECT c.conversation_id, c.message_id, c.date_sent
@@ -323,6 +348,7 @@ const INSERT_MEMBERS_SQL: &str =
          )
          ON CONFLICT DO NOTHING";
 
+#[cfg(test)]
 fn rollup_conversations(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncError> {
     conn.execute(
         &format!(
@@ -346,6 +372,7 @@ fn rollup_conversations(conn: &Connection, gt: i64, le: i64) -> Result<(), SyncE
     Ok(())
 }
 
+#[cfg(test)]
 fn orphan_delete(conn: &Connection, start: i64, end: i64) -> Result<(), SyncError> {
     // Embedding rows follow their message out (see refresh_mailboxes).
     const ORPHAN_MESSAGES: &str = "SELECT message_id FROM messages
@@ -373,14 +400,18 @@ fn orphan_delete(conn: &Connection, start: i64, end: i64) -> Result<(), SyncErro
     Ok(())
 }
 
+#[cfg(test)]
 const SENT_SEGMENTS: [&str; 4] = ["Sent Messages", "Sent Mail", "Sent Items", "已发送邮件"];
+#[cfg(test)]
 const TRASH_SEGMENTS: [&str; 3] = ["Trash", "Deleted Messages", "Bin"];
+#[cfg(test)]
 const JUNK_SEGMENTS: [&str; 2] = ["Junk", "Spam"];
 
 /// url = `<scheme>://<account-uuid>/<percent-encoded-path>`. The raw
 /// path is split on '/' BEFORE percent-decoding — an encoded slash
 /// (%2F) is part of one segment, never a separator — and only a
 /// single-segment root INBOX folds case (RFC 3501).
+#[cfg(test)]
 pub(crate) fn parse_mailbox_url(url: &str) -> (String, String, &'static str) {
     let (account_uuid, raw_path) = match url.split_once("://") {
         Some((_, rest)) => match rest.split_once('/') {
@@ -394,6 +425,7 @@ pub(crate) fn parse_mailbox_url(url: &str) -> (String, String, &'static str) {
     (account_uuid, segments.join("/"), kind)
 }
 
+#[cfg(test)]
 fn classify_mailbox(segments: &[String]) -> &'static str {
     if segments.len() == 1 && segments[0].eq_ignore_ascii_case("INBOX") {
         return "inbox";
@@ -421,6 +453,24 @@ fn classify_mailbox(segments: &[String]) -> &'static str {
     "other"
 }
 
+/// Percent-encode a filesystem path for a SQLite URI: keep unreserved
+/// characters (and `/`), encode everything else as `%XX` UTF-8 bytes —
+/// e.g. the space in `Envelope Index`.
+#[cfg(test)]
+pub(crate) fn percent_encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                out.push(*byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -439,6 +489,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+#[cfg(test)]
 fn hex_val(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -450,6 +501,8 @@ fn hex_val(byte: u8) -> Option<u8> {
 
 /// One `sync_tick` step's outcome for callers feeding the jobs
 /// registry.
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) enum SyncTick {
     /// A bounded step committed; the stats describe it.
     Ran(SyncStats),
@@ -466,6 +519,7 @@ pub(crate) enum SyncTick {
 /// store (opens it) before syncing. Best-effort by design: errors
 /// land in the store's last_sync_error and the fixed log line never
 /// carries the error text (it can embed SQL).
+#[cfg(test)]
 pub(crate) fn sync_tick(store: &Store, mail_db: &Path) -> SyncTick {
     if store.ensure_open(now_unix_ms()).is_err() {
         return SyncTick::Skipped;
@@ -500,6 +554,7 @@ pub(crate) fn sync_tick(store: &Store, mail_db: &Path) -> SyncTick {
 /// catch-up batch that reports Incremental — is an idempotent Done
 /// (change-only emission makes re-reporting free). Only a sync that
 /// never ran leaves the slot Idle.
+#[cfg(test)]
 pub(crate) fn mirror_progress(stats: &SyncStats) -> (JobPhase, u64, u64) {
     let (mirrored, total) = (stats.mirrored as u64, stats.mail_total as u64);
     if mirrored < total {
@@ -536,6 +591,7 @@ pub(crate) fn mirror_gap(conn: &Connection) -> Option<(u64, u64)> {
 /// failure cannot strand a stale alias onto the replaced file (the
 /// next tick attaches fresh), and leave the classification ledger
 /// untouched — message ids re-associate as the mirror refills.
+#[cfg(test)]
 pub(crate) fn on_mail_rebuild(store: &Store) {
     let Ok(mut guard) = store.inner.lock() else {
         return;
@@ -554,6 +610,7 @@ pub(crate) fn on_mail_rebuild(store: &Store) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn reset_mirror(conn: &Connection) -> Result<(), SyncError> {
     wipe_derived(conn)?;
     // The wipe emptied the KB projection: reproject now so matters and

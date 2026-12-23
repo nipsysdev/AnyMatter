@@ -9,11 +9,11 @@ import {
   DRAG_OUTSIDE,
   DROP_ZONE_LABEL,
   dropFile,
-  accountStatusFixture,
+  freshStatus,
+  mboxStatusFixture,
   flush,
   InvokeLog,
   loggingHandler,
-  chooseSource,
   stubDropZoneRect,
   setupDialogTest,
   withBasename,
@@ -42,7 +42,7 @@ describe("mbox path", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     expect(
       screen.getByRole("button", { name: "Drop your .mbox file or exported mailbox here" }),
@@ -63,7 +63,7 @@ describe("mbox path", () => {
     expect(screen.getByText("400 of 2,000 messages")).toBeDefined();
 
     await act(async () => {
-      resolveImport(accountStatusFixture("mbox"));
+      resolveImport(mboxStatusFixture());
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -83,7 +83,7 @@ describe("mbox path", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -103,7 +103,7 @@ describe("mbox path", () => {
     const log: InvokeLog[] = [];
     mockCommands(loggingHandler(log, {}));
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -119,7 +119,7 @@ describe("mbox path", () => {
     const log: InvokeLog[] = [];
     mockCommands(loggingHandler(log, {}));
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -136,7 +136,7 @@ describe("mbox path", () => {
     const log: InvokeLog[] = [];
     mockCommands(loggingHandler(log, {}));
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
 
     stubDropZoneRect();
     await act(async () => {
@@ -153,7 +153,7 @@ describe("drop zone hit-test", () => {
   it("highlights only while the drag is over the zone", async () => {
     mockCommands(loggingHandler([], {}));
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
     const zone = () =>
       screen.getByRole("button", { name: DROP_ZONE_LABEL });
@@ -184,7 +184,7 @@ describe("drop zone hit-test", () => {
     const log: InvokeLog[] = [];
     mockCommands(loggingHandler(log, {}));
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {
@@ -212,7 +212,7 @@ describe("drop zone guards", () => {
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {
@@ -238,15 +238,16 @@ describe("drop zone guards", () => {
       loggingHandler(
         log,
         withBasename({
+          account_status: () => freshStatus,
           account_import_mbox: () => {
             if (failImport) throw new Error("import_no_messages");
-            return accountStatusFixture("mbox");
+            return mboxStatusFixture();
           },
         }),
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {
@@ -274,7 +275,7 @@ describe("drop zone guards", () => {
   it("clears the previous rejection when a new drag enters the zone", async () => {
     mockCommands(loggingHandler([], {}));
     render(<AddAccountDialog mode="first-run" />);
-    await chooseSource(/\.mbox file/);
+    await flush();
     stubDropZoneRect();
 
     await act(async () => {

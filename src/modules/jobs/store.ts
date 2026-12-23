@@ -1,11 +1,7 @@
 import { atom } from "nanostores";
 import { COMMANDS, EVENTS, initStatusStream } from "../ipc";
 
-export type JobId =
-  | "mirror_sync"
-  | "body_backfill"
-  | "extraction_backfill"
-  | "embedding_backfill";
+export type JobId = "extraction_backfill" | "embedding_backfill";
 
 export type JobPhase = "idle" | "running" | "fetching_model" | "done" | "error";
 

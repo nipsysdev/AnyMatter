@@ -25,9 +25,7 @@ export default function ProgressStep({
       ) : (
         <DialogHeader>
           <DialogTitle>
-            {view.source === "apple"
-              ? "Reading Apple Mail"
-              : `Importing ${view.fileLabel ?? "your file"}`}
+            {`Importing ${view.fileLabel ?? "your file"}`}
           </DialogTitle>
           <DialogDescription>{flow.progressLineText}</DialogDescription>
         </DialogHeader>

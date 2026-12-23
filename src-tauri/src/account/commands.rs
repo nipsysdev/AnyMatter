@@ -13,43 +13,32 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::errors::{
-    import_error_code, ERR_ACTION_NOT_ALLOWED, ERR_CLEAR_NOT_ALLOWED, ERR_IMPORT_FAILED,
-    ERR_IMPORT_NOT_MBOX, ERR_IMPORT_READ, ERR_SOURCE_EXISTS, ERR_STORE_RESET_FAILED,
-    ERR_STORE_UNAVAILABLE,
+    import_error_code, ERR_CLEAR_NOT_ALLOWED, ERR_IMPORT_FAILED, ERR_IMPORT_NOT_MBOX,
+    ERR_IMPORT_READ, ERR_SOURCE_EXISTS, ERR_STORE_RESET_FAILED, ERR_STORE_UNAVAILABLE,
 };
 use super::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use super::registry::{
     active_source, active_source_row_id, delete_source_row, insert_active, message_count,
-    AccountSource, ActiveSource, ActiveSourceRow, SourceKind, APPLE_MAIL_LABEL,
+    AccountSource, ActiveSource, ActiveSourceRow, SourceKind,
 };
 use crate::store::Store;
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccessStatus {
-    pub access: &'static str,
-}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountStatus {
     pub source: Option<AccountSource>,
     pub message_count: i64,
-    pub access: &'static str,
 }
 
-/// The one-account guard: importing or choosing is only valid with no
-/// active source, or as an Apple Mail retry against the active Apple
-/// Mail source (idempotent re-choose). Any active mbox source answers
-/// `source_exists` regardless of label — a same-stem retry could
-/// otherwise import a different file's contents under the same name.
-/// A failed import is not a retry: its rollback removed the row, so
-/// the guard passes again. A successful re-import of the same file is
-/// a swap by the one-account rule and goes through the wipe.
-fn source_guard(active: Option<&ActiveSource>, wanted: SourceKind) -> Result<(), &'static str> {
+/// The one-account guard: importing is only valid with no active
+/// source. Any active source answers `source_exists` — a same-stem
+/// retry could otherwise import a different file's contents under the
+/// same name. A failed import is not a retry: its rollback removed the
+/// row, so the guard passes again. A successful re-import of the same
+/// file is a swap by the one-account rule and goes through the wipe.
+fn source_guard(active: Option<&ActiveSource>) -> Result<(), &'static str> {
     match active {
         None => Ok(()),
-        Some(current) if current.kind == SourceKind::Apple && wanted == SourceKind::Apple => Ok(()),
         Some(_) => Err(ERR_SOURCE_EXISTS),
     }
 }
@@ -102,14 +91,6 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     Err(ERR_IMPORT_NOT_MBOX)
 }
 
-fn access_label(probe: &crate::ingest::access::AccessProbe) -> &'static str {
-    match probe {
-        crate::ingest::access::AccessProbe::Granted(_) => "granted",
-        crate::ingest::access::AccessProbe::Denied => "denied",
-        crate::ingest::access::AccessProbe::MailAbsent => "mail_absent",
-    }
-}
-
 fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
     let store = app.try_state::<Store>();
     if let Some(store) = store.as_ref() {
@@ -117,13 +98,12 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
             // A failed startup open reads as "no source" and the
             // launch plan spawns nothing; once a later read path
             // reopens the store successfully, the source-dependent
-            // actions run here. The spawn-once loop guards and the
-            // idempotent flag writes make the repeat call safe.
+            // actions run here. The spawn-once loop guards make the
+            // repeat call safe.
             super::startup::run_startup_plan(app);
         }
     }
     let source = store.as_ref().and_then(|store| active_source(store));
-    let probe = crate::ingest::access::probe();
     let message_count = store
         .as_ref()
         .map(|store| message_count(store))
@@ -134,13 +114,6 @@ fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
             label: active.label,
         }),
         message_count,
-        access: access_label(&probe),
-    }
-}
-
-fn access_status() -> AccessStatus {
-    AccessStatus {
-        access: access_label(&crate::ingest::access::probe()),
     }
 }
 
@@ -154,15 +127,12 @@ fn ensure_open_or_log(store: &Store) -> Result<(), &'static str> {
 /// The shared command prologue, one deliberate order: state first,
 /// then the one-account guard against the registry as it reads, the
 /// disk open last — a rejected command never touches the store files.
-fn open_guarded_store<'a>(
-    app: &'a AppHandle,
-    wanted: SourceKind,
-) -> Result<tauri::State<'a, Store>, String> {
+fn open_guarded_store(app: &AppHandle) -> Result<tauri::State<'_, Store>, String> {
     let store = app
         .try_state::<Store>()
         .ok_or(ERR_STORE_UNAVAILABLE)
         .map_err(|code| code.to_string())?;
-    source_guard(active_source(&store).as_ref(), wanted).map_err(|code| code.to_string())?;
+    source_guard(active_source(&store).as_ref()).map_err(|code| code.to_string())?;
     ensure_open_or_log(&store).map_err(|code| code.to_string())?;
     Ok(store)
 }
@@ -175,49 +145,6 @@ pub async fn account_status(app: AppHandle) -> Result<AccountStatus, String> {
             eprintln!("[anymatter:account] status task failed: {error}");
             ERR_STORE_UNAVAILABLE.to_string()
         })
-}
-
-#[tauri::command]
-pub async fn account_check_access() -> Result<AccessStatus, String> {
-    tauri::async_runtime::spawn_blocking(access_status)
-        .await
-        .map_err(|error| {
-            eprintln!("[anymatter:account] access probe task failed: {error}");
-            ERR_STORE_UNAVAILABLE.to_string()
-        })
-}
-
-/// Blocking body of `account_choose_apple_mail`: registry reads, the
-/// consent-flag write, and the snapshot all touch disk.
-fn choose_apple_mail_body(app: &AppHandle) -> Result<AccountStatus, String> {
-    let store = open_guarded_store(app, SourceKind::Apple)?;
-    if active_source(&store).is_none() {
-        insert_active(&store, SourceKind::Apple, APPLE_MAIL_LABEL)
-            .map_err(|code| code.to_string())?;
-    }
-    crate::ingest::start_with_consent(app);
-    eprintln!("[anymatter:account] source active (kind=apple)");
-    Ok(account_status_snapshot(app))
-}
-
-#[tauri::command]
-pub async fn account_choose_apple_mail(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-) -> Result<AccountStatus, String> {
-    // The one-account rules are writable from the app's own window
-    // surfaces only, like the clear.
-    if !crate::store::reset_allowed_from(window.label()) {
-        eprintln!("[anymatter:account] apple choose rejected: not allowed from this window");
-        return Err(ERR_ACTION_NOT_ALLOWED.to_string());
-    }
-    tauri::async_runtime::spawn_blocking(move || choose_apple_mail_body(&app))
-        .await
-        .map_err(|error| {
-            eprintln!("[anymatter:account] apple choose task failed: {error}");
-            ERR_STORE_UNAVAILABLE.to_string()
-        })
-        .and_then(|outcome| outcome)
 }
 
 /// Tracking for the import's freshness gate, which runs before and
@@ -244,8 +171,8 @@ impl SourceGateState {
 /// Undo path for a superseded import whose write transaction
 /// committed into the store a wipe had already replaced: the user's
 /// clear asked for a wipe, so the undo performs the same full reset
-/// the clear performs (store reset, then the jobs and ingest state).
-/// A registry-row-only rollback would leave the imported mail rows
+/// the clear performs (store reset, then the jobs reset). A
+/// registry-row-only rollback would leave the imported mail rows
 /// behind, and a later launch's backfill would resurrect the account
 /// from them.
 fn rollback_wiped_import(
@@ -266,7 +193,7 @@ fn rollback_wiped_import(
 /// writes, the import transaction, and the rollback all touch disk.
 fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
     let (import_path, label) = resolve_mbox_source(path).map_err(|code| code.to_string())?;
-    let store = open_guarded_store(app, SourceKind::Mbox)?;
+    let store = open_guarded_store(app)?;
     let created: ActiveSourceRow =
         insert_active(&store, SourceKind::Mbox, &label).map_err(|code| code.to_string())?;
 
@@ -298,7 +225,6 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
             let rollback = if gate.superseded_after_write {
                 rollback_wiped_import(&store, &mut || {
                     crate::jobs::reset(app);
-                    crate::ingest::reset_state(app);
                 })
             } else {
                 delete_source_row(&store, &created)
@@ -322,35 +248,23 @@ pub async fn account_import_mbox(app: AppHandle, path: String) -> Result<Account
         .and_then(|outcome| outcome)
 }
 
-/// Reset-first clear: the full store reset runs before anything is
-/// forgotten, so a failed reset leaves the Apple Mail consent flag in
-/// place and a later launch can still spawn the mirror loop. Only a
-/// completed reset drops the flag.
-fn reset_store_then_forget_consent(
-    store: &Store,
-    forget_consent: &mut dyn FnMut(),
-) -> Result<(), &'static str> {
+/// The clear's full store reset: the registry lives in the db, so it
+/// clears with everything else. The error text can embed the db path;
+/// the log carries the code only.
+fn reset_store(store: &Store) -> Result<(), &'static str> {
     if store.reset(crate::store::now_unix_ms()).is_err() {
-        // Store::reset's error text can embed the db path; the log
-        // carries the code only.
         eprintln!("[anymatter:account] store reset failed (code=store_reset_failed)");
         return Err(ERR_STORE_RESET_FAILED);
     }
-    forget_consent();
     Ok(())
 }
 
 /// Blocking body of `account_clear`: the reset deletes database
-/// files, the consent-flag removal and the snapshot touch disk.
+/// files and the snapshot touches disk.
 fn clear_body(app: &AppHandle) -> Result<AccountStatus, String> {
     let store = app.state::<Store>();
-    let mut forget = || crate::ingest::forget_consent(app);
-    reset_store_then_forget_consent(&store, &mut forget).map_err(|code| code.to_string())?;
+    reset_store(&store).map_err(|code| code.to_string())?;
     crate::jobs::reset(app);
-    // The ingest phase and stats describe the wiped account; the jobs
-    // reset event is followed by the ingest reset event, so the
-    // frontend never reconciles the new source against stale progress.
-    crate::ingest::reset_state(app);
     eprintln!("[anymatter:account] source cleared");
     Ok(account_status_snapshot(app))
 }
@@ -385,37 +299,19 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::account::test_support::{open_store, write_consent_flag};
+    use crate::account::test_support::open_store;
     use crate::import::testdata::two_message_mbox;
 
     #[test]
-    fn guard_admits_fresh_and_apple_retry_only() {
-        let apple = ActiveSource {
-            kind: SourceKind::Apple,
-            label: APPLE_MAIL_LABEL.to_string(),
-        };
+    fn guard_admits_fresh_only() {
         let mbox = ActiveSource {
             kind: SourceKind::Mbox,
             label: "Archive".to_string(),
         };
-        assert_eq!(source_guard(None, SourceKind::Apple), Ok(()));
-        assert_eq!(source_guard(None, SourceKind::Mbox), Ok(()));
-        // Apple retry is an idempotent re-choose.
-        assert_eq!(source_guard(Some(&apple), SourceKind::Apple), Ok(()));
-        // Any active mbox source blocks: a same-stem retry could
-        // import a different file's contents under the same label.
-        assert_eq!(
-            source_guard(Some(&mbox), SourceKind::Mbox),
-            Err(ERR_SOURCE_EXISTS)
-        );
-        assert_eq!(
-            source_guard(Some(&mbox), SourceKind::Apple),
-            Err(ERR_SOURCE_EXISTS)
-        );
-        assert_eq!(
-            source_guard(Some(&apple), SourceKind::Mbox),
-            Err(ERR_SOURCE_EXISTS)
-        );
+        assert_eq!(source_guard(None), Ok(()));
+        // Any active source blocks: a same-stem retry could import a
+        // different file's contents under the same label.
+        assert_eq!(source_guard(Some(&mbox)), Err(ERR_SOURCE_EXISTS));
     }
 
     #[test]
@@ -503,40 +399,22 @@ mod tests {
     }
 
     #[test]
-    fn failed_reset_keeps_the_consent_flag() {
+    fn failed_reset_answers_the_stable_code() {
         // The chmod-0o500 failure injection needs a non-root euid:
         // root reads and writes straight through the mode bits.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
-        let (store, dir) = open_store("clear-reset-first");
-        write_consent_flag(&dir);
-        let flag = crate::ingest::consent_flag_path(&dir);
+        let (store, dir) = open_store("clear-reset-failure");
         let mut permissions = std::fs::metadata(&dir).unwrap().permissions();
         permissions.set_mode(0o500);
         std::fs::set_permissions(&dir, permissions).unwrap();
-        let mut forgotten = false;
-        let mut forget = || forgotten = true;
-        let outcome = reset_store_then_forget_consent(&store, &mut forget);
+        let outcome = reset_store(&store);
         let mut restore = std::fs::metadata(&dir).unwrap().permissions();
         restore.set_mode(0o755);
         std::fs::set_permissions(&dir, restore).unwrap();
         assert_eq!(outcome, Err(ERR_STORE_RESET_FAILED));
-        assert!(!forgotten, "consent is only dropped after a full reset");
-        assert!(flag.exists(), "a failed reset must not lose the flag");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn successful_reset_forgot_the_consent_flag() {
-        let (store, dir) = open_store("clear-success-order");
-        write_consent_flag(&dir);
-        let flag = crate::ingest::consent_flag_path(&dir);
-        let mut forgotten = false;
-        let mut forget = || forgotten = true;
-        reset_store_then_forget_consent(&store, &mut forget).unwrap();
-        assert!(forgotten);
-        assert!(flag.exists(), "the helper deletes nothing itself");
     }
 
     /// The gate flags only the committed-then-superseded shape: a
@@ -602,7 +480,7 @@ mod tests {
         rollback_wiped_import(&store, &mut || side_effects += 1).unwrap();
         assert_eq!(
             side_effects, 1,
-            "the jobs and ingest resets follow the store reset, like the clear"
+            "the jobs reset follows the store reset, like the clear"
         );
         let table_count = |sql: &str| -> i64 {
             store

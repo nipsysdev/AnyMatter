@@ -498,6 +498,9 @@ fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
     Ok(())
 }
 
+/// Full derived wipe (messages, rollups, sync state, KB projection)
+/// in one transaction — the test-seeding reset entry point.
+#[cfg(test)]
 pub(crate) fn wipe_derived(conn: &Connection) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
     wipe_in_txn(&tx)?;
