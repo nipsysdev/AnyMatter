@@ -182,7 +182,7 @@ function ChatPanel() {
           )}
           {busy && (
             <div className="busy-hint">
-              Still reading your mail — answers may be incomplete
+              Still reading your mail — answers might miss things
             </div>
           )}
           <div className="input-row">

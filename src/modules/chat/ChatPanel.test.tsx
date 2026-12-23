@@ -1586,7 +1586,7 @@ describe("ChatPanel greeting", () => {
 });
 
 describe("chat busy hint", () => {
-  const HINT = "Still reading your mail — answers may be incomplete";
+  const HINT = "Still reading your mail — answers might miss things";
 
   function hint(): HTMLElement | null {
     return (
