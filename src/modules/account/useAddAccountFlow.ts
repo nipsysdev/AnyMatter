@@ -213,8 +213,7 @@ export function useAddAccountFlow(
 
   // The connected screen is derived, not a step: closeConditionMet turns
   // true from the store updates that arrive while the step is still
-  // "progress", and holding the dialog open is a one-line switch away —
-  // see ACCOUNT_CLOSE_CONDITION.
+  // "progress" — see ACCOUNT_CLOSE_CONDITION.
   const closeReady =
     step.name === "progress" && closeConditionMet(ACCOUNT_CLOSE_CONDITION, { importDone });
 
