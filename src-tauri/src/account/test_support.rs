@@ -1,5 +1,3 @@
-use rusqlite::params;
-
 use crate::store::Store;
 use std::path::Path;
 
@@ -43,17 +41,4 @@ pub(crate) fn open_store_guarded(tag: &str) -> (Store, ScratchGuard) {
     let store = Store::new(scratch.path().join("anymatter.db"));
     store.ensure_open(1_000).unwrap();
     (store, scratch)
-}
-
-pub(crate) fn insert_mailbox(store: &Store, mail_rowid: i64, url: &str, origin: &str) {
-    store
-        .with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, change_identifier, origin)
-                 VALUES (?1, ?2, '', ?3, 'inbox', NULL, ?4)",
-                params![mail_rowid, url, url, origin],
-            )
-        })
-        .unwrap()
-        .unwrap();
 }

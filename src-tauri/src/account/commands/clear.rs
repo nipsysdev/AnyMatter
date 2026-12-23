@@ -9,8 +9,7 @@ use crate::store::Store;
 /// clear asked for a wipe, so the undo performs the same full reset
 /// the clear performs (store reset, then the jobs reset). A
 /// registry-row-only rollback would leave the imported mail rows
-/// behind, and a later launch's backfill would resurrect the account
-/// from them.
+/// behind, presenting the account as present after a clear.
 pub(super) fn rollback_wiped_import(
     store: &Store,
     reset_side_effects: &mut dyn FnMut(),
@@ -98,8 +97,8 @@ mod tests {
     /// A clear that lands while the import is parsing must not leave
     /// the import's write committed into the fresh post-wipe store
     /// under a registry-row-only rollback — the undo performs the
-    /// full wipe the user asked for, or the next launch's backfill
-    /// would resurrect the account from the surviving mail rows.
+    /// full wipe the user asked for, or the surviving mail rows would
+    /// present the account as present after the clear.
     #[test]
     fn a_superseded_after_write_import_resets_the_whole_store() {
         let (store, scratch) =
