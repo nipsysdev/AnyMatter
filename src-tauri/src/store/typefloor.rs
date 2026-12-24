@@ -8,10 +8,10 @@
 //! Layer lifecycle: a `derivation.typefloor` meta stamp follows the
 //! store's wholesale stamp law (Seed/Wipe/Keep — see
 //! `store/rebuild`), and [`sweep_typefloor`] restamps every message
-//! in one transaction. Both ingestion origins stamp at sniff time
-//! instead of waiting for a sweep — the Apple body pass and the mbox
-//! import write the floor beside their sniff capture, so a fresh
-//! message carries its rules verdict immediately.
+//! in one transaction. The import stamps at sniff time instead of
+//! waiting for a sweep — the mbox import writes the floor beside its
+//! sniff capture, so a fresh message carries its rules verdict
+//! immediately.
 //!
 //! Every write follows the ledger's precedence law (user > rules >
 //! model): a user pointer is never displaced and gets no history

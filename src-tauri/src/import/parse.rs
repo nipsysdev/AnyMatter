@@ -137,8 +137,8 @@ fn addresses<'a>(header: Option<&'a Address<'_>>) -> Vec<&'a mail_parser::Addr<'
 }
 
 /// JSON object mapping To-address → display name or null, insertion
-/// order preserved (serde_json preserve_order) — the shape the Apple
-/// mirror's `json_group_object` subquery writes.
+/// order preserved (serde_json preserve_order) — the stored shape the
+/// import writes directly at row-construction time.
 fn to_names_json(to: &[&mail_parser::Addr]) -> String {
     let mut map = Map::new();
     for addr in to {

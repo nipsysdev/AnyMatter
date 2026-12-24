@@ -7,12 +7,13 @@
 //! several. Bodies are cleaned once, up front — imported rows are
 //! never left `pending`.
 //!
-//! Id allocation is disjoint from Apple by construction: import
-//! mail_rowids and message_ids are strictly negative and continue
-//! downward (the mirror's watermark and sweeps operate on positive
-//! ranges only), while conversation ids live in a reserved high band —
-//! downstream code treats any id <= 0 as "unthreaded", so imports must
-//! stay positive yet can never collide with Apple's sequential ids.
+//! Id allocation stays disjoint by construction: import mail_rowids
+//! and message_ids are strictly negative and continue downward (the
+//! store's watermark and range sweeps — only the test-seeding sync in
+//! `store::test_support` remains — operate on positive ranges only),
+//! while conversation ids live in a reserved high band — downstream
+//! code treats any id <= 0 as "unthreaded", so band ids stay positive
+//! and above every conversation id the store holds otherwise.
 //!
 //! PRIVACY: log lines carry counts and fixed codes only — never
 //! message-derived text or file names.
@@ -271,16 +272,17 @@ impl ImportIds {
             tx.query_row(sql, [], |r| r.get(0)).map_err(store_err)
         };
         // SAFETY: import mail_rowids/message_ids are strictly negative,
-        // continuing downward — the Apple mirror's watermark and range
-        // sweeps operate on positive ranges only, so these allocations
-        // can never collide with or be swept by a sync. Conversation ids
+        // continuing downward — the store's watermark and range sweeps
+        // (only the test-seeding sync in store::test_support remains)
+        // operate on positive ranges, so these allocations can never
+        // collide with or be swept by them. Conversation ids
         // are the opposite case: consumers treat id <= 0 as "unthreaded",
         // so imports allocate from a reserved high band, ascending from
-        // IMPORT_CONVERSATION_BAND_BASE — ids Apple's sequential
-        // assignments can never reach, and every band member satisfies
-        // `>= base` by construction. Direction: mailbox, mail_rowid and
-        // message_ids DESCEND from the new minimum; conversation ids
-        // ASCEND from the band max.
+        // IMPORT_CONVERSATION_BAND_BASE — ids above every other
+        // conversation id the store can hold, and every band member
+        // satisfies `>= base` by construction. Direction: mailbox,
+        // mail_rowid and message_ids DESCEND from the new minimum;
+        // conversation ids ASCEND from the band max.
         let mailbox_rowid = next_id(
             "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM mailboxes",
         )?;
