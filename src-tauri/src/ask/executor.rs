@@ -710,7 +710,7 @@ mod tests {
     use crate::embeddings::{Embedder, FakeEmbedder};
     use crate::ingest::fixture;
     use crate::store::schema;
-    use crate::store::sync::sync_with;
+    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
     use crate::store::vec::upsert_embeddings_for_message;
 

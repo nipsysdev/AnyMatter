@@ -503,7 +503,7 @@ mod tests {
         let dir = crate::store::testutil::scratch("ask-identity");
         let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
         let fix = crate::ingest::fixture::build();
-        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+        crate::store::test_support::sync_with(&conn, &fix.db, 100, 100).unwrap();
 
         let empty = Directory::load(&conn).unwrap();
         assert_eq!(empty.resolve("Rollo"), Resolution::PassThrough);

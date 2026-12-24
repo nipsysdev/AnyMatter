@@ -66,7 +66,7 @@ use crate::ask::router::RouterDecision;
 use crate::mlx::frontdoor::{self, ClaimGuard};
 use crate::mlx::lifecycle::kill_group;
 use crate::mlx::runtime::{FrontDoor, DEFAULT_MODEL};
-use crate::store::sync::percent_encode_path;
+use crate::store::test_support::percent_encode_path;
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);

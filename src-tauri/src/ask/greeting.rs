@@ -125,7 +125,7 @@ mod tests {
     use crate::store::facts::Fact;
     use crate::store::facts::FactStatus;
     use crate::store::schema;
-    use crate::store::sync::sync_with;
+    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
 
     fn contact_name_fact(address: &str, name: &str) -> Fact {

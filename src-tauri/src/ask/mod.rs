@@ -3399,7 +3399,7 @@ mod tests {
         let dir = crate::store::testutil::scratch(tag);
         let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
         let fix = crate::ingest::fixture::build();
-        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+        crate::store::test_support::sync_with(&conn, &fix.db, 100, 100).unwrap();
         crate::store::facts::record_aggregate_facts(
             &conn,
             "test/layer0",
@@ -3724,7 +3724,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        crate::store::sync::sync_with(&conn, &fix.db, 100, 100).unwrap();
+        crate::store::test_support::sync_with(&conn, &fix.db, 100, 100).unwrap();
 
         let mut responder = unused_responder();
         let mut form = None;

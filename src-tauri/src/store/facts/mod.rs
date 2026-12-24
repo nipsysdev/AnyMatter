@@ -562,7 +562,7 @@ mod tests {
     use crate::ingest::fixture;
     use crate::store::rebuild::wipe_derived;
     use crate::store::schema;
-    use crate::store::sync::sync_with;
+    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
     use crate::store::Store;
 

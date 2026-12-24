@@ -796,7 +796,7 @@ mod tests {
     use super::testdata::{parity_mbox, two_message_mbox};
     use super::*;
     use crate::ingest::fixture;
-    use crate::store::sync::{sync_tick, SyncTick};
+    use crate::store::test_support::{sync_tick, SyncTick};
     use crate::store::testutil::scratch;
     use rusqlite::OptionalExtension;
     use std::path::PathBuf;

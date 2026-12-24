@@ -425,7 +425,7 @@ mod tests {
     use crate::ingest::fixture;
     use crate::store::facts::{record_aggregate_facts, record_model_facts, Fact, FactStatus};
     use crate::store::schema;
-    use crate::store::sync::sync_with;
+    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
 
     struct Harness {

@@ -555,7 +555,7 @@ mod tests {
         unassign_occasion_tag,
     };
     use crate::store::schema;
-    use crate::store::sync::{sync_tick, sync_with, SyncTick};
+    use crate::store::test_support::{sync_tick, sync_with, SyncTick};
     use crate::store::testutil::scratch;
     use crate::store::Store;
 

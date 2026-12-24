@@ -570,7 +570,7 @@ mod tests {
     use super::*;
     use crate::ingest::fixture;
     use crate::store::schema;
-    use crate::store::sync::sync_with;
+    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
 
     struct Harness {

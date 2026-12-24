@@ -986,7 +986,7 @@ mod tests {
 
     use super::*;
     use crate::ingest::fixture;
-    use crate::store::sync::sync_with;
+    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
 
     fn table_count(conn: &Connection, name: &str) -> i64 {
