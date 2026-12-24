@@ -115,7 +115,7 @@ describe("mbox import errors", () => {
 });
 
 describe("escape hatch", () => {
-  it("offers Start over on source_exists in first-run and wipes back to the choose step", async () => {
+  it("offers Start over on source_exists in first-run, confirms, then wipes back to the choose step", async () => {
     const log: InvokeLog[] = [];
     mockCommands(
       loggingHandler(
@@ -142,10 +142,53 @@ describe("escape hatch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start over" }));
     await flush();
 
+    // A source stands behind Start over, so the wipe waits behind the
+    // same confirmation the switcher shows.
+    expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
+    expect(screen.getByText(/Everything AnyMatter holds goes/)).toBeDefined();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Wipe and start over" }),
+    );
+    await flush();
+
     expect(log.some((call) => call.cmd === "account_status")).toBe(true);
     expect(log.some((call) => call.cmd === "account_clear")).toBe(true);
     expect(
       screen.getByRole("dialog", { name: "Connect a .mbox file" }),
+    ).toBeDefined();
+  });
+
+  it("cancelling Start over keeps the source and stays on the error step", async () => {
+    const log: InvokeLog[] = [];
+    mockCommands(
+      loggingHandler(
+        log,
+        withBasename({
+          account_import_mbox: () => {
+            throw new Error("source_exists");
+          },
+          account_status: () => mboxAccount("Archive"),
+          account_clear: () => freshStatus,
+        }),
+      ),
+    );
+    render(<AddAccountDialog mode="first-run" />);
+    await flush();
+    stubDropZoneRect();
+
+    await act(async () => {
+      dropFile(["/Users/x/Mail/Archive.mbox"], DRAG_INSIDE);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
+    expect(
+      screen.getByText("Another source is already active."),
     ).toBeDefined();
   });
 

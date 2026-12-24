@@ -80,6 +80,7 @@ function errorStep(cause: unknown): Step {
 export type AddAccountFlow = {
   step: Step;
   view: Step;
+  startOverPending: boolean;
   swapTarget: string | null;
   currentSource: AccountSource | null;
   closable: boolean;
@@ -91,6 +92,8 @@ export type AddAccountFlow = {
   cancelSwap: () => void;
   retryFromError: () => void;
   startOver: () => void;
+  confirmStartOver: () => void;
+  cancelStartOver: () => void;
   backToImport: () => void;
   close: () => void;
 };
@@ -104,6 +107,9 @@ export function useAddAccountFlow(
   // The file a swap would import, held while the wipe confirmation is
   // on screen; the import starts only after the user confirms.
   const [swapTarget, setSwapTarget] = useState<string | null>(null);
+  // The wipe behind the first-run Start over is held open until the
+  // user confirms it, exactly like the switcher's swap wipe.
+  const [startOverPending, setStartOverPending] = useState(false);
   const [importDone, setImportDone] = useState(false);
   const importInFlight = useRef(false);
   const account = useStore($accountStatus);
@@ -248,7 +254,9 @@ export function useAddAccountFlow(
   // rollback that failed mid-import) leave an active source behind, so
   // only a wipe returns the dialog to a usable import step. The status
   // is refreshed first: a source that is already gone goes straight
-  // back without a second wipe.
+  // back without a second wipe. A source that remains arms the same
+  // wipe confirmation the switcher shows before clearing — the clear
+  // takes everything, so it never runs on a single click.
   const startOver = useCallback(() => {
     if (view.name !== "error") return;
     void fetchAccountStatus()
@@ -258,15 +266,28 @@ export function useAddAccountFlow(
           setStep({ name: "mbox" });
           return;
         }
-        return clearAccount().then((cleared) => {
-          $accountStatus.set(cleared);
-          setStep({ name: "mbox" });
-        });
+        setStartOverPending(true);
       })
       .catch((cause: unknown) => {
         setStep(errorStep(cause));
       });
   }, [view]);
+
+  const cancelStartOver = useCallback(() => {
+    setStartOverPending(false);
+  }, []);
+
+  const confirmStartOver = useCallback(() => {
+    setStartOverPending(false);
+    void clearAccount()
+      .then((cleared) => {
+        $accountStatus.set(cleared);
+        setStep({ name: "mbox" });
+      })
+      .catch((cause: unknown) => {
+        setStep(errorStep(cause));
+      });
+  }, []);
 
   const backToImport = useCallback(() => {
     setStep({ name: "mbox" });
@@ -285,6 +306,7 @@ export function useAddAccountFlow(
   return {
     step,
     view,
+    startOverPending,
     swapTarget,
     currentSource,
     closable,
@@ -296,6 +318,8 @@ export function useAddAccountFlow(
     cancelSwap,
     retryFromError,
     startOver,
+    confirmStartOver,
+    cancelStartOver,
     backToImport,
     close,
   };

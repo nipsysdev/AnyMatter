@@ -8,6 +8,7 @@ import {
 import ErrorStep from "./ErrorStep";
 import MboxStep from "./MboxStep";
 import ProgressStep from "./ProgressStep";
+import StartOverConfirm from "./StartOverConfirm";
 import SwapConfirm from "./SwapConfirm";
 import { useAddAccountFlow } from "./useAddAccountFlow";
 import type { AccountDialogMode } from "./store";
@@ -50,6 +51,14 @@ export default function AddAccountDialog({
         }}
       >
         <SwapConfirm flow={flow} />
+      </AlertDialog>
+      <AlertDialog
+        open={flow.startOverPending}
+        onOpenChange={(open) => {
+          if (!open) flow.cancelStartOver();
+        }}
+      >
+        <StartOverConfirm flow={flow} />
       </AlertDialog>
     </>
   );
