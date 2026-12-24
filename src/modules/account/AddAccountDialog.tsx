@@ -40,8 +40,8 @@ export default function AddAccountDialog({
           className="sm:max-w-md"
         >
           {flow.step.name === "mbox" && <MboxStep flow={flow} />}
-          {flow.view.name === "progress" && <ProgressStep flow={flow} />}
-          {flow.view.name === "error" && <ErrorStep flow={flow} />}
+          {flow.step.name === "progress" && <ProgressStep flow={flow} />}
+          {flow.step.name === "error" && <ErrorStep flow={flow} />}
         </DialogContent>
       </Dialog>
       <AlertDialog

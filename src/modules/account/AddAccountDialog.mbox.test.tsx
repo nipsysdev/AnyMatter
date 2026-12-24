@@ -10,7 +10,7 @@ import {
   DROP_ZONE_LABEL,
   dropFile,
   freshStatus,
-  mboxStatusFixture,
+  archiveStatus,
   flush,
   InvokeLog,
   loggingHandler,
@@ -63,7 +63,7 @@ describe("mbox path", () => {
     expect(screen.getByText("400 of 2,000 messages")).toBeDefined();
 
     await act(async () => {
-      resolveImport(mboxStatusFixture());
+      resolveImport(archiveStatus);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -241,7 +241,7 @@ describe("drop zone guards", () => {
           account_status: () => freshStatus,
           account_import_mbox: () => {
             if (failImport) throw new Error("import_no_messages");
-            return mboxStatusFixture();
+            return archiveStatus;
           },
         }),
       ),

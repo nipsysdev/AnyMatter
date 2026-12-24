@@ -3,10 +3,10 @@ import { act, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { $accountStatus, $accountStatusFailed } from "./store";
+import { fileLabel } from "./basename";
 import { mboxAccount, noSourceAccount } from "./fixtures";
 import { $jobs } from "../jobs/store";
 import { $mlxStatus } from "../mlx/store";
-import type { AccountStatus } from "./ipc";
 
 export const freshStatus = noSourceAccount();
 export const archiveStatus = mboxAccount("Archive");
@@ -24,8 +24,9 @@ export function loggingHandler(
   };
 }
 
-// The dialog reads the file label through the Tauri path API; answer
-// it the way the real command would.
+// The dialog reads the file label through the shared helper now; this
+// answer stays so the mock still speaks the path API the tests were
+// written against, and mirrors fileLabel's behavior exactly.
 export function withBasename(
   answers: Partial<Record<string, (payload?: unknown) => unknown>>,
 ): Partial<Record<string, (payload?: unknown) => unknown>> {
@@ -33,7 +34,7 @@ export function withBasename(
     ...answers,
     "plugin:path|basename": (payload?: unknown) => {
       const path = (payload as { path: string }).path;
-      return path.slice(path.lastIndexOf("/") + 1);
+      return fileLabel(path);
     },
   };
 }
@@ -101,8 +102,4 @@ export async function dropAndSettle(path = "/Users/x/Mail/Archive.mbox") {
     dropFile([path], DRAG_INSIDE);
     await vi.advanceTimersByTimeAsync(0);
   });
-}
-
-export function mboxStatusFixture(): AccountStatus {
-  return mboxAccount("Archive");
 }

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
-import { basename } from "@tauri-apps/api/path";
 import { $jobs, findJob } from "../jobs/store";
 import { percent } from "@/lib/format";
+import { unlistenSafely } from "@/lib/unlisten";
 import {
   ARCHIVE_UNREADABLE_DETAIL,
   ERROR_COPY,
@@ -10,6 +10,7 @@ import {
   UNKNOWN_ERROR_DETAIL,
   progressLine,
 } from "./copy";
+import { fileLabel } from "./basename";
 import {
   $accountStatus,
   $accountStatusFailed,
@@ -81,7 +82,6 @@ function errorStep(cause: unknown): Step {
 
 export type AddAccountFlow = {
   step: Step;
-  view: Step;
   startOverPending: boolean;
   swapTarget: string | null;
   currentSource: AccountSource | null;
@@ -122,11 +122,13 @@ export function useAddAccountFlow(
   const runImport = useCallback((path: string) => {
     if (importInFlight.current) return;
     importInFlight.current = true;
-    void basename(path)
-      .then((fileLabel) => {
-        setStep({ name: "progress", fileLabel, done: 0, total: 0 });
-        return importMbox(path);
-      })
+    setStep({
+      name: "progress",
+      fileLabel: fileLabel(path),
+      done: 0,
+      total: 0,
+    });
+    void importMbox(path)
       .then((status) => {
         importInFlight.current = false;
         $accountStatus.set(status);
@@ -202,13 +204,7 @@ export function useAddAccountFlow(
   useEffect(() => {
     const subscription = onAccountProgress(handleAccountProgress);
     return () => {
-      void subscription
-        .then((unlisten) => {
-          unlisten();
-        })
-        .catch((cause: unknown) => {
-          console.error("[anymatter] progress unlisten failed:", cause);
-        });
+      unlistenSafely(subscription, "progress");
     };
   }, [handleAccountProgress]);
 
@@ -234,10 +230,8 @@ export function useAddAccountFlow(
     };
   }, [closeReady]);
 
-  const view = step;
-
   const retryFromError = useCallback(() => {
-    if (view.name !== "error") return;
+    if (step.name !== "error") return;
     void retryAccountStatus()
       .then((status) => {
         if (status.source !== null) {
@@ -250,7 +244,7 @@ export function useAddAccountFlow(
       .catch(() => {
         setStep(unreadableArchiveStep());
       });
-  }, [view]);
+  }, [step]);
 
   // The escape hatch from any walled-in state: source_exists (and a
   // rollback that failed mid-import) leave an active source behind, so
@@ -260,7 +254,7 @@ export function useAddAccountFlow(
   // wipe confirmation the switcher shows before clearing — the clear
   // takes everything, so it never runs on a single click.
   const startOver = useCallback(() => {
-    if (view.name !== "error") return;
+    if (step.name !== "error") return;
     void fetchAccountStatus()
       .then((status) => {
         $accountStatus.set(status);
@@ -273,7 +267,7 @@ export function useAddAccountFlow(
       .catch((cause: unknown) => {
         setStep(errorStep(cause));
       });
-  }, [view]);
+  }, [step]);
 
   const cancelStartOver = useCallback(() => {
     setStartOverPending(false);
@@ -296,18 +290,17 @@ export function useAddAccountFlow(
   }, []);
 
   let progressLineText: string | null = null;
-  if (view.name === "progress" && !closeReady) {
-    progressLineText = progressLine(view.done, view.total);
+  if (step.name === "progress" && !closeReady) {
+    progressLineText = progressLine(step.done, step.total);
   }
 
   const progressPercent =
-    view.name === "progress" && view.total > 0
-      ? percent(view.done, view.total)
+    step.name === "progress" && step.total > 0
+      ? percent(step.done, step.total)
       : undefined;
 
   return {
     step,
-    view,
     startOverPending,
     swapTarget,
     currentSource,

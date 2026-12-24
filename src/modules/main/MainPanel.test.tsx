@@ -10,12 +10,13 @@ import {
   STATUS_RETRY_DELAYS_MS,
 } from "../account/store";
 import { mboxAccount, noSourceAccount } from "../account/fixtures";
+import { flush } from "../account/dialog-test-helpers";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus } from "../account/ipc";
 
-const appleStatus = mboxAccount("Archive");
+const mboxStatus = mboxAccount("Archive");
 const noSourceStatus = noSourceAccount();
 
 beforeEach(() => {
@@ -34,13 +35,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function settle(ms: number) {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-
-function setup(account: AccountStatus | null = appleStatus) {
+function setup(account: AccountStatus | null = mboxStatus) {
   vi.useFakeTimers();
   mockCommands(() => null);
   $accountStatus.set(account);
@@ -129,12 +124,12 @@ describe("fail-closed first run", () => {
     initAccount();
     render(<MainPanel />);
 
-    await settle(STATUS_RETRY_DELAYS_MS[0] + STATUS_RETRY_DELAYS_MS[1]);
+    await flush(STATUS_RETRY_DELAYS_MS[0] + STATUS_RETRY_DELAYS_MS[1]);
     expect(statusCalls).toBe(3);
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    await settle(STATUS_RETRY_DELAYS_MS[2]);
-    await settle(0);
+    await flush(STATUS_RETRY_DELAYS_MS[2]);
+    await flush(0);
     expect(statusCalls).toBe(4);
     expect(screen.getByRole("dialog")).toBeDefined();
     expect(screen.getByText("Something went wrong.")).toBeDefined();
@@ -149,7 +144,7 @@ describe("fail-closed first run", () => {
     mockCommands((cmd) => {
       if (cmd !== "account_status") return null;
       if (!healthy) throw new Error("store unavailable");
-      return appleStatus;
+      return mboxStatus;
     });
     $accountStatusFailed.set(true);
     vi.useFakeTimers();

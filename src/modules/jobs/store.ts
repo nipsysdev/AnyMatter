@@ -25,10 +25,6 @@ export function findJob(
   return status?.jobs.find((job) => job.id === id) ?? null;
 }
 
-export function resetJobs(): void {
-  $jobs.set(null);
-}
-
 export function initJobs(): void {
   initStatusStream(EVENTS.jobsStatus, COMMANDS.jobsStatus, $jobs);
 }

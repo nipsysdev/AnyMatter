@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { unlistenSafely } from "@/lib/unlisten";
 
 const MBOX_EXTENSION = /\.mbox$/i;
 
@@ -90,13 +91,7 @@ export default function MboxDropZone({
       }
     });
     return () => {
-      void subscription
-        .then((unlisten) => {
-          unlisten();
-        })
-        .catch((cause: unknown) => {
-          console.error("[anymatter] drag-drop unlisten failed:", cause);
-        });
+      unlistenSafely(subscription, "drag-drop");
     };
   }, [accept]);
 
