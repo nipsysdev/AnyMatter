@@ -1099,7 +1099,7 @@ mod tests {
         let conn = open(&db).unwrap();
         assert_eq!(table_count(&conn, "sources"), 1);
         let mailboxes: i64 = conn
-            .query_row("SELECT COUNT(*) FROM mailboxes", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM mailboxes", [], |row| row.get(0))
             .unwrap();
         assert_eq!(mailboxes, 1);
         conn.execute(

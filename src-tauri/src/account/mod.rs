@@ -1,17 +1,13 @@
 //! The account flow: exactly ONE active source — one .mbox import —
-//! and replacing it goes through the full store reset. The registry
+//! and replacing it goes through the full store reset; the registry
 //! lives in the store database, so a reset clears it with everything
-//! else. Legacy `apple` rows from older installs are still recognized
-//! (their mirrored data stays readable) but no Apple Mail source can
-//! be created anymore.
+//! else. Legacy `apple` rows stay recognized (mirrored data stays
+//! readable); no Apple Mail source can be created.
 //!
 //! PRIVACY: the progress event carries phases, counts, and static
-//! error strings only — never message content, never file paths.
-//! Accepted residual capability: `account_import_mbox` is a
-//! webview-directed read of any canonical `*.mbox` file or package
-//! the user can read. Single-user local app; the archive is
-//! webview-readable by design and the picker/drop path is the only
-//! UI route into the command.
+//! error strings only. Residual capability: `account_import_mbox` is a
+//! webview-directed read of any canonical `*.mbox` the user can read —
+//! single-user local app; picker/drop is the only UI route.
 
 mod commands;
 mod errors;

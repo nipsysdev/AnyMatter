@@ -1,14 +1,11 @@
 //! Knowledge-base ingestion: the derived-data sweeps over the imported
 //! archive — layer-1 + typed-facts extraction, conversation filing, and
 //! the embedding index — plus the app-managed first-run model fetch.
-//! All loops gate on the active source every tick, so they are spawned
-//! once and their work is decided by the registry.
+//! Every loop gates on the active source each tick and spawns once.
 //!
 //! PRIVACY: telemetry and job slots carry phases, counts, and static
-//! strings only — never message content, never file paths.
-//!
-//! The loops are the kb sweeps only; message bodies are derived at
-//! import time, and there is no live-mail poll loop.
+//! strings only — never message content, never file paths. Message
+//! bodies are derived at import time.
 
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -54,9 +51,6 @@ const FILING_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
 /// model dir. The interval matches the body sweep's cadence.
 const EMBEDDING_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Process-lifetime spawn guard: the kb loops gate on the active
-/// source every tick, so they are spawned once and their work is
-/// decided by the registry.
 static KB_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
 
 /// The knowledge-base sweeps: extraction, filing, embedding. They run

@@ -74,8 +74,8 @@ pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {
 
 fn resolve_data_dir(app: &tauri::AppHandle) -> PathBuf {
     let default = || {
-        app.path().app_data_dir().unwrap_or_else(|e| {
-            eprintln!("[anymatter] app_data_dir unavailable ({e}); using the default layout");
+        app.path().app_data_dir().unwrap_or_else(|error| {
+            eprintln!("[anymatter] app_data_dir unavailable ({error}); using the default layout");
             match std::env::var_os("HOME") {
                 Some(home) => default_data_dir(std::path::Path::new(&home)),
                 None => std::env::temp_dir().join("anymatter"),
