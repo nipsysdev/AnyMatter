@@ -1,5 +1,5 @@
 //! Blocking bodies note: the account commands take the store lock and
-//! touch the disk (registry reads, flag writes, the import parse and
+//! touch the disk (registry reads, the import parse and
 //! its single write transaction, the reset), so every body runs on
 //! the blocking pool via `spawn_blocking` — an async-runtime worker
 //! must not stall inside them. A `spawn_blocking` join failure means

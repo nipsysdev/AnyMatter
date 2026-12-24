@@ -1,7 +1,7 @@
 //! The one data-dir resolution: `ANYMATTER_DATA_DIR` overrides
 //! Tauri's `app_data_dir()` so a dev run can point at a scratch
 //! archive without touching the real one. Every consumer (store db,
-//! consent flag, models cache) resolves through `data_dir`; nothing
+//! models cache) resolves through `data_dir`; nothing
 //! else in the app may call `app_data_dir()` directly.
 
 use std::path::PathBuf;
@@ -64,7 +64,7 @@ pub fn resolve_override_os(value: Option<&std::ffi::OsStr>) -> Result<Option<Pat
 /// set and valid, otherwise Tauri's app_data_dir, falling back to
 /// `default_data_dir` under $HOME when app_data_dir is unavailable (a
 /// bare temp dir only when HOME is unset too). Every later call — and
-/// every consumer (store db, consent flag, models cache) — reads the
+/// every consumer (store db, models cache) — reads the
 /// cached value, so the bad-override warning prints once and no
 /// consumer resolves a different dir than the first.
 pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {

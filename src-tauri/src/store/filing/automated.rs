@@ -6,11 +6,9 @@
 //! layer owns that decision independently of this hint.
 //!
 //! Store side of the same stage: [`SniffHeaders`] is the capture
-//! shape both ingestion origins write once into
-//! `message_sniff_headers` (v20) — mbox import at parse, the Apple
-//! mirror during the `.emlx` body pass — and [`load`] reads it back
-//! for the scheduler. Values are store-only (PII class of
-//! `messages.sender`), never logs.
+//! shape mbox import writes once into `message_sniff_headers` (v20)
+//! at parse, and [`load`] reads it back for the scheduler. Values are
+//! store-only (PII class of `messages.sender`), never logs.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -22,15 +20,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 /// whitespace-only value counts as absent. `None`/`false` means the
 /// header is not available — every rule keyed on it falls through.
 ///
-/// Per-origin availability (message_sniff_headers capture):
+/// Sniff-row availability (message_sniff_headers capture):
 ///
 /// * mbox-imported rows: `import/parse.rs` scans the full RFC 5322
 ///   bytes at parse and writes every field once at row construction.
-/// * Mirrored Apple Mail rows: the body pass reads each `.emlx` and
-///   captures the same fields alongside the body advance; a row whose
-///   file was never readable (missing, oversized, unparseable) has no
-///   sniff row at all.
-/// * Rows with no sniff row (fileless mirrors, pre-v20 stores,
+/// * Rows with no sniff row (legacy mirrored rows, pre-v20 stores,
 ///   capture failures) fall back to the `messages.sender` localpart
 ///   at [`load`] time — rules 1-5 and the Return-Path arm stay dark
 ///   for them. That recall gap is accepted: a missed automated mail

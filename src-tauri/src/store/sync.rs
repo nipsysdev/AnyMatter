@@ -63,8 +63,8 @@ pub(crate) struct SyncStats {
 }
 
 /// Copy one mailbox batch from the attached mail database into the
-/// store (test-seeding entry point; the poll loop that drove it in
-/// production is gone — imports write their rows directly).
+/// store (test-seeding entry point; imports write their rows directly,
+/// and production never calls this).
 #[cfg(test)]
 pub(crate) fn sync_with(
     conn: &Connection,

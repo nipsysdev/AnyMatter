@@ -1,7 +1,7 @@
 //! Schema + lifecycle for the AnyMatter-owned database: WAL for
 //! concurrent HUD reads, per-connection FK enforcement, migrations via
-//! `rusqlite_migration`, and 0600 file permissions — the mirror holds
-//! message-derived PII, same discipline as the consent flag files.
+//! `rusqlite_migration`, and 0600 file permissions — the database
+//! holds message-derived PII.
 
 use std::fmt;
 use std::fs::Permissions;
@@ -41,8 +41,7 @@ use rusqlite_migration::{Migrations, M};
 /// gesture tags independent on the same message; `facts` rows
 /// with source='user' (the temporal/polarity columns stay
 /// nullable/defaulted — population is the KB projection's job);
-/// `meta` (the mirror stamp + wipe bookkeeping). Off-DB authored
-/// surface for completeness: the ingest consent flag file.
+/// `meta` (the mirror stamp + wipe bookkeeping).
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
 /// `classifications` rows with source='model' or 'rules' — model
@@ -654,8 +653,8 @@ CREATE TABLE message_filings (
     M::up(
         "
 -- message_sniff_headers: the human/automated sniff inputs captured
--- once at ingestion (mbox import at parse, Apple mirror during the
--- .emlx body pass), feeding the filing scheduler's lane hint. No FK —
+-- once at ingestion (mbox import at parse), feeding the filing
+-- scheduler's lane hint. No FK —
 -- same survival law as message_filings. NULL/0 = header absent; rows
 -- are write-once, never updated. x_auto_flags is a bitmask:
 -- 1 = X-Autoreply, 2 = X-Autorespond, 4 = X-Loop. PII class: identical

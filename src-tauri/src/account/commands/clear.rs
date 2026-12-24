@@ -45,11 +45,10 @@ fn clear_body(app: &AppHandle) -> Result<AccountStatus, String> {
     Ok(account_status_snapshot(app))
 }
 
-/// Replace-by-wipe support: stop everything, run the full reset (the
-/// registry lives in the db, so it clears with the rest), drop the
-/// consent flag only once the reset succeeded, leave no active
-/// source. The loops keep running and skip their ticks while no
-/// source is active.
+/// Replace-by-wipe support: stop everything, then run the full reset —
+/// the registry lives in the db, so it clears with the rest and no
+/// active source remains. The loops keep running and skip their ticks
+/// while no source is active.
 #[tauri::command]
 pub async fn account_clear(
     app: AppHandle,

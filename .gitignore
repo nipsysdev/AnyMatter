@@ -51,7 +51,6 @@ kilo.jsonc
 /PICK-STRESS.md
 /PICK-STRESS.json
 
-# Python toolchain (mise-owned interpreter, stdlib venv)
 .venv/
 __pycache__/
 .pytest_cache/
