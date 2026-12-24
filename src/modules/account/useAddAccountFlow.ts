@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { basename } from "@tauri-apps/api/path";
 import { $jobs, findJob } from "../jobs/store";
-import { toError } from "../ipc";
 import { percent } from "@/lib/format";
 import {
   ARCHIVE_UNREADABLE_DETAIL,
   ERROR_COPY,
   GENERIC_ERROR_TITLE,
+  UNKNOWN_ERROR_DETAIL,
   progressLine,
 } from "./copy";
 import {
@@ -62,11 +62,13 @@ function unreadableArchiveStep(): Step {
 function errorStep(cause: unknown): Step {
   const code = accountErrorCode(cause);
   if (code === null) {
+    // An unknown code is backend prose the dialog never promised to
+    // show: name the generic failure, not the raw message.
     return {
       name: "error",
       code: null,
       title: GENERIC_ERROR_TITLE,
-      detail: toError(cause),
+      detail: UNKNOWN_ERROR_DETAIL,
     };
   }
   return {

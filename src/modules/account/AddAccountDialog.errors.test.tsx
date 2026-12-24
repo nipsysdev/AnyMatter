@@ -51,7 +51,7 @@ describe("mbox import errors", () => {
     ).toBeDefined();
   });
 
-  it("shows an unknown rejection as the generic title with its detail", async () => {
+  it("shows an unknown rejection as the generic title with a neutral detail", async () => {
     const log: InvokeLog[] = [];
     mockCommands(
       loggingHandler(
@@ -73,7 +73,9 @@ describe("mbox import errors", () => {
     });
 
     expect(screen.getByText("Something went wrong.")).toBeDefined();
-    expect(screen.getByText("disk full")).toBeDefined();
+    expect(screen.getByText("An unexpected problem came up. Try again.")).toBeDefined();
+    // The backend's own prose never reaches the dialog.
+    expect(screen.queryByText("disk full")).toBeNull();
   });
 
   it.each([

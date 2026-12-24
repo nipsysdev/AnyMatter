@@ -6,6 +6,9 @@ export const GENERIC_ERROR_TITLE = "Something went wrong.";
 export const ARCHIVE_UNREADABLE_DETAIL =
   "The local archive could not be read.";
 
+export const UNKNOWN_ERROR_DETAIL =
+  "An unexpected problem came up. Try again.";
+
 // The wipe takes the whole store, so the swap and start-over
 // confirmations carry the same warning.
 export const WIPE_ALL_WARNING =
