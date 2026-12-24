@@ -1,10 +1,11 @@
-//! Knowledge-base ingestion: the derived-data sweeps over the imported
-//! archive — layer-1 + typed-facts extraction, conversation filing, and
-//! the embedding index — plus the app-managed first-run model fetch.
-//! Every loop gates on the active source each tick and spawns once.
+//! Knowledge-base ingestion: the derived-data sweeps over the
+//! imported archive (layer-1 + typed-facts extraction, conversation
+//! filing, the embedding index) plus the app-managed first-run model
+//! fetch. Every loop gates on the active source each tick and spawns
+//! once.
 //!
 //! PRIVACY: telemetry and job slots carry phases, counts, and static
-//! strings only — never message content, never file paths. Message
+//! strings only, never message content, never file paths. Message
 //! bodies are derived at import time.
 
 #[cfg(test)]
@@ -138,11 +139,11 @@ fn spawn_extraction_backfill(app: AppHandle) {
             );
             // The typed pass rides the same loop body after the
             // layer-1 tick, inside the same guard window and busy
-            // claim: both ticks are cheap when idle, and one endpoint
+            // claim. Both ticks are cheap when idle. One endpoint
             // serves both prompts. The entity book must exist for the
-            // typed claim predicate; reproject before the first tick
-            // (and after it only when the sweep found nothing yet —
-            // idempotent, no model cost).
+            // typed claim predicate. Reproject before the first tick,
+            // and after it only when the sweep found nothing yet
+            // (idempotent, no model cost).
             if !typed_book_ensured {
                 let _ = store.with_conn(|conn| kb::rebuild_kb(conn, now_unix_ms()));
                 typed_book_ensured = true;
@@ -291,14 +292,14 @@ fn report_extraction_progress(app: &AppHandle, store: &Store) {
     jobs::update(app, JobId::ExtractionBackfill, phase, processed, total);
 }
 
-/// Filing backfill loop: one conversation per tick through the filing
-/// scheduler, mirroring the extraction loop's shape — same endpoint
-/// guards, same agent timeouts, same ask-yield rule
-/// (`extraction_yield` is checked before the tick AND inside it via
-/// the yield closure, so an ask arriving mid-tick pauses the next
-/// claim). The tick logs its own outcome lines (counts + fixed codes
-/// only); only loop-level failures surface here. No jobs slot yet —
-/// the registry's wire shape is frontend-pinned.
+/// Filing backfill loop: one conversation per tick through the
+/// filing scheduler, mirroring the extraction loop's shape.
+/// Same endpoint guards, same agent timeouts, same ask-yield rule.
+/// `extraction_yield` is checked before the tick AND inside it via
+/// the yield closure. An ask arriving mid-tick pauses the next
+/// claim. The tick logs its own outcome lines (counts + fixed codes
+/// only). Only loop-level failures surface here. No jobs slot yet.
+/// The registry's wire shape is frontend-pinned.
 fn spawn_filing_backfill(app: AppHandle) {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
@@ -307,7 +308,7 @@ fn spawn_filing_backfill(app: AppHandle) {
     // Endpoint-flap guard, the headless drain's TRANSPORT_STREAK_LIMIT
     // semantics: the first catch-up must not walk the whole backlog
     // into terminal failures against a wedged endpoint. The streak is
-    // memory-only — a later spawn (endpoint healthy again) files on.
+    // memory-only. A later spawn (endpoint healthy again) files on.
     let mut transport_streak = 0u32;
     let ask_door = FrontDoor::from_env();
     thread::spawn(move || loop {
@@ -748,7 +749,7 @@ mod tests {
     }
 
     /// A server body larger than its declared length drives done past
-    /// the pin; the emitted (processed, total) must never exceed
+    /// the pin. The emitted (processed, total) must never exceed
     /// (expected_total, expected_total), including after rollover
     /// credits the oversized file.
     #[test]

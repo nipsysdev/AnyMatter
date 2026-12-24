@@ -8,10 +8,10 @@
 /// Derivation version of the bodies layer, stamped per row in
 /// `messages.body_version` on every derived write. Bump when the body
 /// extraction derivation changes shape or meaning (cleaner rewrite,
-/// new state machine) — stale rows become claimable again and the
-/// existing import path re-derives them, no wipe and no empty window.
-/// Rows stamped by a newer build are never touched (a downgrade must
-/// not clobber newer-derived content).
+/// new state machine). Stale rows become claimable again and the
+/// existing import path re-derives them: no wipe, no empty window.
+/// Rows stamped by a newer build are never touched. A downgrade must
+/// not clobber newer-derived content.
 pub(crate) const BODIES_DERIVATION_VERSION: u64 = 1;
 
 /// `sync_state` cursor key of the retired body backfill sweep; kept

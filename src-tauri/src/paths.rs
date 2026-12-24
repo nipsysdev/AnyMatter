@@ -1,8 +1,8 @@
 //! The one data-dir resolution: `ANYMATTER_DATA_DIR` overrides
-//! Tauri's `app_data_dir()` so a dev run can point at a scratch
+//! Tauri's `app_data_dir()`, so a dev run can point at a scratch
 //! archive without touching the real one. Every consumer (store db,
-//! models cache) resolves through `data_dir`; nothing
-//! else in the app may call `app_data_dir()` directly.
+//! models cache) resolves through `data_dir`. Nothing else in the
+//! app may call `app_data_dir()` directly.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -11,19 +11,19 @@ use tauri::Manager;
 
 pub const DATA_DIR_ENV: &str = "ANYMATTER_DATA_DIR";
 
-/// The default data dir under a home directory — the single owner of
+/// The default data dir under a home directory, the single owner of
 /// the default layout. Tauri's `app_data_dir()` derives the same dir
-/// from the bundle identifier; consumers without an AppHandle (the
+/// from the bundle identifier. Consumers without an AppHandle (the
 /// livecheck harness) resolve through this helper instead of
 /// re-spelling the path.
 pub fn default_data_dir(home: &std::path::Path) -> PathBuf {
     home.join("Library/Application Support/dev.xav.anymatter")
 }
 
-/// The pure part of the override: None when unset (the default data
-/// dir applies), Some(path) for a valid absolute override, Err with
-/// the operator-facing message for an empty or relative value (the
-/// caller prints it and falls back to the default).
+/// The pure part of the override. None when unset: the default data
+/// dir applies. Some(path) for a valid absolute override. Err with
+/// the operator-facing message for an empty or relative value; the
+/// caller prints it and falls back to the default.
 pub fn resolve_override(value: Option<&str>) -> Result<Option<PathBuf>, String> {
     let Some(raw) = value else {
         return Ok(None);
@@ -60,13 +60,13 @@ pub fn resolve_override_os(value: Option<&std::ffi::OsStr>) -> Result<Option<Pat
     resolve_override(Some(text))
 }
 
-/// The resolved data dir, resolved once per process: the override when
-/// set and valid, otherwise Tauri's app_data_dir, falling back to
-/// `default_data_dir` under $HOME when app_data_dir is unavailable (a
-/// bare temp dir only when HOME is unset too). Every later call — and
-/// every consumer (store db, models cache) — reads the
-/// cached value, so the bad-override warning prints once and no
-/// consumer resolves a different dir than the first.
+/// The resolved data dir, resolved once per process: the override
+/// when set and valid, otherwise Tauri's app_data_dir. When
+/// app_data_dir is unavailable the fallback is `default_data_dir`
+/// under $HOME, or a bare temp dir only when HOME is unset too.
+/// Every later call reads the cached value, as does every consumer
+/// (store db, models cache). The bad-override warning prints once.
+/// No consumer resolves a different dir than the first.
 pub fn data_dir(app: &tauri::AppHandle) -> PathBuf {
     static RESOLVED: OnceLock<PathBuf> = OnceLock::new();
     RESOLVED.get_or_init(|| resolve_data_dir(app)).clone()

@@ -104,8 +104,8 @@ pub(crate) fn conversation_hits(
 /// id behind the retrieval, the deduped member count (uncapped), and
 /// each member's (date_received, subject) in presentation order
 /// (oldest→newest, capped at CONVERSATION_CAP like the retrieval
-/// itself). None when no involving message is threaded — the same
-/// condition under which the retrieval falls back to date-sorted
+/// itself). None when no involving message is threaded. That is the
+/// same condition under which the retrieval falls back to date-sorted
 /// contact mail, which is not one conversation.
 #[cfg(test)]
 pub(crate) struct ConversationFacts {
@@ -300,8 +300,8 @@ fn push_or_like(
 /// LIKE (partial addresses stay countable) and, per value, an FTS
 /// column-group phrase with the same semantics the search door uses.
 /// LIKE alone disagrees with search: it misses accent-folded names
-/// and over-counts name fragments, while the FTS phrase is
-/// accent-folded and whole-token.
+/// and over-counts name fragments. The FTS phrase is accent-folded
+/// and whole-token.
 fn push_sender_scope(sql: &mut String, values: &mut Vec<Value>, senders: &[String]) {
     if senders.is_empty() {
         return;
@@ -439,7 +439,7 @@ fn fused_rows(
 /// Knn message ids that survive the SAME predicates the keyword arm
 /// applies: deleted = 0, the sender/recipient scope phrases (the
 /// scope's own FTS column-group semantics, not a LIKE approximation),
-/// and the decision filters — scope discipline keeps the vector
+/// and the decision filters. Scope discipline keeps the vector
 /// channel inside the question's bounds.
 fn scoped_knn_ids(
     conn: &Connection,
@@ -578,9 +578,9 @@ fn involvement_filter(values: &mut Vec<Value>, scopes: &ContactScopes) -> Option
 
 /// The conversation's member messages (or, with no conversation, the
 /// contact's own messages): newest CONVERSATION_CAP after collapsing
-/// mailbox multiplicity — the sent copy of a duplicated message wins,
-/// so You-perspective rendering stays correct — then reversed into
-/// chronological presentation order.
+/// mailbox multiplicity, then reversed into chronological
+/// presentation order. The sent copy of a duplicated message wins,
+/// so You-perspective rendering stays correct.
 fn contact_messages_chronological(
     conn: &Connection,
     scopes: &ContactScopes,
@@ -876,7 +876,8 @@ mod tests {
             10,
         )
         .unwrap();
-        // 1001 (1740000100) falls before the cutoff; 1003 (1740000500) rides the edge.
+        // 1001 (1740000100) falls before the cutoff.
+        // 1003 (1740000500) rides the edge.
         assert_eq!(ids(&hits), vec!["1003"]);
         drop(h.conn);
         std::fs::remove_dir_all(&h.dir).unwrap();
@@ -1027,8 +1028,8 @@ mod tests {
     }
 
     /// An organization sender whose display name exists only in
-    /// sender_name — never in the subject, summary, or body — the
-    /// shape sender-name search exists for.
+    /// sender_name, never in the subject, summary, or body.
+    /// The shape sender-name search exists for.
     fn insert_named_sender_message(h: &Harness, address: &str, name: &str, mid: i64) {
         let writer = Connection::open(&h.fix.db).unwrap();
         writer
@@ -1550,7 +1551,7 @@ mod tests {
         let h = synced();
         insert_conv_message(&h);
         // a@ involves conversations 1 (sender of 1002/1005, recipient
-        // of 1001) and 2 (recipient of 1003); the newest involving
+        // of 1001) and 2 (recipient of 1003). The newest involving
         // message (1005) picks thread 1.
         let hits = conversation_hits(&h.conn, &scope(&["a@example.test"], &[])).unwrap();
         assert_eq!(ids(&hits), vec!["1001", "1002", "1005"]);
@@ -1597,9 +1598,9 @@ mod tests {
     fn conversation_hits_fall_back_when_members_drained() {
         let h = synced();
         insert_conv_message(&h);
-        // a@'s newest involving message (1005) picks thread 1; the
+        // a@'s newest involving message (1005) picks thread 1. The
         // thread rows then vanish (derivation wipe shape) while the
-        // messages stay: retrieval falls back to the contact's own
+        // messages stay. Retrieval falls back to the contact's own
         // messages by date, still conversation-shaped. The member path
         // would have returned 1001/1002/1005 without 1003.
         h.conn

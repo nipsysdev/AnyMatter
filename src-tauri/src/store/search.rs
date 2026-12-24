@@ -32,11 +32,11 @@ pub struct SearchHit {
     pub sender_display: Option<String>,
 }
 
-/// Shared core of both FTS consumers — store search and the ask
-/// executor: the hit columns, the mirror join, and the MATCH term.
-/// Column weights live in the table's persistent rank config (subject
-/// 10, sender/sender_name/recipients 6, summary 3, body 1), so the
-/// rank value is the `messages_fts.rank` hidden column; snippet(-1)
+/// Shared core of both FTS consumers (store search, ask executor):
+/// the hit columns, the mirror join, and the MATCH term. Column
+/// weights live in the table's persistent rank config (subject 10,
+/// sender/sender_name/recipients 6, summary 3, body 1), so the rank
+/// value is the `messages_fts.rank` hidden column. snippet(-1)
 /// auto-selects the best-matching column. Both stay table-qualified
 /// because callers append filters, ordering, and LIMIT around the
 /// join.

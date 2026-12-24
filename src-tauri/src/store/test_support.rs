@@ -1,9 +1,9 @@
 //! Test-only mirror-seeding fixtures for the store's derived tables.
-//! Nothing here is reachable from production — the module is compiled
-//! only under `cfg(test)`; production imports write their rows
+//! Nothing here is reachable from production. The module is compiled
+//! only under `cfg(test)`. Production imports write their rows
 //! directly.
 //!
-//! PRIVACY: log lines carry phases and counts only — never
+//! PRIVACY: log lines carry phases and counts only, never
 //! message-derived text.
 
 use std::path::Path;
@@ -40,8 +40,8 @@ pub(crate) struct SyncStats {
 }
 
 /// Copy one mailbox batch from the attached mail database into the
-/// store (test-seeding entry point; imports write their rows directly,
-/// and production never calls this).
+/// store. Test-seeding entry point: imports write their rows
+/// directly, and production never calls this.
 pub(crate) fn sync_with(
     conn: &Connection,
     mail_db: &Path,
@@ -136,12 +136,13 @@ fn range_count(conn: &Connection, gt: i64, le: i64) -> Result<i64, SyncError> {
     )
 }
 
-/// Full refresh of the small mailbox table. Rows whose ROWID vanished
-/// from the mail database are swept first — messages, then mailboxes
-/// (FK order) — because a mailbox renumbered in place under the same
-/// URL would otherwise abort the upsert below on UNIQUE(url).
+/// Full refresh of the small mailbox table. Rows whose ROWID
+/// vanished from the mail database are swept first (messages, then
+/// mailboxes, FK order). A mailbox renumbered in place under the
+/// same URL would otherwise abort the upsert below on UNIQUE(url).
 /// `change_identifier` is TEXT in the mail schema (numeric when
-/// present) — normalized to an integer, -1 when absent or non-numeric.
+/// present), normalized to an integer, -1 when absent or
+/// non-numeric.
 fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
     let mut select = conn.prepare("SELECT ROWID, url, change_identifier FROM mail.mailboxes")?;
     let rows: Vec<(i64, String, Option<String>)> = select
@@ -198,9 +199,9 @@ fn refresh_mailboxes(conn: &Connection) -> Result<(), SyncError> {
 
 /// Copy one ROWID range with the value-table joins done inside
 /// SQLite. `refresh_all` also refreshes mutable text and placement
-/// columns (the reconcile path); the insert path keeps only the flag
-/// columns fresh. The reconcile clause carries a change WHERE so
-/// unchanged rows skip the update — otherwise every reconcile pass
+/// columns (the reconcile path). The insert path keeps only the
+/// flag columns fresh. The reconcile clause carries a change WHERE so
+/// unchanged rows skip the update. Otherwise every reconcile pass
 /// rewrites every visited row and fires the FTS update trigger.
 fn upsert_messages(
     conn: &Connection,
@@ -372,8 +373,8 @@ const TRASH_SEGMENTS: [&str; 3] = ["Trash", "Deleted Messages", "Bin"];
 const JUNK_SEGMENTS: [&str; 2] = ["Junk", "Spam"];
 
 /// url = `<scheme>://<account-uuid>/<percent-encoded-path>`. The raw
-/// path is split on '/' BEFORE percent-decoding — an encoded slash
-/// (%2F) is part of one segment, never a separator — and only a
+/// path is split on '/' BEFORE percent-decoding. An encoded slash
+/// (%2F) is part of one segment, never a separator. Only a
 /// single-segment root INBOX folds case (RFC 3501).
 pub(crate) fn parse_mailbox_url(url: &str) -> (String, String, &'static str) {
     let (account_uuid, raw_path) = match url.split_once("://") {
@@ -415,9 +416,9 @@ fn classify_mailbox(segments: &[String]) -> &'static str {
     "other"
 }
 
-/// Percent-encode a filesystem path for a SQLite URI: keep unreserved
-/// characters (and `/`), encode everything else as `%XX` UTF-8 bytes —
-/// e.g. the space in `Envelope Index`.
+/// Percent-encode a filesystem path for a SQLite URI: keep
+/// unreserved characters (and `/`), encode everything else as `%XX`
+/// UTF-8 bytes, e.g. the space in `Envelope Index`.
 pub(crate) fn percent_encode_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path.as_bytes() {
@@ -505,12 +506,12 @@ pub(crate) fn sync_tick(store: &Store, mail_db: &Path) -> SyncTick {
     }
 }
 
-/// Mirror-sync slot decision for one completed step, phase-agnostic:
-/// a real gap (mirrored below the mail database's message count) is
-/// Running with honest counts; caught up — including the final
-/// catch-up batch that reports Incremental — is an idempotent Done
-/// (change-only emission makes re-reporting free). Only a sync that
-/// never ran leaves the slot Idle.
+/// Mirror-sync slot decision for one completed step,
+/// phase-agnostic. A real gap (mirrored below the mail database's
+/// message count) is Running with honest counts. Caught up
+/// (including the final catch-up batch that reports Incremental) is
+/// an idempotent Done; change-only emission makes re-reporting
+/// free. Only a sync that never ran leaves the slot Idle.
 pub(crate) fn mirror_progress(stats: &SyncStats) -> (JobPhase, u64, u64) {
     let (mirrored, total) = (stats.mirrored as u64, stats.mail_total as u64);
     if mirrored < total {
@@ -735,10 +736,10 @@ mod tests {
     }
 
     /// Mirror-sync deletes must take the embedding bookkeeping and
-    /// vec rows out with the message — both normal delete paths (a
-    /// rowid vanished inside the reconcile range, and a whole mailbox
-    /// vanished from the mail database) — or deleted mail would
-    /// resurface as semantic hits.
+    /// vec rows out with the message. Both normal delete paths
+    /// apply: a rowid vanished inside the reconcile range, and a
+    /// whole mailbox vanished from the mail database. Otherwise
+    /// deleted mail would resurface as semantic hits.
     #[test]
     fn mirror_deletes_sweep_embedding_and_vector_rows() {
         let dir = scratch("sync-embed-delete");
@@ -1072,8 +1073,8 @@ mod tests {
     }
 
     /// The mirror never writes rfc_message_id (it has no RFC
-    /// Message-ID source): the column stays NULL for synced rows —
-    /// only mbox imports fill it.
+    /// Message-ID source). The column stays NULL for synced rows.
+    /// Only mbox imports fill it.
     #[test]
     fn mirror_rows_leave_rfc_message_id_null() {
         let dir = scratch("rfc-null");
@@ -1416,9 +1417,9 @@ mod tests {
         let fix = fixture::build();
         backfill(&conn, &fix.db);
 
-        // Inbox message 1: no sender; To a (comment '' → empty string)
-        // and c (comment 'null' — plain text never carries the JSON
-        // subtype, so it mirrors as the string "null"); the Cc
+        // Inbox message 1: no sender. To a (comment '' → empty
+        // string) and c (comment 'null', plain text never carries the
+        // JSON subtype, so it mirrors as the string "null"). The Cc
         // recipient is excluded.
         let (sender_name, to_names): (Option<String>, Option<String>) = conn
             .query_row(
@@ -1457,8 +1458,8 @@ mod tests {
             Some(&serde_json::Value::String(String::new()))
         );
 
-        // Message 2: sender a is nameless ('' comment mirrors through);
-        // no recipients → to_names is the empty object.
+        // Message 2: sender a is nameless ('' comment mirrors
+        // through). No recipients → to_names is the empty object.
         let (sender_name, to_names): (Option<String>, Option<String>) = conn
             .query_row(
                 "SELECT sender_name, to_names FROM messages WHERE mail_rowid = 2",
@@ -1518,10 +1519,11 @@ mod tests {
     }
 
     /// The fixture keeps the verbatim macOS 26 DDL, where
-    /// addresses.comment is NOT NULL — so the COALESCE(comment,
+    /// addresses.comment is NOT NULL. The COALESCE(comment,
     /// json('null')) arm of the to_names subquery needs a relaxed
-    /// mail table to be observable: a NULL comment must land as a real
-    /// JSON null (Rust consumers treat non-string values as absent).
+    /// mail table to be observable: a NULL comment must land as a
+    /// real JSON null (Rust consumers treat non-string values as
+    /// absent).
     #[test]
     fn to_names_null_for_recipient_with_null_comment() {
         let dir = scratch("names-null-comment");

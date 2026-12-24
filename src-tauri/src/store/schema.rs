@@ -13,43 +13,42 @@ use std::time::Duration;
 use rusqlite::Connection;
 use rusqlite_migration::{Migrations, M};
 
-/// Table classification — what a derivation rebuild may wipe.
+/// Table classification: what a derivation rebuild may wipe.
 ///
-/// The mirror layer is versioned wholesale: a `derivation.mirror`
-/// stamp in `meta` governs all mirror rows, and a stamp mismatch wipes
-/// them (bodies included — the rows are gone). The bodies layer is
-/// versioned per row: `messages.body_version` records the
-/// `BODIES_DERIVATION_VERSION` that wrote body_text/body_state (NULL =
-/// unknown provenance), stale rows are simply claimable again by the
-/// backfill, and no open-time bodies wipe exists.
+/// The mirror layer is versioned wholesale. A `derivation.mirror`
+/// stamp in `meta` governs all mirror rows, and a stamp mismatch
+/// wipes them (bodies included, the rows are gone). The bodies layer
+/// is versioned per row: `messages.body_version` records the
+/// `BODIES_DERIVATION_VERSION` that wrote body_text/body_state
+/// (NULL = unknown provenance). Stale rows are simply claimable
+/// again by the backfill, and no open-time bodies wipe exists.
 ///
 /// DERIVED (recomputable by jobs): `mailboxes`; `messages` (both
 /// derivations above share one row); `conversations`;
 /// `conversation_members`; `contacts`; `messages_fts`
 /// (external-content FTS5, follows messages via triggers);
 /// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
-/// body_cursor). Derivation wipes are origin-scoped: Apple-mirrored
-/// rows are deleted and re-mirrored, while imported rows (mailboxes
-/// with origin='import' and conversations at or above
+/// body_cursor). Derivation wipes are origin-scoped.
+/// Apple-mirrored rows are deleted and re-mirrored. Imported rows
+/// (mailboxes with origin='import' and conversations at or above
 /// `IMPORT_CONVERSATION_BAND_BASE`) have no source to re-derive from
-/// and survive; `contacts` and `sync_state` wipe fully.
+/// and survive. `contacts` and `sync_state` wipe fully.
 ///
-/// AUTHORED (survives every wipe; only store_reset deletes):
+/// AUTHORED (survives every wipe. Only store_reset deletes):
 /// `classifications` rows with source='user' and their
-/// `classification_current` pointers — one pointer per (message,
-/// kind): the kind axis ('type' / 'gesture') keeps type tags and
-/// gesture tags independent on the same message; `facts` rows
+/// `classification_current` pointers, one pointer per (message,
+/// kind). The kind axis ('type' / 'gesture') keeps type tags and
+/// gesture tags independent on the same message. `facts` rows
 /// with source='user' (the temporal/polarity columns stay
-/// nullable/defaulted — population is the KB projection's job);
+/// nullable/defaulted. Population is the KB projection's job).
 /// `meta` (the mirror stamp + wipe bookkeeping).
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
-/// `classifications` rows with source='model' or 'rules' — model
-/// output and deterministic-rules output, derived-in-principle,
-/// but no background job re-derives classifications so deletion
-/// would be permanent; both kinds share the axis law and the
-/// closed category vocabularies; per-row
-/// prompt_version/model_id enable selective distrust; any future
+/// `classifications` rows with source='model' or 'rules'. Both are
+/// derived-in-principle, but no background job re-derives
+/// classifications so deletion would be permanent. Both kinds share
+/// the axis law and the closed category vocabularies. Per-row
+/// prompt_version/model_id enable selective distrust. Any future
 /// re-derivation requires a user-wins source guard first. `facts`
 /// rows with source='model' and `message_extractions` follow the
 /// same law: no FK to the mirror so they survive wipes, per-row
@@ -60,52 +59,52 @@ use rusqlite_migration::{Migrations, M};
 /// The KB projection follows the same law under its own
 /// `derivation.kb` stamp (a wipe records scope `kb`). DERIVED:
 /// `entities`; `persons`; `shared_mailboxes`; `organizations`
-/// (rows carry the org's registrable domain, UNIQUE across rows —
+/// (rows carry the org's registrable domain, UNIQUE across rows,
 /// the deterministic mint's identity key, NULL only for rows
-/// predating the domain column); `matters` — LEDGER-DERIVED: a matter exists iff its event history
+/// predating the domain column); `matters`: LEDGER-DERIVED. A matter exists iff its event history
 /// says so (a matter_create, or any filing event naming it), and its
 /// current-status column is the derived view of the last
 /// `matter_status_events` row; `entity_aliases`; `matter_members`;
 /// `person_sightings`; `entity_links`. Entity ids carry no
 /// AUTOINCREMENT: the rebuild engine allocates them deterministically
 /// so rebuilds stay byte-stable. AUTHORED: `entity_events` and
-/// `matter_status_events` — the correction ledger; and
-/// `entity_id_assignments` — the persistent address→entity-id map
-/// the seed allocates from (first assignment is final; rows survive
+/// `matter_status_events` (the correction ledger), and
+/// `entity_id_assignments` (the persistent address→entity-id map
+/// the seed allocates from; first assignment is final, rows survive
 /// every wipe so ledger ids keep binding the same addresses). Ids
 /// inside these tables are data, not references, hence FK-free.
 /// MIXED-AUTHORED:
-/// `action_items` — model rows land once with provenance, user
+/// `action_items`: model rows land once with provenance, the user
 /// flips status, nothing recomputes them. All KB tables are FK-free
 /// on purpose: the store runs with FK ON, but the projection is
-/// wiped wholesale by derivation wipes and cross-table FKs would add
-/// cascade complexity for no integrity win. Writers enforce two
+/// wiped wholesale by derivation wipes, and cross-table FKs would
+/// add cascade complexity for no integrity win. Writers enforce two
 /// rules SQL cannot: an alias row carries at least one non-null
 /// provenance column (source_rfc_message_id or source_fact_id), and
 /// an action item's assignee is a person entity.
 ///
 /// The occasions layer follows the same mixed law under its own
-/// `derivation.occasions` stamp: `occasion_tags` rows with
+/// `derivation.occasions` stamp. `occasion_tags` rows with
 /// origin='user' and `matter_occasion_tags` rows with source='user'
-/// are authored and survive every derivation wipe; origin='auto'
+/// are authored and survive every derivation wipe. origin='auto'
 /// tags and source='auto' assignments are version-stamped detector
-/// output, re-derived over the matters after every KB rebuild. No
-/// FKs — tag ids are data, not references, same as the ledger
-/// tables. `occasion_suppressions` is AUTHORED outright: the delete
+/// output, re-derived over the matters after every KB rebuild.
+/// No FKs: tag ids are data, not references, same as the ledger
+/// tables. `occasion_suppressions` is AUTHORED outright. The delete
 /// markers a user authored keep the detector from re-minting a
 /// deleted tag, so only store_reset clears them (it deletes the
-/// database files wholesale — no wipe list needed).
-/// `occasion_pair_suppressions` follows the same AUTHORED law: the
+/// database files wholesale, no wipe list needed).
+/// `occasion_pair_suppressions` follows the same AUTHORED law. The
 /// unassign markers a user authored keep the detector from
 /// re-attaching a removed pair. Rows key by (matter, tag normalized
 /// name), so an authored unassign survives even a detector re-mint
-/// of the same series at a fresh tag id; assign clears the pair's
+/// of the same series at a fresh tag id. Assign clears the pair's
 /// row by the tag's current name (the user outranks a past
 /// unassign).
 /// Bottom of the reserved conversation-id band for mbox imports:
 /// import conversations allocate ascending from here and stay far
 /// above Apple's sequentially-assigned ids, so origin-scoped wipes
-/// target everything below the band. Single home — import and
+/// target everything below the band. Single home: import and
 /// rebuild both reference it.
 pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 
@@ -882,15 +881,15 @@ CREATE UNIQUE INDEX idx_sources_one_active ON sources(active) WHERE active = 1;
 pub(crate) const MIGRATIONS: Migrations = Migrations::from_slice(MIGRATION_ARRAY);
 
 // Filing-stage contract constants live beside the v19 table that
-// stores them; the stage (store::filing) owns the reads.
+// stores them. The stage (store::filing) owns the reads.
 pub(crate) const FILING_VERSION: u64 = 1;
 pub(crate) const FILING_ANCHOR_MS_KEY: &str = "filing_anchor_ms";
 pub(crate) const FILING_CURSOR_KEY: &str = "filing_cursor";
 
-// Embedding-stage contract constants; the seam (store::vec) and the
-// embed sweep consume them. Dims must match the bundled embedding
-// model — a mismatch is an EMBEDDING_VERSION bump and re-embed
-// sweep, never an open-time check.
+// Embedding-stage contract constants. The seam (store::vec) and
+// the embed sweep consume them. Dims must match the bundled
+// embedding model. A mismatch is an EMBEDDING_VERSION bump and
+// re-embed sweep, never an open-time check.
 pub(crate) const EMBEDDING_VERSION: i64 = 1;
 pub(crate) const EMBEDDING_DIMS: usize = 384;
 
@@ -958,7 +957,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
 
 /// The database holds message-derived PII: keep it and its WAL/SHM
 /// siblings user-private. Siblings may not exist yet (they appear on
-/// first write) — skipping them is fine; SQLite copies the main
+/// first write). Skipping them is fine. SQLite copies the main
 /// file's permissions when it creates them.
 fn enforce_private(db: &Path) -> io::Result<()> {
     set_private(db)?;
@@ -1370,7 +1369,7 @@ mod tests {
 
     /// v5 adds per-row bodies provenance: an upgraded store keeps its
     /// derived bodies, and every pre-v5 row arrives with unknown
-    /// (`NULL`) `body_version` — the legacy sweep claims them from
+    /// (`NULL`) `body_version`. The legacy sweep claims them from
     /// there.
     #[test]
     fn v4_upgrade_adds_body_version_column_null_for_existing_rows() {
@@ -1811,7 +1810,7 @@ mod tests {
             [],
         )
         .unwrap();
-        // message_id may be negative (mbox imports) — sightings key on it.
+        // message_id may be negative (mbox imports). Sightings key on it.
         conn.execute(
             "INSERT INTO person_sightings (entity_id, message_id, direction, role, conversation_id, date_unix)
               VALUES (1, -7, 'in', 'from', 42, 1740000000)",
@@ -1976,9 +1975,9 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// v14 extends facts with the KB temporal/polarity columns:
-    /// existing rows upgrade safely to positive/unscoped with a NULL
-    /// entity key and windows, new writes can populate them, and the
+    /// v14 extends facts with the KB temporal/polarity columns.
+    /// Existing rows upgrade safely to positive/unscoped with a NULL
+    /// entity key and windows. New writes can populate them. The
     /// (entity_id, kind, status) index arrives.
     #[test]
     fn v13_upgrade_adds_facts_temporal_columns() {
@@ -2354,12 +2353,13 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// v18 adds the lower(sender) expression index: an upgraded store
-    /// keeps its rows, the index arrives, and the planner serves the
-    /// shapes it exists for — equality lookups by canonical address
-    /// (the resolver's probe) and the senders rollup's GROUP BY —
-    /// from the index. The seed's set-based rebuild passes are single
-    /// scans and do not depend on it.
+    /// v18 adds the lower(sender) expression index: an upgraded
+    /// store keeps its rows, the index arrives, and the planner
+    /// serves the shapes it exists for from the index. Those shapes
+    /// are equality lookups by canonical address (the resolver's
+    /// probe) and the senders rollup's GROUP BY. The seed's
+    /// set-based rebuild passes are single scans and do not depend on
+    /// it.
     #[test]
     fn v17_upgrade_adds_sender_lower_index() {
         let dir = scratch("v17-upgrade-sender-index");
@@ -2430,10 +2430,10 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// v19 adds the filing bookkeeping table: it mirrors
-    /// message_extractions — keyed on the stable messages.message_id,
-    /// no FK so decisions survive mirror rebuilds — arrives empty on
-    /// upgrade (no data migration), accepts all three states, and
+    /// v19 adds the filing bookkeeping table. It mirrors
+    /// message_extractions, keyed on the stable messages.message_id,
+    /// no FK so decisions survive mirror rebuilds. It arrives empty
+    /// on upgrade (no data migration), accepts all three states, and
     /// rejects anything else through the CHECK.
     #[test]
     fn v18_upgrade_adds_message_filings() {
@@ -2726,7 +2726,7 @@ mod tests {
 
         // Pre-gate decisions across every existing state, plus an
         // older-version row (a decision from before the current
-        // filing_version) — the rebuild must carry all of them over
+        // filing_version). The rebuild must carry all of them over
         // verbatim.
         conn.execute(
             "INSERT INTO message_filings
@@ -3099,7 +3099,7 @@ mod tests {
         )
         .unwrap();
         // The same matter under a different tag name is a distinct
-        // pair; the same (matter, name) pair admits one row.
+        // pair. The same (matter, name) pair admits one row.
         conn.execute(
             "INSERT INTO occasion_pair_suppressions
                 (matter_entity_id, tag_normalized_name, created_at_unix_ms)

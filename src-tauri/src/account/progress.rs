@@ -3,13 +3,13 @@ use serde::Serialize;
 pub(crate) const ACCOUNT_EVENT: &str = "account://progress";
 
 /// The importing event's emission cadence: the pre-count, the first
-/// message, the last, and every PROGRESS_EVERY_NTH — a 10k-message
-/// import must not flood the event bus.
+/// message, the last, and every PROGRESS_EVERY_NTH.
+/// A 10k-message import must not flood the event bus.
 pub(crate) const PROGRESS_EVERY_NTH: u64 = 25;
 
-/// Import progress for the dialog. `importing` fires during the write
-/// (throttled); flow control rides the importMbox promise, so the
-/// event carries no terminal variants.
+/// Import progress for the dialog. `importing` fires during the
+/// write, throttled. Flow control rides the importMbox promise.
+/// The event carries no terminal variants.
 #[derive(Clone, Serialize)]
 #[serde(
     tag = "phase",

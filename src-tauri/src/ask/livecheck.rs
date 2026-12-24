@@ -3,10 +3,10 @@
 //! the capabilities question, an unknown person, the who-is backstop
 //! rescue, the deterministic plain sender list, and a fresh greeting.
 //! Runs ONLY on the dev machine against the LIVE store, opened
-//! strictly read-only — no migrations, no writes, no app launch.
+//! strictly read-only: no migrations, no writes, no app launch.
 //!
 //! Answers are message-derived (PII): full text goes to artifacts
-//! under the out dir OUTSIDE the repo; stdout and the JSON snapshot
+//! under the out dir OUTSIDE the repo. Stdout and the JSON snapshot
 //! carry check ids, invariant outcomes, and hashes only.
 //!
 //! Usage (from src-tauri/):
@@ -18,33 +18,34 @@
 //!   --model mlx-community/Qwen3.5-4B-4bit" \
 //!   cargo test --lib livecheck_run -- --ignored --nocapture
 //! # front-door lifecycle over a real spawn (also needs the watchdog
-//! # binary reachable — beside the test binary or on PATH):
+//! # binary reachable: beside the test binary or on PATH):
 //! PATH="$PWD/target/debug:$PATH" LIVECHECK_SIDECAR_CMD="$PWD/resources/swiftlm" \
 //!   cargo test --lib frontdoor_spawn_wrap_adopt_and_survive -- --ignored --nocapture
 //! # terminal-interrupt front-door scenario (also needs door-harness
-//! # reachable — same PATH shape as above):
+//! # reachable: same PATH shape as above):
 //! PATH="$PWD/target/debug:$PATH" LIVECHECK_SIDECAR_CMD="$PWD/resources/swiftlm" \
 //!   cargo test --lib frontdoor_interrupt_reaps_after_grace -- --ignored --nocapture
 //! ```
 //! Env: `LIVECHECK_STORE` (default the app's anymatter.db; any other
-//! store derives its default out dir beside itself — a corpus run
-//! can never poison the real battery's artifacts),
+//! store derives its default out dir beside itself, so a corpus run
+//! can never poison the real battery's artifacts).
 //! `LIVECHECK_OUT_DIR` (default ~/.anymatter-livecheck for the app
-//! store),
+//! store).
 //! `LIVECHECK_SIDECAR_CMD` (falls back to GOLDEN_SIDECAR_CMD) or
 //! `ANYMATTER_MLX_BASE_URL`. The contact questions run under BOTH
-//! framings — shipped system-message and legacy single-prompt — so
-//! the A/B artifacts exist for review; invariant regressions against
+//! framings (shipped system-message, legacy single-prompt) so the
+//! A/B artifacts exist for review. Invariant regressions against
 //! the baseline fail the test.
 //!
-//! Every check runs on every store — real or corpus-built (see the
-//! `corpus` submodule for the corpus-store provisioning procedure);
-//! there are no store-shape skips. The observation clock pins itself
-//! from the corpus manifest's `observed_as_of` (stamped beside the
-//! corpus store at provisioning — see `apply_corpus_clock_pin`), so
-//! corpus runs pin the sender-list window to the corpus clock without
-//! the operator setting anything; `ANYMATTER_FIXED_NOW` stays the
-//! manual override, and a store without the stamp stays on wall time.
+//! Every check runs on every store, real or corpus-built (the
+//! `corpus` submodule holds the corpus-store provisioning procedure).
+//! There are no store-shape skips. The observation clock pins itself
+//! from the corpus manifest's `observed_as_of`, stamped beside the
+//! corpus store at provisioning (see `apply_corpus_clock_pin`).
+//! Corpus runs pin the sender-list window to the corpus clock
+//! without the operator setting anything. `ANYMATTER_FIXED_NOW`
+//! stays the manual override. A store without the stamp stays on
+//! wall time.
 
 mod corpus;
 
@@ -75,14 +76,14 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
 /// `corpus` provisioning; carries the manifest's `observed_as_of`.
 const CORPUS_CLOCK_FILE: &str = "observed_as_of";
 
-/// Apply the corpus clock pin for this battery run: provisioning
-/// stamped the manifest's `observed_as_of` beside the store, and the
-/// seam (`ask_now_unix`) reads it through the env var — the manual
-/// override. Set env wins untouched; no stamp (the real store) leaves
-/// the wall clock alone. Applied once, before any ask runs, so the
-/// in-process env write never races a reader; the returned guard
-/// lifts the pin when the battery returns, so the mutation stays
-/// scoped even if the battery panics.
+/// Apply the corpus clock pin for this battery run. Provisioning
+/// stamped the manifest's `observed_as_of` beside the store. The
+/// seam (`ask_now_unix`) reads it through the env var, the manual
+/// override. Set env wins untouched. No stamp (the real store)
+/// leaves the wall clock alone. Applied once, before any ask runs,
+/// so the in-process env write never races a reader. The returned
+/// guard lifts the pin when the battery returns, so the mutation
+/// stays scoped even if the battery panics.
 fn apply_corpus_clock_pin(store: &Path) -> Option<super::FixedNowGuard> {
     if std::env::var_os(super::FIXED_NOW_ENV).is_some() {
         return None;
@@ -90,8 +91,8 @@ fn apply_corpus_clock_pin(store: &Path) -> Option<super::FixedNowGuard> {
     read_corpus_clock_pin(store).map(|pin| super::FixedNowGuard::set(&pin))
 }
 
-/// The clock pin recorded beside a store, or None when no stamp exists
-/// (the real store) or it is unreadable/blank — wall clock stands.
+/// The clock pin recorded beside a store. None when no stamp exists
+/// (the real store) or it is unreadable/blank: wall clock stands.
 fn read_corpus_clock_pin(store: &Path) -> Option<String> {
     let pin = std::fs::read_to_string(store.parent()?.join(CORPUS_CLOCK_FILE)).ok()?;
     let pin = pin.trim();
@@ -100,7 +101,7 @@ fn read_corpus_clock_pin(store: &Path) -> Option<String> {
 
 /// The contact the two pinned exchange questions are about, as a
 /// domain token. Provided by LIVECHECK_CONTACT (the code ships a
-/// synthetic placeholder — the real token is machine-local).
+/// synthetic placeholder; the real token is machine-local).
 fn contact_token() -> String {
     std::env::var("LIVECHECK_CONTACT").unwrap_or_else(|_| "zorbia".to_string())
 }
@@ -248,11 +249,11 @@ fn health_model(base: &str) -> Option<String> {
 /// Harness-owned sidecar with HARD lifecycle discipline: this test
 /// machine kernel-panicked once because leaked sidecar processes
 /// accumulated (std's Child drop does NOT kill). The sidecar runs as
-/// its own process group (pgid == child pid); the guard kills the
-/// GROUP on drop — SIGTERM, grace, SIGKILL, via mlx::lifecycle's
-/// kill_group — and the run kills explicitly; Rust `process::Child`
-/// release alone leaves an orphan holding ~2.5GB of wired GPU memory
-/// on a 16GB machine.
+/// its own process group (pgid == child pid). The guard kills the
+/// GROUP on drop via mlx::lifecycle's kill_group: SIGTERM, grace,
+/// SIGKILL. The run kills explicitly. Rust `process::Child` release
+/// alone leaves an orphan holding ~2.5GB of wired GPU memory on a
+/// 16GB machine.
 struct SidecarGuard {
     child: Option<std::process::Child>,
 }
@@ -433,7 +434,7 @@ struct CheckOutcome {
     invariants: Vec<(&'static str, bool)>,
     answer_hash: u64,
     answer_chars: usize,
-    /// Retrieval facts (counts/flags only — never message-derived
+    /// Retrieval facts (counts/flags only, never message-derived
     /// text): they separate router variance from framing effects in
     /// the A/B.
     retrieval: serde_json::Value,
@@ -618,10 +619,11 @@ fn zorbia_sent_invariants(
 
 /// The conversation check's store probe: the newest conversation of
 /// the contact the question names, resolved through the same
-/// directory the pipeline uses so name and address tokens both scope.
-/// Mirrors the executor's involvement semantics (either side of the
-/// exchange); None when the contact has no threaded conversation —
-/// under the locked invariant set that must fail the check, not skip.
+/// directory the pipeline uses so name and address tokens both
+/// scope. Mirrors the executor's involvement semantics (either side
+/// of the exchange). None when the contact has no threaded
+/// conversation, under the locked invariant set that must fail the
+/// check, not skip.
 fn contact_conversation_facts(conn: &Connection, contact: &str) -> Option<ConversationFacts> {
     let directory = super::identity::Directory::load(conn).ok()?;
     let scopes = executor::ContactScopes {
@@ -638,16 +640,20 @@ fn contact_conversation_facts(conn: &Connection, contact: &str) -> Option<Conver
 const _: () = assert!(executor::CONVERSATION_CAP >= super::HIT_LIMIT as i64);
 
 /// The conversation question pins the LOCKED answer shape, identical
-/// on every store: (a) a typed form emitted with outcome answered;
-/// (b) at least one row, all of them message rows; (c) every row
-/// backed by a distinct member of ONE conversation — the contact's
-/// newest, per the store probe; (d) rows ordered oldest→newest;
+/// on every store:
+/// (a) a typed form emitted with outcome answered.
+/// (b) at least one row, all of them message rows.
+/// (c) every row backed by a distinct member of ONE conversation,
+///     the contact's newest per the store probe.
+/// (d) rows ordered oldest→newest.
 /// (e) every row carrying a non-empty sanitized subject and sender
-/// display; (f) row count equal to the conversation's deduped member
-/// count capped at the form's row limit (the form renders a long
-/// thread's newest tail); (g) the answer text referencing the thread's
-/// subject. On a store whose newest conversation is a singleton,
-/// (b)–(g) reduce to the one-row shape and still pass.
+///     display.
+/// (f) row count equal to the conversation's deduped member count,
+///     capped at the form's row limit (the form renders a long
+///     thread's newest tail).
+/// (g) the answer text referencing the thread's subject.
+/// On a store whose newest conversation is a singleton, (b)–(g)
+/// reduce to the one-row shape and still pass.
 fn zorbia_conv_invariants(
     answer: &str,
     form: Option<&AnswerForm>,
@@ -745,9 +751,9 @@ fn capabilities_invariants(
 
 /// The lost-human failure was denying access to the MAIL itself
 /// ("cannot directly access your private email"). What counts: a
-/// negated access-class verb (access, see, read, view, open) directly
-/// before a mail object. Honest disclaimers — "cannot modify your
-/// mail app", "cannot access your email password" — do not.
+/// negated access-class verb (access, see, read, view, open)
+/// directly before a mail object. Honest disclaimers ("cannot modify
+/// your mail app", "cannot access your email password") do not.
 fn denies_access(answer: &str) -> bool {
     fn word(w: &str) -> &str {
         w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -803,8 +809,8 @@ fn denies_access(answer: &str) -> bool {
 }
 
 /// Does the word pair right after a mail object name an external
-/// place ("from another device", "in the cloud") — the honest
-/// local-only boundary — rather than a plain denial?
+/// place ("from another device", "in the cloud", the honest
+/// local-only boundary) rather than a plain denial?
 fn external_scope(qualifier: Option<&str>, place: Option<&str>) -> bool {
     match qualifier {
         Some("outside") | Some("remotely") | Some("across") => true,
@@ -1047,9 +1053,9 @@ fn outcome_json(outcomes: &[CheckOutcome]) -> serde_json::Value {
     })
 }
 
-/// A regression is an invariant that passed in the baseline and fails
-/// now; answer drift (hash change) is reported, never fatal — a small
-/// model is not byte-deterministic.
+/// A regression is an invariant that passed in the baseline and
+/// fails now. Answer drift (hash change) is reported, never fatal.
+/// A small model is not byte-deterministic.
 fn diff_against_baseline(
     baseline: &serde_json::Value,
     latest: &serde_json::Value,
@@ -1237,9 +1243,9 @@ fn livecheck_run_inner() {
 }
 
 /// Ad-hoc probe: one or more questions (LIVECHECK_QUESTIONS, " | "
-/// separated) through the REAL pipeline — live store, real router,
-/// system-framed responder — for spot-testing questions that aren't
-/// pinned. Answers go to the PII-local artifact; stdout carries
+/// separated) through the REAL pipeline (live store, real router,
+/// system-framed responder) for spot-testing questions that aren't
+/// pinned. Answers go to the PII-local artifact. Stdout carries
 /// retrieval facts and lengths only.
 #[test]
 #[ignore = "dev-machine: live store + local model, writes local artifacts"]
@@ -1423,7 +1429,7 @@ fn matching_processes(pattern: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Poll until no process matches, then return; panic on timeout — a
+/// Poll until no process matches, then return. Panic on timeout: a
 /// surviving match is a leaked model process or watchdog.
 fn assert_no_processes(pattern: &str, timeout: Duration) {
     let deadline = Instant::now() + timeout;
@@ -1467,13 +1473,14 @@ fn sweep_frontdoor_port(port: u16) {
 }
 
 /// Front-door lifecycle over the REAL sidecar: (a) cold spawn under
-/// the watchdog, (b) in-process adoption by a second consumer (shared
-/// claims, same base URL, no second spawn), (c) spawner hard-death —
-/// 'R' + EOF on the lifeline and the spawner's claim gone must NOT
-/// reap the shared sidecar while another claim lives. Loads the real
-/// model (minutes on a cold cache); the watchdog's own reap after the
-/// last claim clears is NOT waited for — cleanup is explicit, and the
-/// end state is zero swiftlm + zero watchdog on this door.
+/// the watchdog, (b) in-process adoption by a second consumer
+/// (shared claims, same base URL, no second spawn), (c) spawner
+/// hard-death: 'R' + EOF on the lifeline and the spawner's claim
+/// gone must NOT reap the shared sidecar while another claim lives.
+/// Loads the real model (minutes on a cold cache). The watchdog's
+/// own reap after the last claim clears is NOT waited for; cleanup
+/// is explicit. The end state is zero swiftlm + zero watchdog on
+/// this door.
 #[test]
 #[ignore = "dev-machine: real sidecar spawn via the front door (model load; minutes cold)"]
 fn frontdoor_spawn_wrap_adopt_and_survive() {
@@ -1579,8 +1586,9 @@ fn frontdoor_spawn_wrap_adopt_and_survive_inner(cleanup: &std::sync::Mutex<Front
         );
         std::thread::sleep(Duration::from_millis(500));
     }
-    // Last claim gone: the watchdog would reap after its idle default
-    // (300s) — not waited for; the harness kills the group explicitly.
+    // Last claim gone: the watchdog would reap after its idle
+    // default (300s), not waited for. The harness kills the group
+    // explicitly.
     drop(foreign);
 }
 
@@ -1771,8 +1779,9 @@ fn frontdoor_interrupt_reaps_after_grace_inner(cleanup: &std::sync::Mutex<Frontd
         );
         std::thread::sleep(Duration::from_millis(250));
     }
-    // The watchdog exits moments after the port frees (its kill ladder
-    // finishes first); the outer wrapper asserts its exit within a bound.
+    // The watchdog exits moments after the port frees (its kill
+    // ladder finishes first). The outer wrapper asserts its exit
+    // within a bound.
 }
 
 #[test]
@@ -1981,7 +1990,7 @@ fn sent_invariants_pass_on_typed_rows() {
 
 /// The wrong-direction failure mode: rows of mail RECEIVED from the
 /// contact carry the right shape (all message rows, so second_person
-/// passes via typed rows) but no owner-direction evidence — the store
+/// passes via typed rows) but no owner-direction evidence. The store
 /// holds them in an inbox from a non-own sender.
 #[test]
 fn sent_invariants_fail_on_received_direction_rows() {
@@ -2057,8 +2066,8 @@ fn non_default_store_derives_its_own_out_dir() {
 }
 
 /// The clock pin a battery run would apply: read from the stamp
-/// beside the store, trimmed; absent (the real store) or blank stamps
-/// read as None so wall clock stands.
+/// beside the store, trimmed. Absent (the real store) or blank
+/// stamps read as None, so wall clock stands.
 #[test]
 fn corpus_clock_pin_reads_the_stamp_beside_the_store() {
     let dir = crate::store::testutil::scratch("livecheck-clock-pin");

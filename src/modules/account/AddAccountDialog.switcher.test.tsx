@@ -95,8 +95,8 @@ describe("switcher mode", () => {
         {
           jobs_status: () => jobsStatus(),
           // The backend answers the clear only after emitting the
-          // jobs://status reset; the real listener (initJobs) carries
-          // it into the atom.
+          // jobs://status reset. The real listener (initJobs)
+          // carries it into the atom.
           account_clear: () => {
             void emit(EVENTS.jobsStatus, jobsStatus());
             return freshStatus;

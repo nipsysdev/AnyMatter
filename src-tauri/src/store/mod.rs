@@ -1,10 +1,10 @@
-//! The AnyMatter-owned store: one SQLite database holding the imported
-//! archive's FTS index and classification ledger. It opens at startup
-//! when a database file exists, and on the first import otherwise;
-//! there is no separate flag file or permission.
+//! The AnyMatter-owned store: one SQLite database holding the
+//! imported archive's FTS index and classification ledger. It opens
+//! at startup when a database file exists, and on the first import
+//! otherwise. There is no separate flag file or permission.
 //!
-//! PRIVACY: `StoreStatus` carries counts, ids, and error strings only —
-//! never message-derived text.
+//! PRIVACY: `StoreStatus` carries counts, ids, and error strings
+//! only, never message-derived text.
 
 pub(crate) mod body_sync;
 pub(crate) mod embedding_sync;
@@ -82,10 +82,10 @@ impl Store {
         }
     }
 
-    /// Open (creating if needed) on first call; a no-op afterwards.
-    /// Derivation stamps are reconciled under the same lock — this is
+    /// Open (creating if needed) on first call, a no-op afterwards.
+    /// Derivation stamps are reconciled under the same lock. This is
     /// the single funnel, including self-heal reopens from job
-    /// threads. A wipe here is invisible to the jobs registry; slots
+    /// threads. A wipe here is invisible to the jobs registry. Slots
     /// self-correct on the next tick.
     pub(crate) fn ensure_open(&self, now_ms: u64) -> Result<(), String> {
         let mut g = self.lock_inner();
@@ -139,13 +139,14 @@ impl Store {
         status_of(&self.lock_inner())
     }
 
-    /// Defensive reopen for read paths: an install whose database file
-    /// is on disk must never read as empty, so a closed store is opened
-    /// before the read. Cheap when already open; a failed open keeps
-    /// the closed state (counts degrade to zero, the error is logged
-    /// without the raw message — it can embed the db path). Returns
-    /// whether this call opened the store, so a caller can run work
-    /// that was skipped at launch when the store failed to open.
+    /// Defensive reopen for read paths: an install whose database
+    /// file is on disk must never read as empty, so a closed store is
+    /// opened before the read. Cheap when already open. A failed open
+    /// keeps the closed state: counts degrade to zero, and the error
+    /// is logged without the raw message (it can embed the db path).
+    /// Returns whether this call opened the store. A caller can then
+    /// run work that was skipped at launch when the store failed to
+    /// open.
     pub(crate) fn reopen_if_closed_on_disk(&self, now_ms: u64) -> bool {
         {
             let guard = self.lock_inner();
@@ -179,7 +180,7 @@ impl Store {
     }
 }
 
-/// Counts and ids only — errors degrade to zero, never panic (the
+/// Counts and ids only. Errors degrade to zero, never panic (the
 /// release profile aborts on panic).
 fn status_of(g: &StoreInner) -> StoreStatus {
     let Some(conn) = g.conn.as_ref() else {
@@ -231,7 +232,7 @@ pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Wall clock in unix milliseconds — the crate's one now() for store
+/// Wall clock in unix milliseconds. The crate's one now() for store
 /// timestamps.
 pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()

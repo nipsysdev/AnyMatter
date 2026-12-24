@@ -1,21 +1,22 @@
-//! mbox import provider: an mboxrd file becomes store rows the import
-//! writes directly, so downstream (extraction, ask) cannot tell the
-//! imported rows apart. Threading is computed in-app at import
-//! time and spans imports: a batch mid matching a message already in
+//! mbox import provider: an mboxrd file becomes store rows the
+//! import writes directly. Downstream (extraction, ask) cannot tell
+//! the imported rows apart. Threading is computed in-app at import
+//! time and spans imports. A batch mid matching a message already in
 //! the store (origin='import' only) joins that message's
-//! conversation, merging referenced conversations when a batch cites
-//! several. Bodies are cleaned once, up front — imported rows are
-//! never left `pending`.
+//! conversation. A batch citing several conversations merges the
+//! referenced ones. Bodies are cleaned once, up front. Imported rows
+//! are never left `pending`.
 //!
-//! Id allocation stays disjoint by construction: import mail_rowids
-//! and message_ids are strictly negative and continue downward (the
-//! store's watermark and range sweeps — only the test-seeding sync in
-//! `store::test_support` remains — operate on positive ranges only),
-//! while conversation ids live in a reserved high band — downstream
-//! code treats any id <= 0 as "unthreaded", so band ids stay positive
-//! and above every conversation id the store holds otherwise.
+//! Id allocation stays disjoint by construction. Import mail_rowids
+//! and message_ids are strictly negative and continue downward.
+//! The store's watermark and range sweeps operate on positive ranges
+//! only; only the test-seeding sync in `store::test_support` touches
+//! negative rows. Conversation ids live in a reserved high band.
+//! Downstream code treats any id <= 0 as "unthreaded". Band ids stay
+//! positive and above every conversation id the store holds
+//! otherwise.
 //!
-//! PRIVACY: log lines carry counts and fixed codes only — never
+//! PRIVACY: log lines carry counts and fixed codes only, never
 //! message-derived text or file names.
 
 mod mboxrd;
@@ -75,11 +76,11 @@ impl fmt::Display for ImportError {
 impl std::error::Error for ImportError {}
 
 /// Which mailbox role an import declares for its mailboxes row:
-/// archive mail (the default, the historical behavior) or mail the
-/// account owner sent. The kind is declared by the caller — never
-/// sniffed from the file name — and `sent` activates the store's
-/// sent-mail consumers (own-address derivation, greeting partners,
-/// reply evidence, rollup exclusion).
+/// archive mail (the default) or mail the account owner sent.
+/// The kind is declared by the caller, never sniffed from the file
+/// name. `sent` activates the store's sent-mail consumers:
+/// own-address derivation, greeting partners, reply evidence, rollup
+/// exclusion.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MailboxKind {
     #[default]
@@ -114,13 +115,13 @@ pub fn import_mbox(
 }
 
 /// `import_mbox` with per-message progress: the callback receives
-/// (done, total), `total` = the message count from the mboxrd split
-/// (one linear scan over the bytes already in memory — no extra pass),
-/// `done` advancing inside the single write transaction. A callback
+/// (done, total). `total` is the message count from the mboxrd split,
+/// one linear scan over the bytes already in memory, no extra pass.
+/// `done` advances inside the single write transaction. A callback
 /// must not touch the store. `source_still_current` is re-checked
-/// immediately before and immediately after the write transaction: an
-/// out-of-band wipe that landed while the bytes were parsed must not
-/// commit into the post-wipe store, so the import answers
+/// immediately before and immediately after the write transaction.
+/// An out-of-band wipe that landed while the bytes were parsed must
+/// not commit into the post-wipe store. The import answers
 /// `Superseded` instead of success.
 pub fn import_mbox_with_progress(
     store: &Store,
@@ -315,17 +316,16 @@ struct ExistingConversations {
 }
 
 /// Map every batch mid that already exists in the store to the
-/// conversation its message lives in, and surface legacy splits —
-/// the same mid filed under two conversations — as (absorbed,
-/// survivor) merge pairs. The map points every mid at its split's
-/// surviving (minimum) conversation so the batch joins the
-/// conversation that outlives the merge. Import-origin rows only,
-/// and only conversations inside the reserved band — apple
-/// conversations can never be joined or merged, and one scan of the
-/// import-origin rows beats per-mid lookups (no index serves
-/// rfc_message_id). Stored ids are normalized with the same
-/// `normalize_mid` the batch keys use, so a stored angle-bracketed
-/// or padded form still joins.
+/// conversation its message lives in. Surface legacy splits (the
+/// same mid filed under two conversations) as (absorbed, survivor)
+/// merge pairs. The map points every mid at its split's surviving
+/// (minimum) conversation. The batch joins the conversation that
+/// outlives the merge. Import-origin rows only, and only
+/// conversations inside the reserved band. Apple conversations can
+/// never be joined or merged. One scan of the import-origin rows
+/// beats per-mid lookups; no index serves rfc_message_id. Stored ids
+/// are normalized with the same `normalize_mid` the batch keys use.
+/// A stored angle-bracketed or padded form still joins.
 fn existing_import_conversations(
     tx: &Transaction,
     mids: &[String],
@@ -693,10 +693,10 @@ fn sanitize_stem(name: &str) -> String {
     }
 }
 
-/// Canonical small mbox builders for tests across the crate. The
-/// integration test in tests/cli_mcp.rs keeps its own copy (external
-/// integration tests cannot see cfg(test) items); drift there must
-/// mirror these bytes deliberately.
+/// Canonical small mbox builders for tests across the crate.
+/// The integration test in tests/cli_mcp.rs keeps its own copy.
+/// External integration tests cannot see cfg(test) items. Drift
+/// there must mirror these bytes deliberately.
 #[cfg(test)]
 pub(crate) mod testdata {
     /// Root+reply thread plus one unthreaded newsletter; the root
@@ -1719,9 +1719,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A sent-kind import declares `kind='sent'` on its mailbox row and
-    /// nothing else changes: same url contract, same origin, same id
-    /// allocation — the two-file corpus layout (corpus.mbox +
+    /// A sent-kind import declares `kind='sent'` on its mailbox row.
+    /// Nothing else changes: same url contract, same origin, same id
+    /// allocation. The two-file corpus layout (corpus.mbox +
     /// sent.mbox) imports both as distinct stems.
     #[test]
     fn sent_kind_lands_in_a_sent_mailbox() {
@@ -1930,9 +1930,10 @@ mod tests {
                 "the source check runs before AND after the write transaction"
             );
         }
-        // First check passed, so the write committed — the caller (the
-        // command) sees Superseded and rolls its registry row back; a
-        // following wipe removes the messages with the store itself.
+        // First check passed, so the write committed. The caller (the
+        // command) sees Superseded and rolls its registry row back.
+        // A following wipe removes the messages with the store
+        // itself.
         let messages: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM messages", [], |message_row| {

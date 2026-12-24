@@ -7,8 +7,9 @@ import { unlistenSafely } from "@/lib/unlisten";
 const MBOX_EXTENSION = /\.mbox$/i;
 
 // An Apple Mail "Export Mailbox" lands on disk as a .mbox package (a
-// directory holding an inner "mbox" file); the backend resolves it to
-// the inner file, so any path ending in .mbox is accepted here.
+// directory holding an inner "mbox" file). The backend resolves
+// it to the inner file, so any path ending in .mbox is accepted
+// here.
 
 export const NOT_MBOX_MESSAGE =
   "That's not a .mbox file. Choose a file whose name ends in .mbox.";

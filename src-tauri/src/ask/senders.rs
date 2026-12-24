@@ -254,8 +254,8 @@ pub(crate) mod rollup {
 
     /// Every live, sender-bearing, non-sent message inside the
     /// window, newest-first. Uncapped on purpose: the sender list's
-    /// contract is completeness — every distinct human sender gets a
-    /// row — bounded only by the caller's window. An undated row
+    /// contract is completeness, every distinct human sender gets a
+    /// row, bounded only by the caller's window. An undated row
     /// (import-only shape; Apple always writes dates) reads as epoch
     /// 0 and lands outside any real window instead of failing the
     /// rollup.
@@ -288,7 +288,7 @@ pub(crate) mod rollup {
 
     /// Grouping key for adjacency: the case-folded alphanumeric
     /// content of the display name after Unicode accent folding
-    /// (NFKD, combining marks stripped) — punctuation, whitespace,
+    /// (NFKD, combining marks stripped). Punctuation, whitespace,
     /// and accent differences do not distinguish two spellings of one
     /// name. A display that folds to nothing (punctuation-only) falls
     /// back to the address, so an empty key never groups distinct
@@ -340,8 +340,8 @@ pub(crate) mod rollup {
     }
 
     /// Every distinct human sender in the trailing `window_days` gets
-    /// exactly one row — uncapped; automated senders compress into
-    /// counted labels sorted by volume; own addresses and sent
+    /// exactly one row, uncapped. Automated senders compress into
+    /// counted labels sorted by volume. Own addresses and sent
     /// mailboxes never surface. The same message in several mailboxes
     /// counts once.
     pub(crate) fn sender_rollup(
@@ -720,8 +720,8 @@ mod tests {
 
     /// A promoted fact keeps source='model' while carrying a user
     /// STATUS: the precedence law counts it as a user word (source
-    /// alone would miss it), so it outranks a later model row — and
-    /// the user word "person" flips a sender the address heuristic
+    /// alone would miss it), so it outranks a later model row. The
+    /// user word "person" flips a sender the address heuristic
     /// itself files as automated.
     #[test]
     fn promoted_user_word_flips_a_heuristic_classified_sender() {

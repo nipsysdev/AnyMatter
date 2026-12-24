@@ -1,13 +1,13 @@
 //! Extract and clean message bodies from raw RFC 5322 message bytes.
 //!
-//! Pipeline: MIME parse → prefer a genuine `text/plain` part (never
-//! `body_text`, which fabricates text from HTML; the reverse also
-//! holds — `body_html` fabricates HTML from plain, so the plain
-//! branch must run first) → else DOM-cut `body_html(0)` and convert
-//! with html2text → strip quoted replies and signatures.
+//! Pipeline: MIME parse → a genuine `text/plain` part when present →
+//! else DOM-cut `body_html(0)`, converted with html2text → strip
+//! quoted replies and signatures. The plain branch must run first.
+//! `body_text` fabricates text from HTML. `body_html` fabricates HTML
+//! from plain.
 //!
 //! Privacy contract: text handled here is message-derived. It lands
-//! in the store DB only — never in logs, errors, or events. Log
+//! in the store DB only, never in logs, errors, or events. Log
 //! counts, phases, and row ids exclusively.
 
 pub(crate) mod domcut;
@@ -24,15 +24,15 @@ const MAX_BODY_CHARS: usize = 100_000;
 /// nested mail falls back to mail-parser's flat converter instead.
 const MAX_DOM_DEPTH: usize = 512;
 
-/// Extract and clean a body from raw RFC 5322 message bytes — the
-/// import path's single body derivation.
+/// Extract and clean a body from raw RFC 5322 message bytes.
+/// The import path's single body derivation.
 ///
-/// None = no usable body (unparseable MIME, or blank body) — callers
+/// None = no usable body: unparseable MIME, or blank body. Callers
 /// record a terminal "unavailable" state, never an error.
 ///
-/// SAFETY: html2text 0.17.1 has input-driven slicing panics (multibyte
-/// characters at wrap boundaries). A poison message unwinds to None
-/// here instead of killing the import.
+/// SAFETY: html2text 0.17.1 has input-driven slicing panics from
+/// multibyte characters at wrap boundaries. A poison message unwinds
+/// to None here instead of killing the import.
 pub(crate) fn clean_message_bytes(raw: &[u8]) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let message = MessageParser::default().parse(raw)?;

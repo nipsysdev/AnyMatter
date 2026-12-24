@@ -1,42 +1,42 @@
 //! Derivation versioning, split by layer. The mirror is stamped
 //! wholesale: a `derivation.mirror` stamp in `meta` (decimal integer
-//! as text) records the version of the rows as a set, and the open-time
-//! reconcile compares it against this build — a missing stamp seeds at
-//! version 1 (but wipes at later versions when data is present: an
-//! unstamped data-bearing store has unknown provenance), an older or
-//! unparseable stamp wipes the mirror and rewrites the stamp, and a
-//! newer stamp is a downgrade served as-is so older and newer builds
-//! never ping-pong wipes.
+//! as text) records the version of the rows as a set, and the
+//! open-time reconcile compares it against this build.
+//! A missing stamp seeds at version 1 but wipes at later versions
+//! when data is present (an unstamped data-bearing store has unknown
+//! provenance). An older or unparseable stamp wipes the mirror and
+//! rewrites the stamp. A newer stamp is a downgrade served as-is, so
+//! older and newer builds never ping-pong wipes.
 //!
-//! Bodies are versioned per row instead: every derived write stamps
-//! `messages.body_version`, stale rows simply stay claimable by the
-//! ordinary backfill, and no open-time bodies wipe exists — a
-//! `BODIES_DERIVATION_VERSION` bump sweeps rows incrementally with the
-//! old text served until each row is overwritten (legacy
+//! Bodies are versioned per row instead. Every derived write stamps
+//! `messages.body_version`; stale rows simply stay claimable by the
+//! ordinary backfill; no open-time bodies wipe exists. A
+//! `BODIES_DERIVATION_VERSION` bump sweeps rows incrementally with
+//! the old text served until each row is overwritten (legacy
 //! `derivation.bodies` meta rows are inert leftovers). Re-derivation
 //! is still surfaced: when stale ready rows exist at open, wipe
 //! bookkeeping with scope `bodies` is recorded so the main-window
-//! notice fires; mirror wipes record scope `full`.
+//! notice fires. Mirror wipes record scope `full`.
 //!
 //! The KB projection is stamped wholesale like the mirror, under
-//! `derivation.kb` with the same stamp law: a missing stamp seeds at
+//! `derivation.kb` with the same stamp law. A missing stamp seeds at
 //! version 1 and wipes at later versions when data is present
-//! (unknown provenance); an older or unparseable stamp wipes the
+//! (unknown provenance). An older or unparseable stamp wipes the
 //! projection tables (scope `kb`) so the rebuild reprojects from the
 //! authored ledger and facts. The correction ledger
 //! (`entity_events`, `matter_status_events`), the address-id map
 //! (`entity_id_assignments`), and `action_items` are authored and
-//! survive every wipe; a mirror wipe (`full`) empties the
-//! projection too and stamps both layers in one transaction.
+//! survive every wipe. A mirror wipe (`full`) empties the projection
+//! too and stamps both layers in one transaction.
 //!
 //! The occasions layer follows the same wholesale stamp law under
 //! `derivation.occasions`, reconciled after the KB and type floor
-//! (matters must exist before series can be detected): a wipe drops
+//! (matters must exist before series can be detected). A wipe drops
 //! every auto assignment, flips an auto tag a user assignment still
 //! references to authored ('user') instead of deleting it, deletes
 //! the remaining auto tags, and re-detects.
 //!
-//! PRIVACY: log lines carry scope, layer, and versions only; stored
+//! PRIVACY: log lines carry scope, layer, and versions only. Stored
 //! stamps are hand-editable text and are truncated before logging.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -99,12 +99,12 @@ pub(crate) fn reconcile_derivation_versions(
     Ok(DerivationReconcile::Current)
 }
 
-/// The KB projection under the mirror stamp law, its own stamp: a
-/// missing stamp seeds at version 1 (wiping at later versions, where
-/// unstamped data has unknown provenance); an older or unparseable
-/// stamp wipes (scope `kb`). The wipe, stamp rewrite, and wipe
-/// bookkeeping commit together; the rebuild engine repopulates
-/// immediately — no background tick exists.
+/// The KB projection under the mirror stamp law, its own stamp.
+/// A missing stamp seeds at version 1, wiping at later versions
+/// where unstamped data has unknown provenance. An older or
+/// unparseable stamp wipes (scope `kb`). The wipe, stamp rewrite,
+/// and wipe bookkeeping commit together. The rebuild engine
+/// repopulates immediately; no background tick exists.
 fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let has_data = kb_has_rows(conn)?;
     let stored = meta_get(conn, META_KB_STAMP)?;
@@ -132,11 +132,11 @@ fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     }
 }
 
-/// The type floor under the same stamp law, its own stamp: Seed
-/// stamps and sweeps; Wipe drops every rules-stamped type pointer
-/// (history rows stay — the ledger is append-only), stamps, and
-/// sweeps; Keep does nothing. Deliberately not wired onto the
-/// mirror-wipe early return above: a full wipe keeps the stamp, the
+/// The type floor under the same stamp law, its own stamp.
+/// Seed: stamps and sweeps. Wipe: drops every rules-stamped type
+/// pointer (history rows stay, the ledger is append-only), stamps,
+/// and sweeps. Keep: does nothing. Deliberately not wired onto the
+/// mirror-wipe early return above. A full wipe keeps the stamp, the
 /// re-mirror re-stamps each row incrementally at sniff time, and the
 /// next open's Keep is correct.
 fn reconcile_typefloor_stamp(conn: &Connection, _now_ms: u64) -> Result<(), SyncError> {
@@ -190,13 +190,13 @@ fn typefloor_has_rows(conn: &Connection) -> Result<bool, SyncError> {
     )
 }
 
-/// The occasions layer under the same stamp law, its own stamp:
-/// Seed stamps and detects; Wipe drops every auto assignment, flips
-/// auto tags still referenced by a user assignment to authored
+/// The occasions layer under the same stamp law, its own stamp.
+/// Seed: stamps and detects. Wipe: drops every auto assignment,
+/// flips auto tags still referenced by a user assignment to authored
 /// ('user') instead of deleting them, deletes the remaining auto
-/// tags, stamps, and detects again; Keep — current or newer, the
-/// shared downgrade law — serves as-is. Deliberately not wired onto
-/// the mirror-wipe early return above (the typefloor law): matters
+/// tags, stamps, and detects again. Keep: current or newer, the
+/// shared downgrade law, serves as-is. Deliberately not wired onto
+/// the mirror-wipe early return above (the typefloor law). Matters
 /// re-materialize at identical ids from the ledger, so the next
 /// open's Keep is correct.
 fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
@@ -385,10 +385,10 @@ fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Res
     tx.commit()
 }
 
-/// The mirror wipe destroys bodies too (the rows are gone); the KB
+/// The mirror wipe destroys bodies too (the rows are gone). The KB
 /// projection goes with it (the wipe, both stamp rewrites, and wipe
-/// bookkeeping commit or roll back together). Re-mirrored rows arrive
-/// NULL-version and the backfill sweeps them; the KB rebuild
+/// bookkeeping commit or roll back together). Re-mirrored rows
+/// arrive NULL-version and the backfill sweeps them. The KB rebuild
 /// reprojects from the surviving ledger and facts.
 fn wipe_and_stamp(
     conn: &Connection,
@@ -582,8 +582,8 @@ mod tests {
         (conn, dir)
     }
 
-    /// Derived data (mirrored fixture rows with ready bodies of
-    /// unknown provenance — the pre-v5 legacy shape — plus cursors)
+    /// Derived data: mirrored fixture rows with ready bodies of
+    /// unknown provenance (the pre-v5 legacy shape) plus cursors,
     /// and an authored classification with its pointer.
     fn seed_derived_and_authored(conn: &Connection, mail_db: &std::path::Path) {
         sync_with(conn, mail_db, 100, 100).unwrap();
@@ -1295,9 +1295,9 @@ mod tests {
     /// The occasions wipe law: auto assignments go, an auto tag a
     /// user assignment still references flips to 'user' and
     /// survives, the remaining auto tags delete, the user tag is
-    /// untouched, and the detector re-derives over the surviving
-    /// vocabulary (the flipped tag re-attaches without a mint; the
-    /// deleted one re-mints).
+    /// untouched. The detector re-derives over the surviving
+    /// vocabulary: the flipped tag re-attaches without a mint, and
+    /// the deleted one re-mints.
     #[test]
     fn stale_occasions_stamp_wipes_auto_rows_flips_and_rederives() {
         let (conn, dir) = seeded_conn("occasions-wipe");

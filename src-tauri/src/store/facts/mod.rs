@@ -1,26 +1,26 @@
 //! Facts store: extracted knowledge as (kind, subject, predicate,
 //! value) rows with provenance, plus per-message extraction
-//! bookkeeping. Plain functions on `&Connection` — callers supply
+//! bookkeeping. Plain functions on `&Connection`. Callers supply
 //! time so everything stays deterministic and testable without
 //! Tauri.
 //!
 //! Rows carry no foreign key into the mirror (keyed on the stable
 //! mail message_id, never mail_rowid) so knowledge survives mirror
-//! wipes; only a full store reset deletes it.
+//! wipes. Only a full store reset deletes it.
 //!
 //! PRECEDENCE LAW: user decisions are final. A model write never
 //! supersedes or modifies a row carrying user authority (source='user'
-//! or a user status), and the effective view resolves any user word
+//! or a user status). The effective view resolves any user word
 //! above every model row for the same (kind, subject, predicate).
-//! Supersede scopes are narrow on purpose: message-level extraction
-//! retires only rows whose evidence cites that message, aggregate
-//! layers retire only their own model_id's rows — layers mining the
+//! Supersede scopes are narrow on purpose. Message-level extraction
+//! retires only rows whose evidence cites that message. Aggregate
+//! layers retire only their own model_id's rows; layers mining the
 //! same key never clobber each other. 'superseded' rows stay as the
 //! audit trail, never deleted.
 //!
-//! PRIVACY: `value` and evidence spans are message-derived text —
-//! they live in the store and never reach logs, errors, or events;
-//! extraction `fail_reason` is a fixed code string only.
+//! PRIVACY: `value` and evidence spans are message-derived text.
+//! They live in the store and never reach logs, errors, or events.
+//! Extraction `fail_reason` is a fixed code string only.
 
 use std::fmt;
 use std::str::FromStr;
@@ -200,20 +200,20 @@ pub(crate) fn fact_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<
 
 /// Land one message's model-extracted facts in a single transaction.
 /// Supersede scope: prior live model rows for the same key whose
-/// evidence cites THIS message or whose `message_id` stamp names it —
-/// empty-evidence rows (meta/topic/transaction) retire via the stamp —
-/// so re-extracting message X retires only X's own rows,
-/// mention-shaped facts from different messages coexist, and other
+/// evidence cites THIS message or whose `message_id` stamp names it.
+/// Empty-evidence rows (meta/topic/transaction) retire via the
+/// stamp. Re-extracting message X retires only X's own rows.
+/// Mention-shaped facts from different messages coexist. Other
 /// layers' rows survive. `source_message_id` is the stamp's source:
-/// the extraction write path passes the message it extracted, None
+/// the extraction write path passes the message it extracted. None
 /// stamps nothing and disables the stamp leg of the supersede.
 /// User-touched rows are never modified (the precedence law).
 /// Incoming rows insert as source='model' at `version`, and the
-/// message's extraction bookkeeping lands state='extracted' with
+/// message's extraction bookkeeping lands state='extracted'.
 /// [`record_model_facts_tx`] on a caller-owned transaction is the
-/// write path; the extraction tick lands its facts and advances its
-/// cursor atomically, so a crash between the two can neither skip nor
-/// double-process a message.
+/// write path. The extraction tick lands its facts and advances its
+/// cursor atomically, so a crash between the two can neither skip
+/// nor double-process a message.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_model_facts_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -390,9 +390,9 @@ pub(crate) fn effective_facts_by_kind(
     rows.collect()
 }
 
-/// Knowledge view over kind='contact_name': each address with its best
-/// display name — a user word first, else the newest live model row;
-/// addresses whose newest user word is a rejection are absent.
+/// Knowledge view over kind='contact_name': each address with its
+/// best display name, a user word first, else the newest live model
+/// row. Addresses whose newest user word is a rejection are absent.
 pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut facts = effective_facts_by_kind(conn, "contact_name")?;
     // One predicate per address is the shape; if more ever appear,
@@ -462,10 +462,10 @@ fn user_word(fact: &FactOutcome) -> bool {
     )
 }
 
-/// The precedence law as one SELECT. `kind` is always bound (?1);
-/// subject (?2) and predicate (?3) bind on demand. A row surfaces
-/// when it is the newest user word for its predicate, or — when no
-/// user word exists at all — the newest live model row.
+/// The precedence law as one SELECT. `kind` is always bound (?1).
+/// Subject (?2) and predicate (?3) bind on demand. A row surfaces
+/// when it is the newest user word for its predicate, or, when no
+/// user word exists at all, the newest live model row.
 fn effective_sql(bind_subject: bool, bind_predicate: bool) -> String {
     let subject_filter = if bind_subject {
         " AND f.subject = ?2"

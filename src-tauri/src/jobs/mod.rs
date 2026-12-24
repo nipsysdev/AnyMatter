@@ -1,13 +1,13 @@
 //! Aggregated progress registry for the app's static set of
 //! background jobs (extraction backfill, embedding backfill).
-//! One slot per job id, updated at the owning loop's tick boundaries;
-//! a `jobs://status` event (full snapshot, change-only) and the
+//! One slot per job id, updated at the owning loop's tick boundaries.
+//! A `jobs://status` event (full snapshot, change-only) and the
 //! `jobs_status` command expose it.
 //!
 //! PRIVACY: slots carry phases, aggregate counts, static ids, and
-//! fixed-string messages (fetch failures) only — never
-//! message-derived data. A job that hasn't advanced doesn't re-emit;
-//! a timestamp-only touch is not an advance.
+//! fixed-string messages (fetch failures) only, never message-derived
+//! data. A job that hasn't advanced doesn't re-emit. A timestamp-only
+//! touch is not an advance.
 
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const JOBS_EVENT: &str = "jobs://status";
 
-/// The static job set — wire ids are the snake_case names; labels are
+/// The static job set: wire ids are the snake_case names, labels are
 /// frontend-side. `ALL` fixes both the slot order and the snapshot
 /// order to the declaration order below.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -52,7 +52,7 @@ pub struct JobProgress {
     pub total: u64,
     pub updated_at_unix_ms: u64,
     /// Plain-language error detail for Error phases that carry one
-    /// (fixed strings, e.g. the model-fetch failures); absent
+    /// (fixed strings, e.g. the model-fetch failures). Absent
     /// otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -107,8 +107,8 @@ fn status_of(slots: &[JobProgress; 2]) -> JobsStatus {
     }
 }
 
-/// Pure slot update: mutate one job's slot, refreshing its timestamp
-/// from `now_ms`, and return the full snapshot only when
+/// Pure slot update: mutate one job's slot and refresh its timestamp
+/// from `now_ms`. Return the full snapshot only when
 /// (phase, processed, total, message) actually moved.
 fn apply_slot(
     slots: &mut [JobProgress; 2],

@@ -15,9 +15,9 @@ export type HandleState = { label: string; trailing: string | null };
 const SYNC_ERROR_TRAILING = "Sync error - open for details";
 
 // Trailing state priority: lifecycle ("Starting...") first, then any
-// recorded error, then the quiet index percentage. Error and state text
-// lives here; the detail rows (store notices, job progress) live inside
-// the dialog the handle opens.
+// recorded error, then the quiet index percentage. Error and state
+// text lives here. The detail rows (store notices, job progress)
+// live inside the dialog the handle opens.
 export function selectHandleState(
   account: AccountStatus | null,
   mlx: MlxStatus | null,

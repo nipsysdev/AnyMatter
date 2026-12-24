@@ -183,12 +183,12 @@ export function useAddAccountFlow(
     setSwapTarget(null);
   }, []);
 
-  // The subscription lives with the flow, not with the progress step:
-  // the backend emits the pre-count progress(0, total) immediately after
-  // the import invoke, and a subscription created in the progress
-  // step's own effect loses that first event ("0 of 0" stays on
-  // screen). Non-importing payloads are ignored — only the importing
-  // shape carries counters.
+  // The subscription lives with the flow, not with the progress
+  // step. The backend emits the pre-count progress(0, total)
+  // immediately after the import invoke. A subscription created in
+  // the progress step's own effect loses that first event ("0 of 0"
+  // stays on screen). Non-importing payloads are ignored. Only the
+  // importing shape carries counters.
   const handleAccountProgress = useCallback(
     (progress: AccountProgressEvent) => {
       if (progress.phase !== "importing") return;

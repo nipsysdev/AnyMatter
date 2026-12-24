@@ -17,8 +17,8 @@ use crate::store::facts::{contact_display_names, own_identities};
 /// person-vs-machine signal without classification guesswork. Local
 /// parts carry it as a prefix ("noreply@", "service@") or a
 /// transactional word anywhere ("invoice+acct@", "receipts@"), in
-/// English or French; list domains declare it too
-/// ("team@newsletter.example"). Never match bare "info" — humans use
+/// English or French. List domains declare it too
+/// ("team@newsletter.example"). Never match bare "info"; humans use
 /// info@ addresses for real correspondence.
 pub(crate) fn automated_sender(address: &str) -> bool {
     let Some((local_raw, domain)) = address.split_once('@') else {
@@ -117,7 +117,7 @@ fn strip_scope_filler(value: &str) -> String {
 }
 
 /// "zorbia.address": the router sometimes turns a phrase into a
-/// pseudo-address — but a dot-token that IS a filler word ("address",
+/// pseudo-address. A dot-token that IS a filler word ("address",
 /// "email") is not a domain label, so it strips like the word it is.
 fn strip_dotted_filler(value: &str) -> String {
     let filler = |token: &str| SCOPE_FILLER.contains(&token.to_lowercase().as_str());
@@ -157,7 +157,7 @@ impl Directory {
     }
 
     /// A contact display name that belongs to the USER (an own
-    /// persona, exactly or as its first name) — greeting examples must
+    /// persona, exactly or as its first name). Greeting examples must
     /// not offer "a conversation with yourself".
     pub(crate) fn is_own_name(&self, name: &str) -> bool {
         let folded = normalize_for_span(name);
@@ -181,8 +181,8 @@ impl Directory {
         if raw.is_empty() || raw.contains('@') {
             return Resolution::PassThrough;
         }
-        // Questions arrive possessive ("Rollo's latest message"); the
-        // directory holds bare names.
+        // Questions arrive possessive ("Rollo's latest message").
+        // The directory holds bare names.
         let folded = normalize_for_span(raw);
         let needle = folded
             .strip_suffix("'s")
@@ -237,8 +237,8 @@ impl Directory {
         match self.resolve(&cleaned) {
             Resolution::PassThrough => {
                 // The router sometimes mangles an address with an
-                // internal space ("zor bia.example"); the squashed twin
-                // phrases and LIKEs correctly, so both ride along.
+                // internal space ("zor bia.example"). The squashed
+                // twin phrases and LIKEs correctly, so both ride along.
                 if !cleaned.contains('@') && cleaned.contains('.') && cleaned.contains(' ') {
                     let squashed = cleaned.replace(' ', "");
                     return vec![cleaned, squashed];

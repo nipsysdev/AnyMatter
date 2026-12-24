@@ -1,6 +1,6 @@
 //! The Ask panel's empty-state greeting: 2-3 example asks built from
-//! the user's real top contacts, plus one privacy line. Read-only;
-//! names reach the UI (in-process) and never logs — error strings are
+//! the user's real top contacts, plus one privacy line. Read-only.
+//! Names reach the UI (in-process) and never logs. Error strings are
 //! fixed on purpose.
 
 use rusqlite::Connection;
@@ -28,10 +28,10 @@ fn generic_examples() -> Vec<String> {
 }
 
 /// Conversation partners for the example asks: addresses the user
-/// has actually SENT mail to, by sent-to volume — a "conversation
+/// has actually SENT mail to, by sent-to volume. A "conversation
 /// with" someone implies the user writes back to them. Inbound-only
 /// volume (newsletters, service mail) never qualifies, however loud
-/// it is; own addresses and unnamed contacts don't either.
+/// it is. Own addresses and unnamed contacts don't either.
 fn top_conversation_partners(
     conn: &Connection,
     directory: &Directory,
@@ -188,8 +188,9 @@ mod tests {
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
         let fix = fixture::build();
         sync_with(&conn, &fix.db, 100, 100).unwrap();
-        // The user writes to a@ (fixture 1003) and zz@; a machine
-        // sender is LOUD in the contacts table but never written to.
+        // The user writes to a@ (fixture 1003) and zz@.
+        // A machine sender is LOUD in the contacts table but never
+        // written to.
         insert_sent_to(&fix.db, 2005, "zz@example.test");
         insert_sent_to(&fix.db, 2006, "a@example.test");
         sync_with(&conn, &fix.db, 100, 100).unwrap();

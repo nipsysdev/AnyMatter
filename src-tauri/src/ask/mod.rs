@@ -1,18 +1,18 @@
 //! Grounded Q&A over the local mail store: a router LLM call turns
 //! the question into a lookup decision via native function calling,
 //! and Rust executes it against the mirror. Search, counts, and plain
-//! sender-list answers are deterministic typed forms rendered by code
-//! — the model never narrates them; only tool-less questions
-//! (chit-chat) get model prose, and a terms-narrowed sender list adds
-//! the verified picking seams. Router failures are honest: a transport failure answers
-//! with an unavailability message, a reply with no usable tool call
-//! gets one corrective retry and then a couldn't-decide message, and
-//! a usable decision missing its language tag gets the same single
-//! retry — whose failure falls back to the first decision in English,
-//! so a missing tag never discards an otherwise-good answer. PII
-//! rule: the question, prompts, and retrieved content stay in process
-//! and reach only the local model — never logs, error strings, or
-//! events.
+//! sender-list answers are deterministic typed forms rendered by
+//! code. The model never narrates them. Only tool-less questions
+//! (chit-chat) get model prose. A terms-narrowed sender list adds
+//! the verified picking seams. Router failures are honest.
+//! A transport failure answers with an unavailability message.
+//! A reply with no usable tool call gets one corrective retry, then
+//! a couldn't-decide message. A usable decision missing its language
+//! tag gets the same single retry. That retry's failure falls back
+//! to the first decision in English, so a missing tag never discards
+//! an otherwise-good answer. PII rule: the question, prompts, and
+//! retrieved content stay in process and reach only the local model,
+//! never logs, error strings, or events.
 
 pub(crate) mod context;
 #[cfg(test)]
@@ -71,7 +71,7 @@ use crate::store::search::SearchHit;
 const HIT_LIMIT: u32 = 8;
 
 /// Listing questions are sender-diverse: every slot is a DIFFERENT
-/// sender, so the cap counts senders, not messages — and a window can
+/// sender, so the cap counts senders, not messages. A window can
 /// hold dozens of distinct automated senders between its human mail.
 const LISTING_HIT_LIMIT: u32 = 16;
 /// Sized for the tool-call envelope (name + arguments JSON), not bare
@@ -113,12 +113,13 @@ const WAIT_MODEL_FREE_CAP: std::time::Duration = std::time::Duration::from_secs(
 
 /// Cooperative cancellation for in-flight asks: the panel registers
 /// one flag per request id, `ask_cancel` arms it, and the ask path
-/// honors it at phase boundaries and between stream lines — the model
+/// honors it at phase boundaries and between stream lines. The model
 /// work stops, not just the rendering. A cancel that arrives before
-/// the ask registers plants an armed flag so the race closes; a flag
-/// retires when its ask settles. Cancels for ids that never register
-/// (a stop racing the ask's own settle) leave an armed entry behind —
-/// unbounded in principle, one tiny flag per stray click in practice.
+/// the ask registers plants an armed flag so the race closes.
+/// A flag retires when its ask settles. Cancels for ids that never
+/// register (a stop racing the ask's own settle) leave an armed
+/// entry behind. Unbounded in principle, one tiny flag per stray
+/// click in practice.
 #[derive(Default)]
 pub struct AskAborts(Mutex<HashMap<u64, Arc<AtomicBool>>>);
 
@@ -187,7 +188,7 @@ pub enum AskEvent {
     Delta {
         text: String,
     },
-    /// The typed answer form, emitted once finalized — before `Done`,
+    /// The typed answer form, emitted once finalized, before `Done`,
     /// whose text is the legacy bridge rendering of the same form.
     Form {
         form: AnswerForm,
@@ -202,7 +203,7 @@ pub enum AskEvent {
 }
 
 /// Grounded chat over the mirror. Router failures answer honestly
-/// (unavailability / couldn't-decide messages), never error; only
+/// (unavailability / couldn't-decide messages), never error. Only
 /// readiness and store state fail hard.
 #[tauri::command]
 pub async fn ask(
@@ -282,9 +283,9 @@ pub async fn ask(
             return Ok(String::new());
         }
         if let Some(trace) = &trace {
-            // PII rule: shape fields only — never the question, terms,
+            // PII rule: shape fields only, never the question, terms,
             // or contact names. hits=- when no search ran (counts and
-            // none actions); outcome=- when the ask failed before one
+            // none actions). outcome=- when the ask failed before one
             // existed. Absence must not log as a zero.
             let hits = match trace.hit_count {
                 Some(count) => count.to_string(),
@@ -309,12 +310,12 @@ pub async fn ask(
 }
 
 /// Ask-stage query embedder: a separate instance from the backfill
-/// thread's (nothing model-shaped crosses a thread boundary), resolved
-/// lazily on the first term search and held for the ask's lifetime.
-/// Every failure — no staged model, open failure, embed failure —
-/// answers None and the search runs keyword-only; hybrid search never
-/// fails the ask. PII law: only fixed codes reach logs, never the
-/// query text.
+/// thread's (nothing model-shaped crosses a thread boundary).
+/// Resolved lazily on the first term search and held for the ask's
+/// lifetime. Every failure (no staged model, open failure, embed
+/// failure) answers None and the search runs keyword-only. Hybrid
+/// search never fails the ask. PII law: only fixed codes reach logs,
+/// never the query text.
 struct AskEmbedder {
     resource_root: Option<PathBuf>,
     cache_root: Option<PathBuf>,
@@ -392,10 +393,10 @@ fn ask_now_unix() -> i64 {
 }
 
 /// One-time notice per process that the pinned ask clock is active.
-/// The eprintln covers every terminal-launched context (where stderr
-/// is visible); a Finder/Dock-launched GUI has no visible stderr.
+/// The eprintln covers every terminal-launched context, where stderr
+/// is visible. A Finder/Dock-launched GUI has no visible stderr.
 /// That residual is accepted because the env var is operator test
-/// tooling — GUI launches don't inherit a shell environment, so a
+/// tooling. GUI launches don't inherit a shell environment, so a
 /// stray pin cannot reach them.
 fn notice_fixed_now(pinned: &str) {
     static NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -448,8 +449,8 @@ impl Drop for FixedNowGuard {
     }
 }
 
-/// A fixed-width ASCII-digit field (`YYYY`, `HH`, …) to its number;
-/// anything else, including signs and short fields, is a parse
+/// A fixed-width ASCII-digit field (`YYYY`, `HH`, …) to its number.
+/// Anything else, including signs and short fields, is a parse
 /// failure. Byte-based so hostile UTF-8 never panics a slice.
 fn digit_field(field: &[u8], width: usize) -> Option<i64> {
     if field.len() == width && field.iter().all(|b| b.is_ascii_digit()) {
@@ -459,7 +460,7 @@ fn digit_field(field: &[u8], width: usize) -> Option<i64> {
     }
 }
 
-/// Howard Hinnant's days-from-civil — the inverse of fixed.rs's
+/// Howard Hinnant's days-from-civil, the inverse of fixed.rs's
 /// `civil_from_days`: (y, m, d) to days since 1970-01-01.
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -560,19 +561,20 @@ fn parse_rfc3339_unix(raw: &str) -> Option<i64> {
 
 /// Every ask after readiness: the loopback gate, question truncation
 /// and empty check, store check, router and retrieval wiring, and the
-/// ask_once call — the wiring shared by the app command and the
-/// headless CLI. `resource_root` and `cache_root` locate the embedding
-/// model for hybrid search (env override → bundled resource →
-/// app-data cache; read-only — an incomplete cache never downloads
-/// here, and the headless CLI passes None for both and falls back to
-/// the env override alone). `ask_door` is Some only for sidecar-mode asks: the
-/// cross-process ask lock is held across the ask's model calls so
-/// extraction loops elsewhere pause; external-mode callers pass None
-/// and stay lock-free. `abort` arms cooperative cancellation at the
-/// phase boundaries (the GUI passes a flag; the headless CLI passes
-/// None) — a cancelled ask returns [`ERR_ASK_CANCELLED`] without an
-/// answer. Fixed error strings callers may match on are
-/// [`GROUNDED_ASK_FIXED_ERRORS`]; any other error is transport text.
+/// ask_once call. The wiring is shared by the app command and the
+/// headless CLI. `resource_root` and `cache_root` locate the
+/// embedding model for hybrid search (env override → bundled
+/// resource → app-data cache, read-only: an incomplete cache never
+/// downloads here). The headless CLI passes None for both and falls
+/// back to the env override alone. `ask_door` is Some only for
+/// sidecar-mode asks: the cross-process ask lock is held across the
+/// ask's model calls so extraction loops elsewhere pause.
+/// External-mode callers pass None and stay lock-free. `abort` arms
+/// cooperative cancellation at the phase boundaries (the GUI passes
+/// a flag; the headless CLI passes None). A cancelled ask returns
+/// [`ERR_ASK_CANCELLED`] without an answer. Fixed error strings
+/// callers may match on are [`GROUNDED_ASK_FIXED_ERRORS`]. Any other
+/// error is transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
     store: &crate::store::Store,
@@ -643,12 +645,12 @@ pub(crate) fn grounded_ask(
 
 /// The ask-side busy wait: the ask lock stops background loops from
 /// STARTING new calls, but the single-slot server may still be
-/// computing one that started earlier — wait it out instead of racing
+/// computing one that started earlier. Wait it out instead of racing
 /// the slot and dying on the router call's read timeout. Emits the
-/// waiting status (re-emitted periodically so a long wait reads as
-/// alive), honors the abort flag on the wait's own poll cadence, and
-/// on the safety-net cap delivers the busy advisory like any other
-/// fixed sentence. `None` means the slot was free — proceed normally.
+/// waiting status, re-emitted periodically so a long wait reads as
+/// alive. Honors the abort flag on the wait's own poll cadence.
+/// On the safety-net cap delivers the busy advisory like any other
+/// fixed sentence. `None` means the slot was free; proceed normally.
 #[allow(clippy::manual_is_multiple_of)]
 fn wait_out_busy_model(
     door: &FrontDoor,
@@ -688,8 +690,8 @@ fn wait_out_busy_model(
 
 /// Loopback-only base URLs: http scheme, host exactly `127.0.0.1`,
 /// `localhost`, or `::1` (bracketed or bare), any port. A suffix or
-/// subdomain lookalike (`127.0.0.1.evil.com`) is a different host and
-/// rejected; https is rejected.
+/// subdomain lookalike (`127.0.0.1.evil.com`) is a different host
+/// and rejected. https is rejected.
 pub(crate) fn is_loopback_base_url(base_url: &str) -> bool {
     let Some(authority) = base_url
         .strip_prefix("http://")
@@ -788,7 +790,7 @@ pub(crate) const ROUTE_UNAVAILABLE: &str = "unavailable";
 pub(crate) const ROUTE_UNDECIDED: &str = "undecided";
 
 /// The router LLM call with the corrective-retry seam: `None` is the
-/// first shot; `Some((failed, instruction))` sends the failed
+/// first shot. `Some((failed, instruction))` sends the failed
 /// assistant reply back for one correction under the given
 /// instruction. Injected so tests can script outcomes.
 pub(crate) trait Router {
@@ -800,9 +802,9 @@ pub(crate) trait Router {
 }
 
 /// The live router over the tools seam: prompt + function-calling
-/// menu, `enable_thinking: false`, and deliberately no tool_choice
-/// (no local runtime honors it — forcing is structural: menu + one
-/// corrective retry + honest failure).
+/// menu, `enable_thinking: false`, and deliberately no tool_choice.
+/// No local runtime honors it. Forcing is structural: menu + one
+/// corrective retry + honest failure.
 pub(crate) struct ToolsRouter<'a> {
     pub(crate) base_url: &'a str,
     pub(crate) model: &'a str,
@@ -877,7 +879,7 @@ pub(crate) enum RouteOutcome {
 
 /// Turn a tool-call reply into a decision: the tool NAME selects the
 /// action; the arguments STRING climbs the parse ladder. `None` is
-/// bad output — unknown tool, unsalvageable arguments, or no tool
+/// bad output: unknown tool, unsalvageable arguments, or no tool
 /// call at all (prose reply).
 fn decide(outcome: &CompletionOutcome) -> Option<RouterDecision> {
     let call = outcome.tool_calls.as_ref()?;
@@ -958,9 +960,9 @@ fn retry_floor(
     }
 }
 
-/// The decision trace for one ask: what the router decided, where the
-/// decision came from, and what retrieval found. Travels in the
-/// headless envelope; the GUI logs only its non-PII shape fields
+/// The decision trace for one ask: what the router decided, where
+/// the decision came from, and what retrieval found. Travels in the
+/// headless envelope. The GUI logs only its non-PII shape fields
 /// (never question text, terms, or contact names).
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct RouterTrace {
@@ -1092,11 +1094,11 @@ fn swap_misfiled_sent_sender(
 }
 
 /// When the router fills BOTH fields, it often names the user as the
-/// sender — and sender columns hold addresses, so a persona name (or
-/// a redundant own address) ANDs the query to zero beside an already
+/// sender. Sender columns hold addresses, so a persona name (or a
+/// redundant own address) ANDs the query to zero beside an already
 /// named recipient. A recipient-side own filter is also redundant:
-/// "to me" is the mailbox's business. Standalone, an own sender scope
-/// stays — it means "from my alt address".
+/// "to me" is the mailbox's business. Standalone, an own sender
+/// scope stays; it means "from my alt address".
 fn drop_redundant_own_scopes(
     scopes: &mut executor::ContactScopes,
     directory: &identity::Directory,
@@ -1125,14 +1127,14 @@ fn listing_or_default(decision: &RouterDecision, scopes: &executor::ContactScope
     }
 }
 
-/// Contact-scoped search with a degradation ladder for router noise:
-/// incidental terms ("forgot", "reply", "content") drop when the
+/// Contact-scoped search with a degradation ladder for router noise.
+/// Incidental terms ("forgot", "reply", "content") drop when the
 /// result is empty AND some real filter remains to make the retry
-/// meaningful — a contact scope, a mailbox hint, an unread filter, or
+/// meaningful: a contact scope, a mailbox hint, an unread filter, or
 /// a time window. A bare keyword search that finds nothing keeps its
-/// honest "no match". Lower rungs: a FABRICATED address — the router
-/// doubling a bare name into a domain ("zorbia@zorbia.com", local
-/// part equals the domain label) — relaxes to that name.
+/// honest "no match". Lower rungs: a FABRICATED address (the router
+/// doubling a bare name into a domain, local part equal to the
+/// domain label) relaxes to that name.
 fn search_with_term_fallback(
     conn: &rusqlite::Connection,
     decision: &RouterDecision,
@@ -1214,11 +1216,11 @@ fn defabricated_scopes(scopes: &executor::ContactScopes) -> executor::ContactSco
     }
 }
 
-/// Conversation retrieval with a router-rescue ladder: a lost contact
-/// is mined from the decision's terms (a term naming a known person —
-/// or any name-like word — scopes the thread via involvement
-/// matching), and a mined thread that comes back empty falls through
-/// to the ordinary term search, so topic-shaped questions never
+/// Conversation retrieval with a router-rescue ladder. A lost
+/// contact is mined from the decision's terms. A term naming a known
+/// person (or any name-like word) scopes the thread via involvement
+/// matching. A mined thread that comes back empty falls through to
+/// the ordinary term search, so topic-shaped questions never
 /// regress.
 fn conversation_retrieval(
     conn: &rusqlite::Connection,
@@ -1333,15 +1335,15 @@ pub(crate) fn execute(
 /// router LLM call, the sender-list selection/one-liner seams, the
 /// one remaining responder call, and event emission. Search, counts,
 /// and plain sender-list decisions answer as typed forms rendered by
-/// code — no narration call; only the tool-less answer_directly path
+/// code. No narration call. Only the tool-less answer_directly path
 /// (and the narrowed sender-list verification) produce model calls.
-/// Routing is honest: a transport failure answers with the
-/// unavailability message (never retried); a reply with no usable
+/// Routing is honest. A transport failure answers with the
+/// unavailability message, never retried. A reply with no usable
 /// tool call gets ONE corrective retry, then the couldn't-decide
-/// message; a usable decision missing its language tag gets the same
-/// single retry, and when that retry fails or turns unusable the
-/// FIRST decision proceeds in English. A routed decision whose
-/// reply stopped at the token limit is still executed when the parse
+/// message. A usable decision missing its language tag gets the same
+/// single retry. When that retry fails or turns unusable, the FIRST
+/// decision proceeds in English. A routed decision whose reply
+/// stopped at the token limit is still executed when the parse
 /// ladder repairs it, but the trace keeps the degraded flag.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_once(
@@ -1574,12 +1576,12 @@ fn bare_form(outcome: Outcome, lang: Lang) -> AnswerForm {
 }
 
 /// Deliver the sender-list answer for a decided `list_senders` call.
-/// Without terms the answer is deterministic — a people-count lead,
+/// Without terms the answer is deterministic: a people-count lead,
 /// every person row, and the automated-mail sentence, zero model
-/// calls. With terms the picker selects and the one-liner verifies;
-/// the two honest picker terminals (unusable, unavailable) answer
+/// calls. With terms the picker selects and the one-liner verifies.
+/// The two honest picker terminals (unusable, unavailable) answer
 /// with their fixed sentences and never fake rows. `window_days` is
-/// the window actually used (post-clamp, default included) — the
+/// the window actually used (post-clamp, default included). The
 /// lead and window sentences state it.
 #[allow(clippy::too_many_arguments)]
 fn sender_list_outcome(
@@ -1800,7 +1802,7 @@ fn sender_display(hit: &SearchHit, directory: &identity::Directory) -> String {
         .unwrap_or_default()
 }
 
-/// The person a question is about, if it names one — the router's
+/// The person a question is about, if it names one. The router's
 /// sender takes precedence over to. Reference words ("me", "us",
 /// "you") name no one: the router sometimes files them as a sender.
 fn person_named(decision: &RouterDecision) -> Option<&str> {
@@ -3497,7 +3499,7 @@ mod tests {
         );
 
         // Router filled both fields: the user as sender (by persona
-        // name) AND the contact as recipient — the own side drops.
+        // name) AND the contact as recipient. The own side drops.
         let mut scopes = executor::ContactScopes {
             senders: vec!["Lex Person".to_string()],
             recipients: vec!["info@zorbia.example".to_string()],
@@ -3516,7 +3518,7 @@ mod tests {
         assert!(scopes.recipients.is_empty());
 
         // Standalone, an own sender scope stays ("from my alt
-        // address") — with no recipient, nothing drops.
+        // address"). With no recipient, nothing drops.
         let mut scopes = executor::ContactScopes {
             senders: vec!["Lex Person".to_string()],
             recipients: Vec::new(),
@@ -5092,8 +5094,8 @@ mod tests {
     }
 
     /// A one-liner transport failure on ANY picked row abandons the
-    /// whole run: the Unavailable terminal, fixed sentence, no rows —
-    /// verified and unverified rows never mix in one answer.
+    /// whole run: the Unavailable terminal, fixed sentence, no rows.
+    /// Verified and unverified rows never mix in one answer.
     #[test]
     fn narrowed_sender_list_one_liner_transport_failure_is_unavailable() {
         let rollup = senders::rollup::SenderRollup {

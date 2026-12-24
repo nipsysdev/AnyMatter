@@ -112,8 +112,8 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
 /// The mbox delivery line's sender joins the row only when it is
 /// itself an address: one optional bracket pair around a local@domain
 /// token with both sides non-empty, at most 254 chars, no stray
-/// brackets. Anything else — MAILER-DAEMON, bare names, oversized or
-/// malformed tokens — leaves the sender column NULL.
+/// brackets. Anything else (MAILER-DAEMON, bare names, oversized or
+/// malformed tokens) leaves the sender column NULL.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
@@ -137,7 +137,7 @@ fn addresses<'a>(header: Option<&'a Address<'_>>) -> Vec<&'a mail_parser::Addr<'
 }
 
 /// JSON object mapping To-address → display name or null, insertion
-/// order preserved (serde_json preserve_order) — the stored shape the
+/// order preserved (serde_json preserve_order). The stored shape the
 /// import writes directly at row-construction time.
 fn to_names_json(to: &[&mail_parser::Addr]) -> String {
     let mut map = Map::new();

@@ -59,11 +59,11 @@ fn quit(app: tauri::AppHandle) {
 }
 
 /// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
-/// through ExitRequested — so shutdown still runs — and Close Window
-/// (⌘W) lands on our windows as a preventable CloseRequested. The
-/// Edit submenu exists for its key equivalents: WKWebView text
-/// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
-/// Settings… (⌘,) raises the settings window in Rust — no webview
+/// through ExitRequested, so shutdown still runs. Close Window (⌘W)
+/// lands on our windows as a preventable CloseRequested. The Edit
+/// submenu exists for its key equivalents: WKWebView text fields
+/// have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
+/// Settings… (⌘,) raises the settings window in Rust, no webview
 /// event round-trip.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
@@ -176,7 +176,7 @@ fn set_menu_item_symbols() {
 }
 
 /// ⌘, handler: the settings window is an ordinary window raised in
-/// Rust; a missing window is a no-op (nothing to raise).
+/// Rust. A missing window is a no-op (nothing to raise).
 fn open_settings_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
         ui::main_window::raise(app, &win);

@@ -51,7 +51,7 @@ pub struct AccountSource {
 }
 
 /// The one active-source SELECT: the row's identity and kind read
-/// together, so every consumer (status reads, guards, the import
+/// together. Every consumer (status reads, guards, the import
 /// freshness gate) runs one query shape.
 pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     use rusqlite::OptionalExtension;

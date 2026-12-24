@@ -231,8 +231,8 @@ mod tests {
     }
 
     /// A parent directory that denies traversal reads as a read
-    /// failure (`import_read`), not as a format refusal; root sees no
-    /// denial, so the assertion is skipped there.
+    /// failure (`import_read`), not as a format refusal.
+    /// Root sees no denial, so the assertion is skipped there.
     #[test]
     fn resolver_answers_import_read_for_an_unreadable_path() {
         let dir = crate::store::testutil::scratch("import-resolve-io");
