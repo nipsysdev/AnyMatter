@@ -11,7 +11,6 @@ import {
   loggingHandler,
   setupDialogTest,
   stubDropZoneRect,
-  withBasename,
 } from "./dialog-test-helpers";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus } from "./ipc";
@@ -23,7 +22,7 @@ describe("import progress subscription", () => {
     mockCommands(
       loggingHandler(
         [],
-        withBasename({
+        {
           account_import_mbox: () => {
             void emit(EVENTS.accountProgress, {
               phase: "importing",
@@ -32,7 +31,7 @@ describe("import progress subscription", () => {
             });
             return new Promise<AccountStatus>(() => {});
           },
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -47,9 +46,9 @@ describe("import progress subscription", () => {
     mockCommands(
       loggingHandler(
         [],
-        withBasename({
+        {
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -68,9 +67,9 @@ describe("import progress subscription", () => {
     mockCommands(
       loggingHandler(
         [],
-        withBasename({
+        {
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);

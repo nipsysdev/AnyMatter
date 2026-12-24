@@ -64,7 +64,9 @@ function errorStep(cause: unknown): Step {
   const code = accountErrorCode(cause);
   if (code === null) {
     // An unknown code is backend prose the dialog never promised to
-    // show: name the generic failure, not the raw message.
+    // show: name the generic failure, not the raw message. The cause
+    // still lands in the webview console once, for diagnosis.
+    console.error("[anymatter:account] import failed:", cause);
     return {
       name: "error",
       code: null,

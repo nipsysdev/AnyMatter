@@ -10,7 +10,6 @@ import {
   loggingHandler,
   setupDialogTest,
   stubDropZoneRect,
-  withBasename,
 } from "./dialog-test-helpers";
 import { $accountStatusFailed } from "./store";
 import { mboxAccount } from "./fixtures";
@@ -24,12 +23,12 @@ describe("mbox import errors", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_status: () => freshStatus,
           account_import_mbox: () => {
             throw new Error("import_no_messages");
           },
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -56,11 +55,11 @@ describe("mbox import errors", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => {
             throw new Error("disk full");
           },
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -93,11 +92,11 @@ describe("mbox import errors", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => {
             throw new Error(code);
           },
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -122,13 +121,13 @@ describe("escape hatch", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => {
             throw new Error("source_exists");
           },
           account_status: () => mboxAccount("Archive"),
           account_clear: () => freshStatus,
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -166,13 +165,13 @@ describe("escape hatch", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => {
             throw new Error("source_exists");
           },
           account_status: () => mboxAccount("Archive"),
           account_clear: () => freshStatus,
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -199,12 +198,12 @@ describe("escape hatch", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => {
             throw new Error("source_exists");
           },
           account_status: () => freshStatus,
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -230,13 +229,13 @@ describe("escape hatch", () => {
     mockCommands(
       loggingHandler(
         [],
-        withBasename({
+        {
           account_import_mbox: () => {
             throw new Error("rollback_failed");
           },
           account_status: () => mboxAccount("Archive"),
           account_clear: () => freshStatus,
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);

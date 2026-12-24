@@ -3,7 +3,6 @@ import { act, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { $accountStatus, $accountStatusFailed } from "./store";
-import { fileLabel } from "./basename";
 import { mboxAccount, noSourceAccount } from "./fixtures";
 import { $jobs } from "../jobs/store";
 import { $mlxStatus } from "../mlx/store";
@@ -21,21 +20,6 @@ export function loggingHandler(
     log.push({ cmd, payload });
     const answer = answers[cmd];
     return answer === undefined ? null : answer(payload);
-  };
-}
-
-// The dialog reads the file label through the shared helper now; this
-// answer stays so the mock still speaks the path API the tests were
-// written against, and mirrors fileLabel's behavior exactly.
-export function withBasename(
-  answers: Partial<Record<string, (payload?: unknown) => unknown>>,
-): Partial<Record<string, (payload?: unknown) => unknown>> {
-  return {
-    ...answers,
-    "plugin:path|basename": (payload?: unknown) => {
-      const path = (payload as { path: string }).path;
-      return fileLabel(path);
-    },
   };
 }
 

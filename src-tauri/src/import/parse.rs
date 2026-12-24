@@ -1,5 +1,4 @@
-//! RFC 5322 message bytes → the import row fields, matching the
-//! parity shapes the Apple mirror writes (sync.rs): bare sender
+//! RFC 5322 message bytes → the import row fields: bare sender
 //! address, space-joined To+Cc recipients in header order, to_names
 //! JSON keyed by To-address in insertion order, unix-seconds dates
 //! from the Date header, plus the mids in-app threading consumes.

@@ -1,9 +1,7 @@
-//! Test-only mirror-seeding helpers: the incremental sync engine's
-//! body survives here for fixtures after the production role left the
-//! tree (the Apple Mail poll loop that attached the live Envelope
-//! Index is gone; imports write their rows directly). Nothing here is
-//! reachable from production — the module is compiled only under
-//! `cfg(test)`.
+//! Test-only mirror-seeding fixtures for the store's derived tables.
+//! Nothing here is reachable from production — the module is compiled
+//! only under `cfg(test)`; production imports write their rows
+//! directly.
 //!
 //! PRIVACY: log lines carry phases and counts only — never
 //! message-derived text.

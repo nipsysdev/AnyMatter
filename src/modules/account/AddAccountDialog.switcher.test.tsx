@@ -13,7 +13,6 @@ import {
   loggingHandler,
   setupDialogTest,
   stubDropZoneRect,
-  withBasename,
 } from "./dialog-test-helpers";
 import { mockCommands } from "../../testing/mock-commands";
 import { $accountStatus } from "./store";
@@ -39,10 +38,10 @@ describe("switcher mode", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_clear: () => freshStatus,
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     $accountStatus.set(archiveStatus);
@@ -93,7 +92,7 @@ describe("switcher mode", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           jobs_status: () => jobsStatus(),
           // The backend answers the clear only after emitting the
           // jobs://status reset; the real listener (initJobs) carries
@@ -103,7 +102,7 @@ describe("switcher mode", () => {
             return freshStatus;
           },
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     initJobs();

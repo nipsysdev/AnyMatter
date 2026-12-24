@@ -16,7 +16,6 @@ import {
   loggingHandler,
   stubDropZoneRect,
   setupDialogTest,
-  withBasename,
 } from "./dialog-test-helpers";
 import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus } from "./ipc";
@@ -30,7 +29,7 @@ describe("mbox path", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () =>
             new Promise<AccountStatus>((resolve) => {
               resolveImport = (status) => {
@@ -38,7 +37,7 @@ describe("mbox path", () => {
                 resolve(status);
               };
             }),
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -77,9 +76,9 @@ describe("mbox path", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -206,9 +205,9 @@ describe("drop zone guards", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);
@@ -237,13 +236,13 @@ describe("drop zone guards", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_status: () => freshStatus,
           account_import_mbox: () => {
             if (failImport) throw new Error("import_no_messages");
             return archiveStatus;
           },
-        }),
+        },
       ),
     );
     render(<AddAccountDialog mode="first-run" />);

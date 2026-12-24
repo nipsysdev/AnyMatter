@@ -145,8 +145,8 @@ pub struct SniffHeaders {
 
 impl SniffHeaders {
     /// Scan the top header block of raw RFC 5322 message bytes (the
-    /// same shape `import` gets from mboxrd and the body pass gets
-    /// from `.emlx` framing). One pass over the header block, no MIME
+    /// same shape `import` gets from mboxrd). One pass over the
+    /// header block, no MIME
     /// parse; continuation lines fold into the value with a single
     /// space; the first non-empty occurrence of a header wins; a
     /// malformed line (no colon) ends the block; the body is never

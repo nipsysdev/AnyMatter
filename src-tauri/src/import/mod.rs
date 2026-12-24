@@ -1,12 +1,11 @@
-//! mbox import provider: an mboxrd file becomes the same store rows
-//! the Apple mirror writes, so downstream (extraction, ask)
-//! cannot tell the rows apart. Threading is computed in-app at import
+//! mbox import provider: an mboxrd file becomes store rows the import
+//! writes directly, so downstream (extraction, ask) cannot tell the
+//! imported rows apart. Threading is computed in-app at import
 //! time and spans imports: a batch mid matching a message already in
 //! the store (origin='import' only) joins that message's
 //! conversation, merging referenced conversations when a batch cites
 //! several. Bodies are cleaned once, up front — imported rows are
-//! never left `pending`, which the emlx backfill would claim and
-//! destroy.
+//! never left `pending`.
 //!
 //! Id allocation is disjoint from Apple by construction: import
 //! mail_rowids and message_ids are strictly negative and continue
