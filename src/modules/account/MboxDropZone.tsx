@@ -6,10 +6,8 @@ import { unlistenSafely } from "@/lib/unlisten";
 
 const MBOX_EXTENSION = /\.mbox$/i;
 
-// An Apple Mail "Export Mailbox" lands on disk as a .mbox package (a
-// directory holding an inner "mbox" file). The backend resolves
-// it to the inner file, so any path ending in .mbox is accepted
-// here.
+// The backend accepts a regular .mbox file, so any path ending in
+// .mbox is accepted here.
 
 export const NOT_MBOX_MESSAGE =
   "That's not a .mbox file. Choose a file whose name ends in .mbox.";
@@ -117,7 +115,7 @@ export default function MboxDropZone({
         ref={zoneRef}
         role="button"
         tabIndex={0}
-        aria-label="Drop your .mbox file or exported mailbox here"
+        aria-label="Drop your .mbox file here"
         data-drag-over={dragOver || undefined}
         className="flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 border-dashed border-border px-6 py-10 text-center transition-colors hover:bg-accent aria-disabled:cursor-default data-drag-over:bg-accent"
         onClick={pickFile}
@@ -126,7 +124,7 @@ export default function MboxDropZone({
         }}
       >
         <span className="text-sm font-medium">
-          Drop your .mbox file or exported mailbox here
+          Drop your .mbox file here
         </span>
         <span className="text-xs text-muted-foreground">
           or click to browse your files

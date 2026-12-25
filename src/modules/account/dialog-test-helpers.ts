@@ -32,8 +32,7 @@ export async function flush(ms = 0) {
   });
 }
 
-export const DROP_ZONE_LABEL =
-  "Drop your .mbox file or exported mailbox here";
+export const DROP_ZONE_LABEL = "Drop your .mbox file here";
 export const DRAG_INSIDE = { x: 60, y: 40 };
 export const DRAG_OUTSIDE = { x: 420, y: 320 };
 

@@ -13,13 +13,11 @@ use crate::account::registry::{
 };
 
 /// Backend path validation for mbox imports (the webview check is
-/// advisory only). Accepts a regular `.mbox` file, or an Apple Mail
-/// export package — a folder named `*.mbox` holding the real mailbox
-/// file named `mbox` — resolved to that inner file. The registry label
-/// is the name with its `.mbox` extension, exactly what the dialog
-/// showed when the user chose it; the import's own url stem stays the
-/// extension-less id-space form. Everything else answers
-/// `import_not_mbox`; the raw path never crosses the command boundary.
+/// advisory only). Accepts a regular `.mbox` file. The registry label
+/// is the file name, exactly what the dialog showed when the user
+/// chose it; the import's own url stem stays the extension-less
+/// id-space form. Everything else answers `import_not_mbox`; the raw
+/// path never crosses the command boundary.
 fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
     let chosen_name = wanted
@@ -48,14 +46,6 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     };
     if canonical.is_file() && is_mbox_named(&canonical) {
         return Ok((canonical, chosen_name));
-    }
-    if canonical.is_dir() && is_mbox_named(&canonical) {
-        let Ok(inner) = canonical.join("mbox").canonicalize() else {
-            return Err(ERR_IMPORT_NOT_MBOX);
-        };
-        if inner.is_file() {
-            return Ok((inner, chosen_name));
-        }
     }
     Err(ERR_IMPORT_NOT_MBOX)
 }
@@ -148,7 +138,7 @@ mod tests {
     use crate::import::testdata::two_message_mbox;
 
     #[test]
-    fn mbox_path_resolution_accepts_file_package_and_rejects_the_rest() {
+    fn mbox_path_resolution_accepts_a_file_and_rejects_the_rest() {
         let scratch = crate::account::test_support::ScratchGuard::new("import-resolve");
         let dir = scratch.path().to_path_buf();
         let plain = dir.join("Archive.mbox");
@@ -159,36 +149,6 @@ mod tests {
         assert_eq!(
             label, "Archive.mbox",
             "the registry label carries the .mbox extension, like the dialog's copy"
-        );
-
-        let package = dir.join("Mail Export.mbox");
-        std::fs::create_dir_all(package.join("Messages")).unwrap();
-        std::fs::write(package.join("Info.plist"), b"").unwrap();
-        std::fs::write(package.join("mbox"), two_message_mbox()).unwrap();
-        let (resolved, label) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
-        assert_eq!(resolved, package.join("mbox").canonicalize().unwrap());
-        assert_eq!(
-            label, "Mail Export.mbox",
-            "the label keeps the chosen name, extension included"
-        );
-
-        // The inner mbox path is canonicalized and re-checked: a
-        // symlinked inner file resolves to its target's identity.
-        let linked = dir.join("Linked.mbox");
-        std::fs::create_dir_all(&linked).unwrap();
-        let target = dir.join("real-corpus.mbox");
-        std::fs::write(&target, two_message_mbox()).unwrap();
-        std::os::unix::fs::symlink(&target, linked.join("mbox")).unwrap();
-        let (resolved, label) = resolve_mbox_source(&linked.to_string_lossy()).unwrap();
-        assert_eq!(resolved, target.canonicalize().unwrap());
-        assert_eq!(label, "Linked.mbox");
-
-        let bare_dir = dir.join("Broken.mbox");
-        std::fs::create_dir_all(&bare_dir).unwrap();
-        assert_eq!(
-            resolve_mbox_source(&bare_dir.to_string_lossy()),
-            Err(ERR_IMPORT_NOT_MBOX),
-            "a .mbox-named folder without an inner mbox file is refused"
         );
 
         let wrong_ext = dir.join("Archive.txt");
@@ -204,9 +164,9 @@ mod tests {
         );
     }
 
-    /// Real-world Apple Mail exports present `.mbox` in any letter
-    /// case, so the resolution matches the extension without regard
-    /// to case, and the registry label keeps the chosen name as-is.
+    /// Mailboxes arrive with `.mbox` in any letter case, so the
+    /// resolution matches the extension without regard to case, and
+    /// the registry label keeps the chosen name as-is.
     #[test]
     fn mbox_extension_matches_regardless_of_case() {
         let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-case");

@@ -44,7 +44,7 @@ describe("mbox path", () => {
     await flush();
 
     expect(
-      screen.getByRole("button", { name: "Drop your .mbox file or exported mailbox here" }),
+      screen.getByRole("button", { name: "Drop your .mbox file here" }),
     ).toBeDefined();
     stubDropZoneRect();
     await act(async () => {
@@ -69,33 +69,6 @@ describe("mbox path", () => {
     expect(screen.getByText("Connected")).toBeDefined();
     await flush(CONNECTED_SCREEN_MS);
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("accepts an exported Apple Mail mailbox dropped as a .mbox folder", async () => {
-    const log: InvokeLog[] = [];
-    mockCommands(
-      loggingHandler(
-        log,
-        {
-          account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        },
-      ),
-    );
-    render(<AddAccountDialog mode="first-run" />);
-    await flush();
-
-    stubDropZoneRect();
-    await act(async () => {
-      dropFile(["/Users/x/Mail/Export.mbox"], DRAG_INSIDE);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    const importCall = log.find((call) => call.cmd === "account_import_mbox");
-    expect(importCall).toBeDefined();
-    expect(
-      (importCall?.payload as { path: string }).path,
-    ).toBe("/Users/x/Mail/Export.mbox");
-    expect(screen.getByText("Importing Export.mbox")).toBeDefined();
   });
 
   it("rejects a folder that is not a .mbox export with an inline message and never calls the backend", async () => {

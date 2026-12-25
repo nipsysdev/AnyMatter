@@ -82,7 +82,7 @@ describe("switcher mode", () => {
     expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
     expect(
       screen.getByRole("button", {
-        name: "Drop your .mbox file or exported mailbox here",
+        name: "Drop your .mbox file here",
       }),
     ).toBeDefined();
   });
