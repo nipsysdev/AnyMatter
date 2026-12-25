@@ -112,7 +112,7 @@ impl Store {
     }
 
     /// Full reset: drop the connection, delete the database files,
-    /// reopen empty (migrations re-run). The ledger is wiped too.
+    /// reopen empty (schema creation re-run). The ledger is wiped too.
     pub(crate) fn reset(&self, now_ms: u64) -> Result<StoreStatus, String> {
         let mut g = self.lock_inner();
         g.conn = None;
@@ -312,8 +312,8 @@ pub(crate) mod testutil {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
                     [],
                 )
             })
@@ -356,8 +356,9 @@ mod tests {
     use crate::store::schema;
     use crate::store::testutil::scratch;
 
-    const MAILBOX: &str = "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')";
+    const MAILBOX: &str =
+        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox', 'import')";
     const MESSAGE: &str =
         "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (10, 1, 1001)";
 

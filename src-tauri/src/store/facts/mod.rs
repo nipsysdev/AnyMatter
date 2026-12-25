@@ -1555,15 +1555,15 @@ mod tests {
     }
 
     #[test]
-    fn migration_creates_facts_tables_with_check_constraints() {
-        let (conn, dir) = opened("migration-v6");
+    fn fresh_schema_creates_facts_tables_with_check_constraints() {
+        let (conn, dir) = opened("facts-checks");
         for table in ["facts", "message_extractions"] {
             assert_eq!(count(&conn, table), 0, "table {table} exists");
         }
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            29
+            schema::SCHEMA_VERSION
         );
         assert!(conn
             .execute(

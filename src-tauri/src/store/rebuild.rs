@@ -477,10 +477,9 @@ mod tests {
     use crate::store::testutil::scratch;
     use crate::store::Store;
 
-    const MAILBOX: &str = "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')";
-    const MESSAGE: &str =
-        "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (10, 1, 1001)";
+    const MAILBOX: &str =
+        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox', 'import')";
 
     fn count(conn: &Connection, table: &str) -> i64 {
         conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -516,7 +515,7 @@ mod tests {
         assert_eq!(
             raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            29
+            schema::SCHEMA_VERSION
         );
         assert_eq!(meta(&raw, META_KB_STAMP), None);
         drop(raw);
@@ -528,42 +527,7 @@ mod tests {
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
-        assert_eq!(store.status().schema_version, 29);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// The migration chain opens a mid-chain store without wiping its
-    /// rows: reconciliation seeds the stamps and touches no data.
-    #[test]
-    fn v3_upgrade_opens_without_wiping_legacy_rows() {
-        let dir = scratch("v3-upgrade-stamps");
-        let db = dir.join("anymatter.db");
-        let mut legacy = Connection::open(&db).unwrap();
-        schema::MIGRATIONS.to_version(&mut legacy, 3).unwrap();
-        legacy.execute(MAILBOX, []).unwrap();
-        legacy.execute(MESSAGE, []).unwrap();
-        legacy
-            .execute(
-                "INSERT INTO sync_state (k, v) VALUES ('messages_max_rowid', 10)",
-                [],
-            )
-            .unwrap();
-        drop(legacy);
-
-        let store = Store::new(db);
-        store.ensure_open(1_000).unwrap();
-        store.with_conn(|conn| {
-            assert_eq!(
-                conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-                    .unwrap(),
-                29
-            );
-            assert_eq!(count(conn, "messages"), 1);
-            assert_eq!(count(conn, "mailboxes"), 1);
-            assert_eq!(count(conn, "sync_state"), 1);
-            assert_eq!(meta(conn, META_KB_STAMP).as_deref(), Some("1"));
-            assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
-        });
+        assert_eq!(store.status().schema_version, schema::SCHEMA_VERSION as i32);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

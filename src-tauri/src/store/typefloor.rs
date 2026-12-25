@@ -1098,8 +1098,8 @@ mod tests {
         let dir = scratch(tag);
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
         conn.execute(
-            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-             VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+             VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
             [],
         )
         .unwrap();

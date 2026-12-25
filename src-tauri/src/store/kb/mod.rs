@@ -196,8 +196,8 @@ pub(crate) mod testkit {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (2, 'imap://t/Sent', 'acct', 'Sent Messages', 'sent')",
+                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                     VALUES (2, 'imap://t/Sent', 'acct', 'Sent Messages', 'sent', 'import')",
                     [],
                 )
                 .unwrap();
@@ -2174,8 +2174,8 @@ mod tests {
         let writer = schema::open(&db).unwrap();
         writer
             .execute(
-                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                 VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                 VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
                 [],
             )
             .unwrap();

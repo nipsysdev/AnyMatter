@@ -38,7 +38,6 @@ mail-parser = "=0.11.8"
 # network fetch at build or runtime (the list ships inside the crate)
 psl = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
-rusqlite_migration = "2.6"
 # vec0 virtual tables for message embeddings; exact pin — pre-1.0, schema
 # may change across versions. Registered via rusqlite auto_extension, never
 # load_extension (no dylib, no version skew with the bundled SQLite).

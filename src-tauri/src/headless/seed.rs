@@ -46,8 +46,8 @@ pub struct SeedDoc {
 
 /// Validate the vocabulary, resolve every mid to the app's internal
 /// (negative, import-allocated) message ids — every import-origin row
-/// carrying the mid, duplicates included; apple-origin rows never
-/// resolve, so a colliding real-mail row cannot pin eval ground
+/// carrying the mid, duplicates included; non-import rows never
+/// resolve, so a colliding other-origin row cannot pin eval ground
 /// truth — and land one fact per resolved message in a single
 /// transaction. Unknown mids are counted and reported; only a total
 /// failure (nothing resolved, an invalid class, an inactive store, or
@@ -338,7 +338,7 @@ mod tests {
     }
 
     /// A mixed store must never pin eval ground truth onto real mail:
-    /// an apple-origin row sharing the mid does not resolve, and the
+    /// a non-import row sharing the mid does not resolve, and the
     /// fact lands on the import row only.
     #[test]
     fn seeds_resolve_only_import_origin_rows() {
@@ -347,8 +347,8 @@ mod tests {
             .with_conn(|conn| {
                 conn.execute(
                     "INSERT INTO mailboxes
-                       (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (700, 'seed-test://inbox', 'acct', 'INBOX', 'inbox')",
+                       (mail_rowid, url, account_uuid, path, kind, origin)
+                     VALUES (700, 'seed-test://inbox', 'acct', 'INBOX', 'inbox', 'external')",
                     [],
                 )?;
                 conn.execute(
@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(
             effective_sender_classes(&store),
             vec![(import_root_id, "person".to_string())],
-            "the seed lands on the import row, never the apple row"
+            "the seed lands on the import row, never the non-import row"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -1939,8 +1939,8 @@ fn direction_conn(tag: &str, kind: &str, sender: &str) -> (Connection, std::path
     let dir = crate::store::testutil::scratch(tag);
     let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
     conn.execute(
-        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-         VALUES (500, 'livecheck-test://box', 'acct', 'box', ?1)",
+        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+         VALUES (500, 'livecheck-test://box', 'acct', 'box', ?1, 'import')",
         [kind],
     )
     .unwrap();
