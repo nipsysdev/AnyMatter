@@ -1,8 +1,7 @@
-//! End-to-end tests for `anymatter_eval run`: the real eval binary as
-//! a subprocess, the real anymatter-cli built from src-tauri, and the
-//! shared fake SwiftLM HTTP server (tests/common/fake_swiftlm.rs).
-//! Every test keeps its state inside its own scratch dir: the runs-dir
-//! override env goes on the subprocess Command, never the test process.
+//! End-to-end tests for `anymatter_eval run`: the real eval binary as a subprocess, the real
+//! anymatter-cli built from src-tauri, and the shared fake SwiftLM HTTP server. Every test keeps
+//! its state inside its own scratch dir — the runs-dir override env goes on the subprocess
+//! Command, never the test process.
 
 mod common;
 
@@ -21,12 +20,9 @@ use serde_json::{json, Value};
 use anymatter_door::runtime::CLAIMS_LOCK;
 use anymatter_eval::client::MODEL_ENV_KEYS;
 
-/// Hard ceiling for one eval invocation. The phase timeouts bound the
-/// child already; this catches a pathological hang in the harness. It
-/// must exceed the child's OWN worst case plus setup and scoring —
-/// with the tests' --timeout-repeat-secs 300 the child can legitimately
-/// run past 300s under load, so the ceiling carries real headroom
-/// instead of equaling one phase budget.
+/// Hard ceiling for one eval invocation; the phase timeouts bound the child already, this
+/// catches a pathological hang in the harness. It must exceed the child's OWN worst case plus
+/// setup and scoring — the ceiling carries real headroom instead of equaling one phase budget.
 const EVAL_CAP: Duration = Duration::from_secs(600);
 
 fn scenario_dir() -> PathBuf {
@@ -37,9 +33,8 @@ fn eval_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_anymatter_eval"))
 }
 
-/// The eval measures the app, so the app binary must exist: resolve it
-/// from the repo layout and fail loudly with build instructions
-/// instead of skipping.
+/// The eval measures the app, so the app binary must exist: resolve it from the repo layout and
+/// fail loudly with build instructions instead of skipping.
 fn cli_bin() -> PathBuf {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/target/debug/anymatter-cli");
@@ -60,12 +55,10 @@ fn scratch_dir(tag: &str) -> PathBuf {
 
 // ---- eval subprocess plumbing ----
 
-/// Build the `run` command with a deterministic model environment:
-/// every model var is stripped first (the parent test process might
-/// carry them), then the fake base URL is set when asked for. Records
-/// are redirected into the test's own runs dir and the state dir into
-/// a fresh temp dir, so run cards never land in the real
-/// `~/.anymatter/runs` where the dev GUI's start gate would see them.
+/// Build the `run` command with a deterministic model environment: every model var is stripped
+/// first, then the fake base URL set when asked. Records are redirected into the test's own runs
+/// dir and the state dir into a fresh temp dir, so run cards never land in the real
+/// `~/.anymatter/runs`.
 fn eval_run(cli: &Path, runs_dir: &Path, state_dir: &Path, base_url: Option<&str>) -> Command {
     let mut cmd = Command::new(eval_bin());
     cmd.arg("run")
@@ -91,9 +84,8 @@ fn eval_run(cli: &Path, runs_dir: &Path, state_dir: &Path, base_url: Option<&str
 
 struct EvalOutcome {
     output: Output,
-    /// Pid of the eval subprocess — its repeat temp dirs are named
-    /// `anymatter-eval-run-<pid>-rN`, so leftovers are checkable
-    /// without racing against other tests' children.
+    /// Its repeat temp dirs are named `anymatter-eval-run-<pid>-rN`, so leftovers are checkable
+    /// without racing other tests' children.
     child_pid: u32,
 }
 
@@ -164,9 +156,8 @@ fn single_record(runs_dir: &Path) -> (PathBuf, Value) {
     (records[0].clone(), record)
 }
 
-/// Labels with the one wall-clock field zeroed: fact rows carry the
-/// pipeline's insert timestamp, which legitimately differs between
-/// repeats. Everything content-bearing stays in the comparison.
+/// Fact rows carry the pipeline's insert timestamp, which legitimately differs between repeats;
+/// everything content-bearing stays in the comparison.
 fn normalized_labels(labels: &Value) -> Value {
     let mut labels = labels.clone();
     if let Some(facts) = labels["facts"].as_array_mut() {
@@ -194,10 +185,8 @@ fn unused_port() -> u16 {
     port
 }
 
-/// True when an exclusive, non-blocking flock on the door's claims
-/// lock can be taken — the outside-world view of "no claim is held"
-/// once the eval process has exited. The lock FILE may legitimately
-/// exist; only the held state matters.
+/// The outside-world view of "no claim is held" once the eval process has exited: the lock FILE
+/// may legitimately exist; only the held state matters.
 fn claims_lock_is_free(state_dir: &Path) -> bool {
     use std::os::fd::AsRawFd;
     let Ok(file) = std::fs::OpenOptions::new()
@@ -251,18 +240,15 @@ fn happy_path_single_repeat() {
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
     assert_eq!(repeat["status"], json!("ok"));
-    // Both corpus files ingest: corpus.mbox as archive (161) and the
-    // owner's sent.mbox as sent (14) — every count below sees the
-    // full 175-email manifest.
+    // Every count below sees the full 175-email manifest.
     assert_eq!(repeat["ingest"]["messages"], json!(161));
     assert_eq!(repeat["sent_ingest"]["messages"], json!(14));
     // notes is skip-serialized when empty — a present, empty, or
     // absent array both mean "nothing to report".
     assert!(repeat["notes"].as_array().is_none_or(Vec::is_empty));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
-    // Record catch-up: the filing/embeddings sub-objects must survive
-    // into the stored record (proving those drains ran or skipped)
-    // instead of being dropped by an outdated mirror.
+    // The filing/embeddings sub-objects must survive into the stored record instead of being
+    // dropped by an outdated mirror.
     assert!(
         repeat["pipeline_status"]["filing"].is_object(),
         "filing counts present in the stored pipeline status"
@@ -271,9 +257,8 @@ fn happy_path_single_repeat() {
         repeat["pipeline_status"]["embeddings"].is_object(),
         "embeddings counts present in the stored pipeline status"
     );
-    // Whether embeddings ran is machine-dependent (they need a model
-    // endpoint): either the CLI embedded something, or it skipped for
-    // lack of a model with nothing embedded.
+    // Whether embeddings ran is machine-dependent: either the CLI embedded something, or it
+    // skipped for lack of a model.
     let embeddings = &repeat["pipeline_status"]["embeddings"];
     let skipped_no_model = embeddings["skipped_no_model"].as_bool().unwrap();
     let embedded = embeddings["embedded"].as_u64().unwrap();
@@ -303,10 +288,7 @@ fn happy_path_single_repeat() {
         .count();
     assert_eq!(seeded_sender_classes, 163);
     let asks = repeat["asks"].as_array().unwrap();
-    // A default run asks the core set alone: the locked drawer
-    // (Q36-Q42) only joins with --with-drawer, so the record carries
-    // exactly the non-drawer questions no matter how the manifest
-    // grows.
+    // The record carries exactly the non-drawer questions no matter how the manifest grows.
     assert_eq!(
         asks.len(),
         expected.queries.iter().filter(|q| !q.drawer).count(),
@@ -315,11 +297,9 @@ fn happy_path_single_repeat() {
     for ask in asks {
         assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
         assert_eq!(ask["status"], json!("ok"));
-        // The typed form survives the whole chain — CLI envelope to
-        // client doc to run record. The fake router always decides
-        // count_mail over the whole corpus; the who-is shaped
-        // questions escape that shape through the deterministic
-        // backstop rewrite (person rows, or the zero-hit refusal).
+        // The typed form survives the whole chain — CLI envelope to client doc to run record;
+        // the who-is shaped questions escape the count route through the deterministic backstop
+        // rewrite.
         let outcome = ask["form"]["outcome"].as_str().unwrap();
         assert!(["answered", "no_match"].contains(&outcome));
         if ask["form"]["counts"].is_object() {
@@ -327,12 +307,10 @@ fn happy_path_single_repeat() {
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    // The de-echoed who-is questions route differently: Q01's nickname
-    // anchor still parses as a who-is name, but the deterministic
-    // backstop finds no person rows for it and the question lands as
-    // the zero-hit refusal; Q09's work-descriptor anchor is no longer
-    // a who-is shape at all (article-opening), so the fake model's
-    // count_mail route answers it. The trap refusal keeps its shape.
+    // The de-echoed who-is questions route differently: Q01's nickname anchor still parses as a
+    // who-is name but finds no person rows and lands as the zero-hit refusal; Q09's
+    // work-descriptor anchor is no longer a who-is shape, so the fake model's count route
+    // answers it.
     assert_eq!(by_id("Q01")["form"]["outcome"], json!("no_match"));
     assert_eq!(by_id("Q09")["form"]["outcome"], json!("answered"));
     assert_eq!(by_id("Q10")["form"]["outcome"], json!("no_match"));
@@ -347,12 +325,8 @@ fn happy_path_single_repeat() {
         );
     }
 
-    // Scoring is on by default, but the fake model answers the French
-    // query in English, so the scorer's live-language pin fails it —
-    // by contract that downgrades to a warning: the run stays green,
-    // the record is complete, no card or report is produced, and the
-    // retry command is named. The card itself is proven by the
-    // real-model run.
+    // A live-language pin failure downgrades to a warning by contract: the run stays green, the
+    // record is complete, no card or report is produced, and the retry command is named.
     let stdout = String::from_utf8_lossy(&outcome.output.stdout);
     let stderr = String::from_utf8_lossy(&outcome.output.stderr);
     assert!(
@@ -376,13 +350,11 @@ fn happy_path_single_repeat() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--with-drawer` opens the locked drawer end to end: the record
-/// carries the full manifest set (core plus the seven checkpoint
-/// rows), every drawer ask flows through the same typed envelope as
-/// the core, and the drawer rows' deterministic fake-router outcomes
-/// stay pinned without a real model. The strict/recorded grading of
-/// an opted-in drawer is the scorer's own contract, pinned by its
-/// unit tests; this test pins the run-mode half.
+/// `--with-drawer` opens the locked drawer end to end: the record carries the full manifest set,
+/// every drawer ask flows through the same typed envelope as the core, and the drawer rows'
+/// deterministic fake-router outcomes stay pinned without a real model. The strict/recorded
+/// grading of an opted-in drawer is the scorer's own contract, pinned by its unit tests; this
+/// test pins the run-mode half.
 #[test]
 fn with_drawer_run_unlocks_the_locked_drawer() {
     let dir = scratch_dir("drawer");
@@ -422,9 +394,7 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
     for ask in asks {
         assert!(ask["question"].as_str().is_some_and(|q| !q.is_empty()));
         assert_eq!(ask["status"], json!("ok"));
-        // The typed envelope survives identically for drawer rows:
-        // the fake router's count route answers with the whole-corpus
-        // count, and the deterministic backstop owns the who-is rows.
+        // The typed envelope survives identically for drawer rows.
         let outcome = ask["form"]["outcome"].as_str().unwrap();
         assert!(["answered", "no_match"].contains(&outcome));
         if ask["form"]["counts"].is_object() {
@@ -432,13 +402,10 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
-    // The drawer's deterministic fake-router outcomes. Q36 carries the
-    // canonical who-is shape, so the backstop rescues the count route
-    // into a sender-scoped search and the store answers with the
-    // contact's own mail. Q42's presupposition shape ("Do we know who
-    // … is?") is not a who-is form, so it rides the count route like
-    // Q37-Q41 — the fake router cannot specialize any of them; the
-    // trap refusal itself is proven against a real model.
+    // The drawer's deterministic fake-router outcomes: Q36 carries the canonical who-is shape,
+    // so the backstop rescues the count route into a sender-scoped search; Q42's presupposition
+    // shape is not a who-is form, so it rides the count route like Q37-Q41 — the trap refusal
+    // itself is proven against a real model.
     assert_eq!(by_id("Q36")["form"]["outcome"], json!("answered"));
     let q36_rows = by_id("Q36")["form"]["rows"].as_array().unwrap();
     assert_eq!(
@@ -464,18 +431,13 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Live-fire gate for the card's last-answered pair: the full pipeline
-/// under the fake model writes `ask_last` onto the whiteboard card in
-/// the redirected state dir, and the pair that lands carries the LAST
-/// asked question — swap-on-answer — with a non-empty answer-or-value
-/// and a tool label. The fake model's asks are near-instant, so one
-/// repeat's whole ask phase can pass inside a single 200ms heartbeat
-/// window; with two repeats the final pair provably survives the ask
-/// loop into the second repeat's long pipeline phase, where the
-/// heartbeat flushes it and the poll reads it. The card is deleted at
-/// clean finish, so the test then kills the child: the unclean exit
-/// leaves the card behind (the abnormal-death shape) and the durable
-/// copy carries the assertions.
+/// Live-fire gate for the card's last-answered pair: the pipeline under the fake model writes
+/// `ask_last` onto the whiteboard card, and the pair carries the LAST asked question
+/// (swap-on-answer) with a non-empty answer-or-value and a tool label.
+/// The fake model's asks are near-instant, so one repeat's ask phase can pass inside a single
+/// heartbeat window; with two repeats the final pair provably survives into the second repeat's
+/// long pipeline phase. The card is deleted at clean finish, so the test kills the child: the
+/// unclean exit leaves the card behind and the durable copy carries the assertions.
 #[test]
 fn ask_last_pair_lands_on_the_live_card_with_the_final_question() {
     let dir = scratch_dir("ask-last");
@@ -601,15 +563,11 @@ fn ask_last_pair_lands_on_the_live_card_with_the_final_question() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--json-events` reserves stdout for one JSON object per line: the
-/// human stream (opening line, progress, card) moves to stderr, every
-/// stdout line decodes as a schema-1 event from the known envelope,
-/// run_start opens with the resolved config, one repeat_done closes
-/// per repeat with its durations, and run_end is the last event with
-/// the record path and the exit code. Progress samples are checked
-/// only when present: the fake model's drain can finish inside the
-/// first throttle window, and the throttle contract is pinned by the
-/// runner's unit tests instead.
+/// `--json-events` reserves stdout for one JSON object per line: the human stream moves to
+/// stderr, every stdout line decodes as a schema-1 event, run_start opens with the resolved
+/// config, one repeat_done closes per repeat, and run_end is the last event with the record path
+/// and exit code. Progress samples are checked only when present: the fake model's drain can
+/// finish inside the first throttle window.
 #[test]
 fn json_events_stream_is_machine_readable() {
     let dir = scratch_dir("events");
@@ -738,14 +696,11 @@ fn json_events_stream_is_machine_readable() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A client that promises a body then stalls past the fake server's
-/// read timeout is a load artifact (scheduler starvation), not a
-/// protocol mismatch: the server must close THAT connection and keep
-/// serving — the accept-loop thread dying (the pre-fix behavior: the
-/// empty body tripped the discriminator panic) takes the whole model
-/// endpoint down for the rest of the test, which is the under-load
-/// failure shape the harness hardening targets. The mid-header
-/// variant exercises the header loop's truncated-request path.
+/// A client that promises a body then stalls past the fake server's read timeout is a load
+/// artifact, not a protocol mismatch: the server must close THAT connection and keep serving —
+/// the accept-loop thread dying takes the whole model endpoint down, the under-load failure
+/// shape the harness hardening targets. The mid-header variant exercises the header loop's
+/// truncated-request path.
 #[test]
 fn fake_server_survives_a_client_that_stalls_mid_request() {
     let port = spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(1));
@@ -778,9 +733,8 @@ fn fake_server_survives_a_client_that_stalls_mid_request() {
     );
 }
 
-/// A scenario directory without sent.mbox is legacy-shaped, not
-/// broken: the run stays green, the corpus ingest covers the archive,
-/// and the repeat records the skip as a note.
+/// A scenario without sent.mbox is legacy-shaped, not broken: the run stays green and the repeat
+/// records the skip as a note.
 #[test]
 fn missing_sent_mbox_skips_with_a_recorded_note() {
     let dir = scratch_dir("no-sent");
@@ -829,9 +783,8 @@ fn missing_sent_mbox_skips_with_a_recorded_note() {
         repeat["notes"].as_array().map(|notes| notes[0].clone()),
         Some(json!("sent.mbox absent; sent-mail ingest skipped"))
     );
-    // Seeds still run: sent mail is not the seed source, the manifest
-    // is — the fourteen sent-mail mids simply resolve to nothing and land
-    // in the unknown list (they were never ingested).
+    // Seeds still run: sent mail is not the seed source, the manifest is — the fourteen
+    // sent-mail mids resolve to nothing and land in the unknown list.
     assert_eq!(repeat["seed"]["resolved"], json!(149));
     assert_eq!(repeat["seed"]["unknown"], json!(14));
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
@@ -951,11 +904,10 @@ fn unknown_inbox_name_lists_available_inboxes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The just-works form end to end through the door: a bare scenario
-/// id, no --cli, no BASE_URL. The engine adopts the healthy fake on
-/// the door port ("borrowed (already running)"), hands the endpoint
-/// to every CLI child (external-mode, no locks), and the run completes
-/// like the happy path — ending with the claim released.
+/// The just-works form end to end through the door: a bare scenario id, no --cli, no BASE_URL.
+/// The engine adopts the healthy fake on the door port, hands the endpoint to every CLI child
+/// (external-mode, no locks), and the run completes like the happy path — ending with the claim
+/// released.
 #[test]
 fn door_route_adopts_the_running_sidecar_end_to_end() {
     cli_bin(); // assert the auto-resolvable debug binary exists
@@ -1040,9 +992,7 @@ fn bad_cli_path_fails_cleanly() {
     let dir = scratch_dir("badcli");
     let runs = dir.join("runs");
     let state = dir.join("state");
-    // The env makes the model plan external so the run reaches the
-    // --cli check: on machines without a repo sidecar (CI checkouts)
-    // the missing-sidecar fail-fast would fire first instead.
+    // On machines without a repo sidecar the missing-sidecar fail-fast would fire first instead.
     let outcome = finish_eval(
         eval_run(Path::new("/nonexistent/anymatter-cli"), &runs, &state, None)
             .env("ANYMATTER_MLX_SIDECAR", dir.join("no-swiftlm"))
@@ -1065,10 +1015,8 @@ fn bad_cli_path_fails_cleanly() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// No BASE_URL means the door route: with the door pointed at a fresh
-/// state dir, an ephemeral port, and a sidecar binary that does not
-/// exist, acquisition fails fast with the plain-language spawn error
-/// and exits 1 — and the failed acquire leaves no claim held.
+/// Acquisition fails fast with the plain-language spawn error and exits 1 — and the failed
+/// acquire leaves no claim held.
 #[test]
 fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
     let dir = scratch_dir("doorfail");
@@ -1114,9 +1062,8 @@ fn door_route_without_a_sidecar_fails_fast_and_releases_the_claim() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// An external endpoint that never answers still produces a complete
-/// record: the repeat fails at readiness with the named error, the
-/// CLI's stderr tail is captured for the record, and the run exits 1.
+/// An external endpoint that never answers still produces a complete record: the repeat fails at
+/// readiness with the named error and the run exits 1.
 #[test]
 fn dead_external_endpoint_times_out_at_readiness() {
     let dir = scratch_dir("deadendpoint");
@@ -1153,10 +1100,8 @@ fn dead_external_endpoint_times_out_at_readiness() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A model endpoint that goes silent mid-drain wedges the pipeline
-/// with a frozen (phase, done) pair: the stall detector must kill the
-/// repeat at the (tiny, test) stall window — seconds — while the
-/// pipeline budget behind it is far higher (600s), and the failed
+/// A model endpoint that goes silent mid-drain wedges the pipeline with a frozen (phase, done)
+/// pair: the stall detector must kill the repeat at the tiny test stall window, and the failed
 /// record carries the frozen status sample, no labels, and no asks.
 #[test]
 fn stalled_pipeline_fails_at_the_stall_window_not_the_total_cap() {
@@ -1233,10 +1178,8 @@ fn stalled_pipeline_fails_at_the_stall_window_not_the_total_cap() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The budget cap stays behind the stall detector as the total backstop:
-/// a slow-but-progressing drain never trips the stall (default window),
-/// yet the tiny pipeline budget still fails the repeat with the
-/// budget message.
+/// A slow-but-progressing drain never trips the stall (default window), yet the tiny pipeline
+/// budget still fails the repeat with the budget message.
 #[test]
 fn budget_cap_still_trips_despite_progress() {
     let dir = scratch_dir("budgetcap");
@@ -1283,8 +1226,7 @@ fn budget_cap_still_trips_despite_progress() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A drain that advances on a slow cadence (a completion every ~2s,
-/// stall window 5s) resets the freeze clock on every sample: the run
+/// A completion every ~2s (stall window 5s) resets the freeze clock on every sample: the run
 /// completes and the record never carries a stall failure.
 #[test]
 fn advancing_progress_never_trips_stall() {
@@ -1377,11 +1319,10 @@ fn no_score_flag_skips_the_card_and_report() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A scoring failure after a successful run must not fail the run:
-/// the manifest is swapped for garbage once the repeats have started
-/// (the run hashed the original at start), so the in-process score
-/// step cannot load the truth — the record is still complete, the
-/// warning names it and the retry command, and the exit stays 0.
+/// A scoring failure must not fail the run: the manifest is swapped for garbage once the repeats
+/// have started (the run hashed the original at start), so the in-process score step cannot load
+/// the truth — the record stays complete, the warning names it and the retry command, and the
+/// exit stays 0.
 #[test]
 fn scoring_failure_after_success_warns_without_failing_the_run() {
     let dir = scratch_dir("scorefail");

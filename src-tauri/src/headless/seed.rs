@@ -1,13 +1,10 @@
-//! Ground-truth sender-class seeding for corpus stores: one
-//! `message_meta`/`sender_class` fact per message, resolved from the
-//! manifest's rfc Message-IDs through `messages.rfc_message_id` and
-//! landed through the same aggregate-facts store path the deterministic
-//! layers use. Canonical precedence therefore treats seeds exactly like
-//! any other model row: landing them AFTER the pipeline drain makes
-//! them the newest fact per key, so they override the model's opinions
-//! for deterministic grading and sender classification. The seed layer
-//! owns its own model_id, so a re-seed retires only its own prior rows
-//! (idempotent) and never displaces message-extraction output.
+//! Ground-truth sender-class seeding for corpus stores: one sender_class fact per message,
+//! resolved from the manifest's rfc Message-IDs and landed through the same aggregate-facts
+//! store path the deterministic layers use — canonical precedence treats seeds exactly like any
+//! other model row, so landing them AFTER the pipeline drain makes them the newest fact per key
+//! and they override the model's opinions for deterministic grading.
+//! The seed layer owns its own model_id, so a re-seed retires only its own prior rows and never
+//! displaces message-extraction output.
 
 use serde::Serialize;
 
@@ -16,14 +13,12 @@ use crate::store::facts::layer1::{KIND_MESSAGE_META, PREDICATE_SENDER_CLASS, SEN
 use crate::store::facts::{record_aggregate_facts, Fact, FactStatus};
 use crate::store::{now_unix_ms, Store};
 
-/// The seed layer's model_id — deliberately not a SwiftLM model name,
-/// so the layer-scoped supersede can never touch extraction rows and
-/// labels consumers can tell seeded ground truth from model output.
+/// Deliberately not a SwiftLM model name, so the layer-scoped supersede can never touch
+/// extraction rows and labels consumers can tell seeded ground truth from model output.
 pub const SEED_MODEL_ID: &str = "builtin/eval-seed-v1";
 
-/// One seed input: the corpus Message-ID (angle-bracket-stripped, the
-/// same form LabelsDoc carries) and the app's sender-class vocabulary
-/// value to pin.
+/// The corpus Message-ID (angle-bracket-stripped, the same form LabelsDoc carries) and the app's
+/// sender-class vocabulary value to pin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderClassSeed {
     pub rfc_message_id: String,
@@ -33,8 +28,7 @@ pub struct SenderClassSeed {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SeedDoc {
     pub schema_version: u32,
-    /// Facts landed, one per matching row: a mid filed under several
-    /// import-origin rows lands several facts, so this can exceed the
+    /// A mid filed under several import-origin rows lands several facts, so this can exceed the
     /// seed count.
     pub resolved: u64,
     /// Unresolved mids — seeds that matched no row.
@@ -44,14 +38,11 @@ pub struct SeedDoc {
     pub unknown_mids: Vec<String>,
 }
 
-/// Validate the vocabulary, resolve every mid to the app's internal
-/// (negative, import-allocated) message ids — every import-origin row
-/// carrying the mid, duplicates included; non-import rows never
-/// resolve, so a colliding other-origin row cannot pin eval ground
-/// truth — and land one fact per resolved message in a single
-/// transaction. Unknown mids are counted and reported; only a total
-/// failure (nothing resolved, an invalid class, an inactive store, or
-/// a write error) is an error.
+/// Validate the vocabulary, resolve every mid to the app's internal (negative) message ids —
+/// every import-origin row carrying the mid, duplicates included; non-import rows never resolve,
+/// so a colliding other-origin row cannot pin eval ground truth — and land one fact per resolved
+/// message in a single transaction. Unknown mids are counted and reported; only a total failure
+/// is an error.
 pub fn seed_sender_facts(
     store: &Store,
     seeds: &[SenderClassSeed],
@@ -227,9 +218,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Seeds land AFTER the pipeline drain in the harness flow, so the
-    /// canonical newest-wins view must prefer them over extraction
-    /// output for the same key.
+    /// Seeds land AFTER the pipeline drain in the harness flow, so the canonical newest-wins
+    /// view must prefer them over extraction output.
     #[test]
     fn seed_after_extraction_wins_the_effective_view() {
         let (store, dir) = seeded_store("seed-precedence");
@@ -337,9 +327,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A mixed store must never pin eval ground truth onto real mail:
-    /// a non-import row sharing the mid does not resolve, and the
-    /// fact lands on the import row only.
+    /// A mixed store must never pin eval ground truth onto real mail: a non-import row sharing
+    /// the mid does not resolve.
     #[test]
     fn seeds_resolve_only_import_origin_rows() {
         let (store, dir) = seeded_store("seed-origin-guard");

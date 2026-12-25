@@ -1,9 +1,7 @@
-//! End-to-end tests for `anymatter_eval score`: the real eval binary as
-//! a subprocess scoring a hand-built minimal manifest_eval.db against a
-//! fixture run record. The record's labels mirror what the oracle
-//! derives from the same manifest, so the happy path exercises the
-//! fingerprint gate, the oracle self-test, the paired `--compare`
-//! bootstrap, and byte-stable report output.
+//! End-to-end tests for `anymatter_eval score`: the real eval binary as a subprocess scoring a
+//! hand-built minimal manifest_eval.db against a fixture run record. The record's labels mirror
+//! what the oracle derives from the same manifest, so the happy path exercises the fingerprint
+//! gate, the oracle self-test, the paired `--compare` bootstrap, and byte-stable report output.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -27,9 +25,8 @@ fn scratch_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// Mirrors the manifest row each label joins against: the fixture's
-/// entity_aliases carry no addresses, so every row reads
-/// sender_is_person = false, exactly what truth's projection derives.
+/// The fixture's entity_aliases carry no addresses, so every row reads sender_is_person = false,
+/// exactly what truth's projection derives.
 fn rfc_of(email_id: &str, from_addr: &str, is_mailing_list: bool, date_utc: &str) -> String {
     anymatter_eval::expected::expected_rfc_message_id_bare(
         email_id,
@@ -178,11 +175,9 @@ fn write_manifest(path: &Path) {
     }
 }
 
-/// A run record whose single ok repeat is scoreable: messages join on
-/// the manifest's recomputed bare RFC ids, conversations align with the
-/// truth threads (t1 together, t2 alone), one salutation fact carries a
-/// pinned alias mention, and both queries are answered in the oracle's
-/// exact strict formats.
+/// A run record whose single ok repeat is scoreable: messages join on the manifest's recomputed
+/// bare RFC ids, conversations align with the truth threads, one salutation fact carries a
+/// pinned alias mention, and both queries are answered in the oracle's exact strict formats.
 fn fixture_record(manifest: &Path, world_hash: &str) -> serde_json::Value {
     serde_json::json!({
         "schema_version": 1,
@@ -298,9 +293,8 @@ fn assert_success(output: &Output) {
     );
 }
 
-/// The command prints `report: <out path>` after the card; that line
-/// names the intentionally different --out target, so determinism is
-/// asserted over everything else on stdout.
+/// That line names the intentionally different --out target, so determinism is asserted over
+/// everything else on stdout.
 fn stdout_minus_report_path(stdout: &[u8]) -> String {
     String::from_utf8_lossy(stdout)
         .lines()
@@ -421,10 +415,8 @@ fn oracle_self_test_failure_fails_the_command() {
     let manifest = dir.join("manifest_eval.db");
     write_manifest(&manifest);
     {
-        // p1 keeps its gold mention rows but loses every declared
-        // alias: the manifest still loads, yet the truth-in oracle
-        // mints mentions from aliases only — it cannot reproduce
-        // p1's pairs, recall collapses, and the self-test fires.
+        // The manifest still loads, yet the truth-in oracle mints mentions from aliases only —
+        // it cannot reproduce p1's pairs, recall collapses, and the self-test fires.
         let conn = Connection::open(&manifest).unwrap();
         conn.execute("DELETE FROM entity_aliases WHERE entity_id = 'p1'", [])
             .unwrap();

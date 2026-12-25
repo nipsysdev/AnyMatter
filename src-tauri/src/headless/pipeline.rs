@@ -1,25 +1,10 @@
-//! Extraction + filing drains for the headless CLI: a background std
-//! thread looping the layer-1 `extraction_tick` over the store until
-//! idle, then looping the `filing_tick` until idle, then one layer-0
-//! pass — so a corpus smaller than the tick cadence still lands its
-//! deterministic facts. Both LLMs are injected as boxed closures so
-//! tests drain with fakes; the CLI injects the non-streaming
-//! complete_with_messages network adapters ([`network_llm`],
-//! [`network_filing_llm`]).
-//!
-//! Both ticks have per-claim streak logic (3 retryables on one
-//! message/conversation trip a transport terminal); the runner adds a
-//! coarser guard per phase so a dead endpoint cannot walk the whole
-//! archive stamping transport terminals: [`TRANSPORT_STREAK_LIMIT`]
-//! consecutive transport-failure outcomes (Retryable or
-//! TransportTerminal) stop the drain with a fixed error code.
-//!
-//! PRIVACY: logs stay counts-and-codes-only. The pipeline status
-//! payload may additionally name the completed work — the last
-//! completed email's sender and subject with its facts, the matter
-//! last filed into with the subjects it received — and carry the
-//! run-long fact and filing counters, surfaced only when a local
-//! driver pulls pipeline_status.
+//! Headless drains: background thread looping extraction_tick until idle, then filing_tick until
+//! idle, then one layer-0 pass (small corpora still land deterministic facts). LLMs injected as
+//! closures (tests use fakes; CLI wires network adapters).
+//! Per-claim streak logic plus a coarser TRANSPORT_STREAK_LIMIT per phase so a dead endpoint
+//! cannot stamp the whole archive terminal.
+//! PRIVACY: logs stay counts-and-codes; pipeline_status may name the last completed
+//! sender/subject and matter subjects — only when a local driver pulls it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -50,30 +35,21 @@ use crate::store::filing::tick::{
 use crate::store::kb::matters::matter_name;
 use crate::store::{now_unix_ms, Store};
 
-/// Consecutive transport-failure outcomes (Retryable or
-/// TransportTerminal) before a drain phase stops with the fixed
-/// endpoint-unavailable error. Shared with the GUI filing backfill
-/// loop, which applies the same budget.
+/// Consecutive transport-failure outcomes before a drain phase stops with the fixed
+/// endpoint-unavailable error; shared with the GUI filing backfill loop.
 pub(crate) const TRANSPORT_STREAK_LIMIT: u32 = 10;
-/// How long a skipped tick waits while a cross-process ask holds the
-/// front-door ask lock; the drain otherwise runs back-to-back, so
-/// this pause is what keeps the skip from hot-looping.
+/// How long a skipped tick waits while a cross-process ask holds the front-door ask lock — the
+/// pause that keeps the skip from hot-looping.
 const ASK_PRIORITY_SKIP_PAUSE: Duration = Duration::from_millis(200);
-/// How long the filing drain rests when a tick idles but claimable
-/// work remains — a deferred conversation (extraction still
-/// undecided) settles as extraction terminalizes, and the drain must
+/// How long the filing drain rests when a tick idles but claimable work remains — the drain must
 /// not declare itself done while its own counts show pending.
 const FILING_DEFER_PAUSE: Duration = Duration::from_millis(500);
 /// How long a graceful stop waits for an in-flight tick before
 /// detaching the worker.
 const JOIN_GRACE: Duration = Duration::from_secs(5);
-/// How often a phase's progress line may print — one line per
-/// interval also bounds what a downstream 64KiB stderr ring buffer
-/// must absorb.
+/// One line per interval also bounds what a downstream 64KiB stderr ring buffer must absorb.
 const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
-/// How often the filing drain may repeat the stall heartbeat while
-/// a tick idles with claimable work left — a wedge becomes visible
-/// within one interval instead of staying silent.
+/// A wedge becomes visible within one interval instead of staying silent.
 const FILING_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 /// Completed items before an ETA is shown: the rate over the first
 /// few items is noise, and a wrong ETA is worse than none.
@@ -101,10 +77,8 @@ pub struct PipelineFilingState {
     pub failed: u64,
 }
 
-/// Embeddings drain counts. `skipped_no_model` records a graceful
-/// no-op (no staged e5 model) so the eval harness can SEE that the
-/// semantic layer did not run — a silent skip is the failure mode
-/// this field exists to prevent.
+/// `skipped_no_model` records a graceful no-op so the eval harness can SEE that the semantic
+/// layer did not run — a silent skip is the failure mode this field exists to prevent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineEmbeddingsState {
@@ -143,29 +117,24 @@ impl PipelinePhase {
     }
 }
 
-/// Progress of the current drain phase: per-run done against the
-/// live denominator, the whole-phase-average rate over active time
-/// (ask-priority pause windows excluded), wall-clock elapsed
-/// (pauses included), and an ETA once past warm-up.
+/// Per-run done against the live denominator, the whole-phase-average rate over active time
+/// (pause windows excluded), wall-clock elapsed (pauses included), and an ETA once past warm-up.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineProgress {
     pub done: u64,
     pub total: u64,
     pub rate_per_sec: f64,
-    /// Additive: wall-clock milliseconds since the current phase
-    /// began, ask-priority pause windows included — only the rate
-    /// uses active time. JSON from builds before the field decodes
-    /// with 0.
+    /// Wall-clock milliseconds since the phase began, pauses included — only the rate uses
+    /// active time; JSON from builds before the field decodes with 0.
     #[serde(default)]
     pub elapsed_ms: u64,
     /// Null until [`ETA_WARMUP_DONE`] items completed this phase.
     pub eta_ms: Option<u64>,
 }
 
-/// The last email whose extraction completed, as the status payload
-/// names it. Present only while both fields are known; replaced each
-/// time the next email's facts are written.
+/// Present only while both fields are known; replaced each time the next email's facts are
+/// written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PipelineLastEmail {
     pub sender: String,
@@ -210,36 +179,27 @@ pub struct PipelineState {
     /// JSON from builds before the batch decodes with null.
     #[serde(default)]
     pub phase: Option<PipelinePhase>,
-    /// Additive (progress batch): the current phase's progress, with
-    /// denominators read lazily at line/snapshot time — never per
-    /// tick. Null when no phase is active.
+    /// Denominators read lazily at line/snapshot time — never per tick; null when no phase is
+    /// active.
     #[serde(default)]
     pub progress: Option<PipelineProgress>,
-    /// Additive (live facts): the last email whose extraction
-    /// completed, replaced at each write completion. JSON from builds
-    /// before the stage decodes with null.
+    /// The last email whose extraction completed, replaced at each write completion.
     #[serde(default)]
     pub last_email: Option<PipelineLastEmail>,
-    /// Additive (live facts): the last completed email's facts, in
-    /// write order, replaced wholesale at each write completion and
-    /// capped at [`EMAIL_FACTS_CAP`]. JSON from builds before the
-    /// stage decodes with an empty list.
+    /// The last completed email's facts, replaced wholesale at each write completion, capped at
+    /// [`EMAIL_FACTS_CAP`].
     #[serde(default)]
     pub email_facts: Vec<PipelineFact>,
     /// Additive (live facts): total facts written so far this run,
     /// saturating. JSON from builds before the stage decodes with 0.
     #[serde(default)]
     pub facts_total: u64,
-    /// Additive (live facts): the matter name resolved from the last
-    /// Filed outcome whose matter still resolves, replaced per
-    /// filing. JSON from builds before the stage decodes with null.
+    /// The matter name resolved from the last Filed outcome whose matter still resolves,
+    /// replaced per filing.
     #[serde(default)]
     pub last_matter: Option<String>,
-    /// Additive (live facts): the subjects filed into the last
-    /// matter, in filing order, cleared when the next filing lands in
-    /// a different matter (identity by matter id, not by name),
-    /// capped at [`MATTER_EMAILS_CAP`]. JSON from builds before the
-    /// stage decodes with an empty list.
+    /// The subjects filed into the last matter, cleared when the next filing lands in a
+    /// different matter (identity by matter id, not by name), capped at [`MATTER_EMAILS_CAP`].
     #[serde(default)]
     pub matter_emails: Vec<String>,
     /// Additive (live facts): total messages filed so far this run,
@@ -255,9 +215,8 @@ enum PhaseRemaining {
     /// Claimable body-ready messages; done is the drain's per-run
     /// settled counter.
     ExtractionClaimable,
-    /// Filing bookkeeping in message units (one tick settles a whole
-    /// conversation): done is the decided-rows delta over the
-    /// phase-start baseline, remaining the live claimable set.
+    /// Done is the decided-rows delta over the phase-start baseline, remaining the live
+    /// claimable set.
     Filing { baseline_decided: u64 },
     /// Embedding bookkeeping: done is the processed delta over the
     /// phase-start baseline, remaining the live claimable rows.
@@ -267,10 +226,8 @@ enum PhaseRemaining {
     },
 }
 
-/// The phase currently draining, shared between the worker (which
-/// advances it) and snapshots (which read it lazily). Ask-priority
-/// pause windows are subtracted from the clock: [`PhaseRun::
-/// active_elapsed`] is the only time the rate ever divides by.
+/// Ask-priority pause windows are subtracted from the clock: [`PhaseRun::active_elapsed`] is the
+/// only time the rate ever divides by.
 #[derive(Clone)]
 struct PhaseRun {
     phase: PipelinePhase,
@@ -308,9 +265,8 @@ impl PhaseRun {
         self.started.elapsed()
     }
 
-    /// Wall time minus pause windows. While a window is open it keeps
-    /// contributing nothing, so rate and ETA hold their pre-pause
-    /// values instead of decaying while an ask runs.
+    /// While a pause window is open it keeps contributing nothing, so rate and ETA hold their
+    /// pre-pause values instead of decaying while an ask runs.
     fn active_elapsed(&self) -> Duration {
         let mut active = self.started.elapsed().saturating_sub(self.excluded);
         if let Some(pause_started) = self.pause_started {
@@ -329,8 +285,7 @@ impl PhaseRun {
         ))
     }
 
-    /// (done, remaining) right now; a failed count read is None so
-    /// callers report no progress rather than a fabricated
+    /// A failed count read is None so callers report no progress rather than a fabricated
     /// denominator.
     fn counts(&self, store: &Store) -> Option<(u64, u64)> {
         match &self.remaining {
@@ -357,13 +312,10 @@ impl PhaseRun {
     }
 }
 
-/// Whole-phase average over ACTIVE time — wall time minus ask
-/// priority pause windows: rate = done ÷ active, ETA = remaining ÷
-/// rate once past warm-up. During a pause rate and ETA hold (the
-/// remaining work did not change); after resume there is no pause
-/// scar — the denominator counts only working time. Deliberately not
-/// a trailing window: a windowed rate would balloon on resume.
-/// Elapsed is wall time, pauses included.
+/// Whole-phase average over ACTIVE time: rate = done ÷ active, ETA = remaining ÷ rate once past
+/// warm-up. During a pause rate and ETA hold; after resume there is no pause scar. Deliberately
+/// not a trailing window — a windowed rate would balloon on resume. Elapsed is wall time, pauses
+/// included.
 fn build_progress(done: u64, remaining: u64, active: Duration, wall: Duration) -> PipelineProgress {
     let secs = active.as_secs_f64();
     let rate = if secs > 0.0 { done as f64 / secs } else { 0.0 };
@@ -378,10 +330,8 @@ fn build_progress(done: u64, remaining: u64, active: Duration, wall: Duration) -
     }
 }
 
-/// Human "~time left" rendering: seconds up to two digits, whole
-/// minutes below an hour, hours with leftover minutes below a day,
-/// days with leftover hours above (`~90sec left`, `~4min left`,
-/// `~1hr 5min left`, `~2day left`, `~1day 3hr left`).
+/// Human "~time left" rendering: seconds, minutes, hours, days with leftovers (`~90sec left`,
+/// `~4min left`, `~1hr 5min left`, `~2day left`).
 fn human_duration_left(ms: u64) -> String {
     let secs = (ms + 500) / 1000;
     if secs < 100 {
@@ -409,11 +359,9 @@ fn human_duration_left(ms: u64) -> String {
     }
 }
 
-/// Rate rendering, kept in step with the eval client's own progress
-/// lines (the mirror lives in anymatter_eval/src/client/runner.rs —
-/// edit both together): per-minute below one item per second (a slow
-/// drain must not render as "0.2/sec"), one-decimal per-second at 1.0
-/// and above. Whole minutes from ten per minute up, one decimal below.
+/// Rate rendering, kept in step with the eval client's mirror in
+/// anymatter_eval/src/client/runner.rs — edit both together: per-minute below one item per
+/// second, one-decimal per-second at 1.0 and above.
 fn rate_text(rate: f64) -> String {
     if rate <= 0.0 {
         return "0.0/sec".to_string();
@@ -429,10 +377,8 @@ fn rate_text(rate: f64) -> String {
     format!("{rate:.1}/sec")
 }
 
-/// Elapsed clock digits, floor-to-second: `0:04` and `0:59` under a
-/// minute (seconds zero-padded), `4:05` and `59:59` under an hour,
-/// `1:04:05` above. Mirrored in anymatter_eval/src/client/runner.rs
-/// — edit both together.
+/// Elapsed clock digits, floor-to-second; mirrored in anymatter_eval/src/client/runner.rs — edit
+/// both together.
 fn clock_elapsed(ms: u64) -> String {
     let secs = ms / 1000;
     if secs < 60 {
@@ -467,12 +413,9 @@ fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
     }
 }
 
-/// The exact stderr line for one filing-stall heartbeat: the
-/// phase-wide pending count, elapsed clock digits, and the
-/// just-deferred conversation's internal id (the count covers the
-/// whole phase; the id names only the conversation this tick
-/// deferred) — never message-derived text. Pure so tests can assert
-/// the text without capturing stderr.
+/// The exact stderr line for one filing-stall heartbeat: the phase-wide pending count and the
+/// just-deferred conversation's internal id — never message-derived text; pure so tests can
+/// assert the text.
 fn stall_line_text(pending_total: u64, idle_for: Duration, conversation: i64) -> String {
     format!(
         "[anymatter:cli] pipeline filing stalled: pending_total={pending_total} idle={} conversation={conversation}",
@@ -480,13 +423,9 @@ fn stall_line_text(pending_total: u64, idle_for: Duration, conversation: i64) ->
     )
 }
 
-/// Per-phase stderr progress lines plus the shared run state
-/// snapshots read: at most one line per [`PROGRESS_LINE_INTERVAL`],
-/// counts first, then rate, elapsed, and warm-up-gated ETA. Nothing
-/// prints while idle.
-/// Where a progress line goes: stderr in production, an injected
-/// collector in tests. Called with the phase_run lock held; must
-/// not re-enter the reporter or snapshot().
+/// At most one line per [`PROGRESS_LINE_INTERVAL`]: counts, rate, elapsed, warm-up-gated ETA;
+/// nothing prints while idle. Called with the phase_run lock held; must not re-enter the
+/// reporter or snapshot().
 type LineSink = Box<dyn FnMut(&str) + Send>;
 
 struct PhaseReporter {
@@ -537,17 +476,14 @@ impl PhaseReporter {
         self.record(store, 0);
     }
 
-    /// Leave the phase: snapshots stop reporting progress. Runs at
-    /// every phase boundary — post-extraction before filing begins,
-    /// post-filing before embeddings resolution, post-embeddings
-    /// before the layer-0 pass — and on every drain exit path.
+    /// Snapshots stop reporting progress; runs at every phase boundary and on every drain exit
+    /// path.
     fn end(&mut self) {
         *self.run.lock().unwrap() = None;
     }
 
-    /// A drain loop is sleep-waiting on ask priority: open a pause
-    /// window so the phase's rate and ETA hold steady instead of
-    /// decaying with the wall clock.
+    /// Open a pause window so the phase's rate and ETA hold steady instead of decaying with the
+    /// wall clock.
     fn paused(&mut self) {
         if let Some(run) = self.run.lock().unwrap().as_mut() {
             run.paused();
@@ -591,9 +527,8 @@ impl PhaseReporter {
         true
     }
 
-    /// A filing tick idled with claimable work left: maybe print the
-    /// stall heartbeat naming the wedged conversation. The throttle
-    /// is its own clock, separate from the progress lines.
+    /// Maybe print the stall heartbeat naming the wedged conversation; the throttle is its own
+    /// clock, separate from the progress lines.
     fn stalled(&mut self, pending: u64, idle_for: Duration, conversation: i64) {
         let now = Instant::now();
         if self
@@ -607,9 +542,8 @@ impl PhaseReporter {
     }
 }
 
-/// How the drain obtains its embedder: tests inject one (the fake);
-/// the CLI resolves from the env contract inside the worker thread,
-/// so nothing model-shaped crosses a thread boundary.
+/// Tests inject one (the fake); the CLI resolves from the env contract inside the worker thread
+/// — nothing model-shaped crosses a thread boundary.
 pub(crate) enum EmbedderPlan {
     /// Test seam only — the lib itself never injects.
     #[allow(dead_code)]
@@ -636,12 +570,10 @@ impl PipelineRunner {
         }
     }
 
-    /// Start a drain run. Counts reset per run; a still-live worker
-    /// from a previous run rejects the call. All three LLMs and the
-    /// embedder are injected so tests drain with fakes. `ask_door`
-    /// wires the cross-process ask lock: Some(door) makes each tick
-    /// pause while any ask holds the door's lock, None runs
-    /// lock-free (tests; external endpoints).
+    /// Start a drain run; counts reset per run, a still-live worker rejects the call. All three
+    /// LLMs and the embedder are injected so tests drain with fakes. `ask_door` wires the
+    /// cross-process ask lock: Some(door) makes each tick pause while any ask holds the lock,
+    /// None runs lock-free.
     pub(crate) fn start(
         &self,
         model_id: Option<String>,
@@ -651,10 +583,8 @@ impl PipelineRunner {
         embedder: EmbedderPlan,
         ask_door: Option<FrontDoor>,
     ) -> Result<(), &'static str> {
-        // Shutdown holds this lock for up to JOIN_GRACE; a start racing
-        // EOF teardown waits out the grace and then dies with the
-        // process — the client has already closed stdin, so no response
-        // is owed.
+        // A start racing EOF teardown waits out the grace and then dies with the process — the
+        // client has already closed stdin, so no response is owed.
         let mut worker = self.worker.lock().unwrap();
         if worker.as_ref().is_some_and(|handle| !handle.is_finished()) {
             return Err("pipeline already running");
@@ -677,15 +607,11 @@ impl PipelineRunner {
         Ok(())
     }
 
-    /// Start a drain run against the real model endpoint: builds the
-    /// non-streaming complete_with_messages network LLMs (extraction +
-    /// typed facts + filing) and resolves the embedder from the env
-    /// contract, then defers to [`start`]. This is the CLI-facing
-    /// entry point.
+    /// The CLI-facing entry point: builds the non-streaming network LLMs and resolves the
+    /// embedder from the env contract, then defers to [`start`].
     pub fn start_network(&self, base_url: &str, model: &str) -> Result<(), &'static str> {
-        // The ask lock only coordinates consumers of a shared sidecar;
-        // an external endpoint is someone else's server and runs
-        // lock-free.
+        // The ask lock only coordinates consumers of a shared sidecar; an external endpoint is
+        // someone else's server and runs lock-free.
         let ask_door =
             (!matches!(runtime_config(), Runtime::External { .. })).then(FrontDoor::from_env);
         self.start(
@@ -698,9 +624,8 @@ impl PipelineRunner {
         )
     }
 
-    /// Signal stop, then join with [`JOIN_GRACE`]. On timeout the
-    /// worker is deliberately left detached — the CLI is exiting, and
-    /// process teardown kills it.
+    /// On timeout the worker is deliberately left detached — the CLI is exiting, and process
+    /// teardown kills it.
     pub fn stop_and_join(&self) {
         self.stop_and_join_within(JOIN_GRACE);
     }
@@ -716,18 +641,15 @@ impl PipelineRunner {
             let _ = joined.send(());
         });
         if waiter.recv_timeout(grace).is_err() {
-            // SAFETY: the detached worker dies with the process at CLI
-            // exit; the store's transactions keep its in-flight tick
-            // atomic, so detachment cannot corrupt state.
+            // SAFETY: the detached worker dies with the process at CLI exit; the store's
+            // transactions keep its in-flight tick atomic, so detachment cannot corrupt state.
             eprintln!("[anymatter:cli] pipeline join timed out");
         }
     }
 
     pub fn snapshot(&self) -> PipelineState {
         let mut state = self.state.lock().unwrap().clone();
-        // Denominators are read lazily here (never per tick) so the
-        // doc reports the phase's live progress at snapshot time; a
-        // failed read reports progress null, not a 0-total object.
+        // A failed read reports progress null, not a 0-total object.
         if state.running {
             let run = self.phase_run.lock().unwrap().clone();
             if let Some(run) = run {
@@ -739,15 +661,12 @@ impl PipelineRunner {
     }
 }
 
-/// The drain's tick listener: mirrors the completed work into the
-/// shared state as it happens. The claim is buffered so the write
-/// completion can name the email it belongs to — the header only ever
-/// names a completed email, never the one still in flight — and each
-/// write replaces the lens: that email's identity and its facts,
-/// wholesale. A claim missing its sender or subject replaces the
-/// buffer with nothing, so a write can never stamp the previous
-/// email's identity beside another email's facts; a blank string is
-/// as good as missing.
+/// The drain's tick listener: mirrors the completed work into the shared state as it happens.
+/// The claim is buffered so the write completion can name the email it belongs to — the header
+/// only ever names a completed email, never the one still in flight — and each write replaces
+/// the lens wholesale.
+/// A claim missing its sender or subject replaces the buffer with nothing, so a write can never
+/// stamp the previous email's identity beside another email's facts.
 struct LiveFacts<'a> {
     state: &'a Mutex<PipelineState>,
     claimed: Option<PipelineLastEmail>,
@@ -789,13 +708,10 @@ impl TickEvents for LiveFacts<'_> {
     }
 }
 
-/// The drain loop: extraction until idle, then filing until idle,
-/// then the embeddings drain, then the layer-0 pass. Divergences
-/// from the GUI loops: no in-process yield guard (GUI asks cannot
-/// preempt the drain), no inter-tick pacing except the pause while a
-/// cross-process ask holds the front-door ask lock, a fresh
-/// transport-streak budget per phase, and the combined idle flag
-/// landing only after every post-filing phase completed.
+/// The drain loop: extraction until idle, then filing until idle, then the embeddings drain,
+/// then the layer-0 pass. Divergences from the GUI loops: no in-process yield guard, no
+/// inter-tick pacing except the ask-priority pause, a fresh transport-streak budget per phase,
+/// and the combined idle flag landing only after every post-filing phase completed.
 #[allow(clippy::too_many_arguments)]
 fn drain(
     store: Arc<Store>,
@@ -849,10 +765,8 @@ fn drain(
                 continue;
             }
             report.resumed();
-            // SAFETY: a panic anywhere in one tick must not kill this
-            // thread — nothing was committed, so the next tick re-claims
-            // the same message (same containment contract as the app's
-            // extraction loop).
+            // SAFETY: a panicked tick committed nothing; the next tick re-claims the same
+            // message — the containment contract.
             let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 extraction_tick(
                     &store,
@@ -910,11 +824,8 @@ fn drain(
                 report.settled(&store);
             }
         }
-        // Extraction is over on every loop exit (idle, stop): a
-        // snapshot in the handoff window before filing begins must
-        // not report a stale extracting phase while running stays
-        // true. The last-completed lens stays standing — the reading
-        // surfaces phase-gate what they show.
+        // A snapshot in the handoff window before filing begins must not report a stale
+        // extracting phase while running stays true; the last-completed lens stays standing.
         report.end();
         let filing_ok = drain_filing(
             &store,
@@ -927,16 +838,12 @@ fn drain(
             &mut report,
             FILING_DEFER_BUDGET,
         );
-        // Filing's phase work is over on every exit (idle, stop,
-        // streak, error): the typed sweep and embeddings drain are
-        // neither extraction nor filing work. The last-filed lens
-        // stays standing for the same phase-gate reason.
+        // Filing's phase work is over on every exit; the typed sweep and embeddings drain are
+        // neither extraction nor filing work.
         if filing_ok && !stop.load(Ordering::Acquire) {
-            // The typed-facts sweep runs after filing so the entity
-            // book already resolves senders: the claim predicate
-            // requires a booked sender. It must also complete before
-            // idle_done — that flip is what tells polling clients
-            // the store is settled.
+            // The typed-facts sweep runs after filing so the entity book already resolves
+            // senders (the claim predicate requires a booked sender); it must also complete
+            // before idle_done — that flip tells polling clients the store is settled.
             if !drain_typed_facts(
                 &store,
                 &state,
@@ -967,11 +874,9 @@ fn ask_priority_blocks(ask_door: Option<&FrontDoor>) -> bool {
     }
 }
 
-/// The typed-facts sweep: one message per tick until idle, under the
-/// extraction phase's guards (cross-process ask lock, busy claim,
-/// per-tick panic containment) and its own transport-streak budget.
-/// Returns false when the drain must stop (streak tripped, store
-/// error, panic) — state carries the fixed error code.
+/// The typed-facts sweep: one message per tick until idle, under the extraction phase's guards
+/// and its own transport-streak budget. Returns false when the drain must stop — state carries
+/// the fixed error code.
 fn drain_typed_facts(
     store: &Store,
     state: &Arc<Mutex<PipelineState>>,
@@ -982,11 +887,8 @@ fn drain_typed_facts(
 ) -> bool {
     let mut telemetry = TypedFactsTelemetry::default();
     let mut transport_streak = 0u32;
-    // The typed claim predicate needs senders in the entity book,
-    // which in a single CLI session is never built otherwise (the
-    // KB projection rebuilds on mail rebuild and at store-open heal,
-    // both before the corpus import). Reproject once — idempotent,
-    // no model cost — so the sweep sees the mail it is about to read.
+    // The typed claim predicate needs senders in the entity book, which in a single CLI session
+    // is never built otherwise; reproject once — idempotent, no model cost.
     let _ = store.with_conn(|conn| {
         crate::store::kb::rebuild_kb(conn, now_unix_ms()).inspect_err(|_| {
             eprintln!("[anymatter:cli] typed facts kb reproject failed");
@@ -1015,9 +917,7 @@ fn drain_typed_facts(
             thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
             continue;
         }
-        // SAFETY: same per-tick containment contract — a panicked tick
-        // committed nothing and the next tick re-claims the same
-        // message.
+        // SAFETY: same per-tick containment contract — a panicked tick committed nothing.
         let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             typed_facts_tick(
                 store,
@@ -1071,9 +971,8 @@ fn drain_typed_facts(
             }
         }
     }
-    // Counts only — safe under the PII rule. A drain that claimed
-    // nothing prints no telemetry line; the transport-trip line above
-    // stays unconditional.
+    // Counts only — safe under the PII rule; a drain that claimed nothing prints no telemetry
+    // line.
     if telemetry != TypedFactsTelemetry::default() {
         eprintln!(
             "[anymatter:cli] typed facts telemetry ({})",
@@ -1083,12 +982,9 @@ fn drain_typed_facts(
     true
 }
 
-/// Phase two: the filing drain. Filing prefers settled bodies, so it
-/// runs after extraction reaches idle; its own idle hands off to the
-/// embeddings drain and the layer-0 pass, and only then lands the
-/// combined idle flag. `defer_budget` injects the tick's defer budget
-/// — the production path passes [`FILING_DEFER_BUDGET`], tests shrink
-/// it.
+/// Phase two, the filing drain: filing prefers settled bodies, so it runs after extraction
+/// reaches idle; its own idle hands off to the embeddings drain and the layer-0 pass, and only
+/// then lands the combined idle flag. `defer_budget` injects the tick's defer budget.
 #[allow(clippy::too_many_arguments)]
 fn drain_filing(
     store: &Store,
@@ -1117,9 +1013,8 @@ fn drain_filing(
     // Filing rows written at or after this instant are this run's
     // filings; older rows belong to earlier runs over the same store.
     let run_started_ms = now_unix_ms();
-    // When the wedge clock started: the first deferred tick with
-    // claimable work left, cleared by any tick that decides or
-    // progresses.
+    // The wedge clock: the first deferred tick with claimable work left, cleared by any tick
+    // that decides or progresses.
     let mut idle_since: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         if ask_priority_blocks(ask_door) {
@@ -1149,9 +1044,7 @@ fn drain_filing(
             continue;
         }
         report.resumed();
-        // SAFETY: same per-tick containment contract — a panicked tick
-        // committed nothing and the next tick re-claims the same
-        // conversation.
+        // SAFETY: same per-tick containment contract.
         let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             filing_tick_with_budget(
                 store,
@@ -1200,21 +1093,16 @@ fn drain_filing(
             | FilingOutcome::TagsOnly { .. }
             | FilingOutcome::TerminalLength
             | FilingOutcome::TerminalParse
-            // A defer-budget stamp is decisive: the stamped members
-            // left the claimable set, so it counts as progress —
-            // never toward a transport abort.
+            // A defer-budget stamp is decisive: the stamped members left the claimable set, so
+            // it counts as progress — never toward a transport abort.
             | FilingOutcome::DeferTerminal => transport_streak = 0,
             FilingOutcome::TransportTerminal | FilingOutcome::Retryable => transport_streak += 1,
             FilingOutcome::Idle { deferred } => {
-                // Idle covers "nothing claimable" AND "claimable but
-                // deferred": the drain is done only when no claimable
-                // work remains. A deferred conversation sleeps here
-                // and is re-claimed once extraction settles it.
+                // Idle covers "nothing claimable" AND "claimable but deferred": a deferred
+                // conversation sleeps here and is re-claimed once extraction settles it.
                 if let Some(counts) = filing_counts(store) {
                     if counts.pending > 0 {
-                        // The wedged conversation names itself in the
-                        // throttled heartbeat; the clock keeps running
-                        // through ask pauses by design.
+                        // The clock keeps running through ask pauses by design.
                         if let Some(conversation) = deferred {
                             let since = idle_since.get_or_insert_with(Instant::now);
                             report.stalled(counts.pending, since.elapsed(), conversation);
@@ -1229,19 +1117,16 @@ fn drain_filing(
                     "[anymatter:cli] filing drained (filed={} tags_only={} pending={} failed={})",
                     filing.filed, filing.tags_only, filing.pending, filing.failed
                 );
-                // Filing's phase work is over: embeddings resolution
-                // (which may load a model) and the layer-0 pass run
-                // phase-less until the embeddings phase begins.
+                // Embeddings resolution and the layer-0 pass run phase-less until the embeddings
+                // phase begins.
                 report.end();
                 let embeddings_ok = drain_embeddings(store, state, stop, embedder, report);
                 if !embeddings_ok {
                     return false;
                 }
                 run_layer0_at_drain_end(store);
-                // The typed sweep in the caller runs before the
-                // pipeline may report idle: a client that polls
-                // running=false here would snapshot labels and tear
-                // down while the sweep is still storing facts.
+                // A client that polls running=false here would snapshot labels and tear down
+                // while the sweep is still storing facts.
                 refresh_filing_counts(store, state);
                 return true;
             }
@@ -1272,17 +1157,11 @@ fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
     }
 }
 
-/// Phase three: the embeddings drain. Pure CPU, no LLM endpoint —
-/// sweeps embedding ticks to quiescence after filing idles. No
-/// ask-priority branch here: the embedder never touches the
-/// front-door lock, so there is no pause window to mark. No staged
-/// model (env contract) records skipped_no_model and still counts as
-/// success; failed embeds write nothing and stay claimable, so Idle
-/// only ends the phase once the claimable set is actually drained,
-/// and a persistently failing embedder (or a dims mismatch the
-/// embedder cannot produce) stops the drain with a fixed code instead
-/// of walking it forever. Returns false when the drain must not
-/// report idle (stop requested or a fatal error already recorded).
+/// Phase three, the embeddings drain: pure CPU, no LLM endpoint; no ask-priority branch (the
+/// embedder never touches the front-door lock). No staged model records skipped_no_model and
+/// still counts as success; failed embeds write nothing and stay claimable, so Idle only ends
+/// the phase once the claimable set is drained; a persistently failing embedder or dims mismatch
+/// stops the drain with a fixed code.
 fn drain_embeddings(
     store: &Store,
     state: &Arc<Mutex<PipelineState>>,
@@ -1324,9 +1203,8 @@ fn drain_embeddings(
         }));
         match tick {
             Ok(Ok(EmbeddingTick::Idle)) => {
-                // A rotation tick idles with claimable work still
-                // waiting above the cursor (failed rows retry later);
-                // only a drained claimable set ends the phase.
+                // A rotation tick idles with claimable work still waiting above the cursor; only
+                // a drained claimable set ends the phase.
                 let drained = embedding_state_counts(store, &model_hash)
                     .map(|counts| counts.claimable == 0)
                     .unwrap_or(true);
@@ -1361,9 +1239,8 @@ fn drain_embeddings(
             }
         }
     }
-    // The embeddings phase ended (drained or stopped): the final
-    // bookkeeping, the layer-0 pass, and the idle landing run
-    // phase-less while running stays true.
+    // The final bookkeeping, the layer-0 pass, and the idle landing run phase-less while running
+    // stays true.
     report.end();
     let embedded = embedding_state_counts(store, &model_hash)
         .map(|counts| counts.embedded)
@@ -1396,12 +1273,9 @@ fn push_matter_email(state: &mut PipelineState, subject: String) {
     state.matter_emails.drain(..overflow);
 }
 
-/// One Filed outcome's lens update. The lens is one MATTER wide —
-/// its identity is the Filed outcome's matter id and the name is
-/// display only, so two matters that share a title still swap the
-/// list. A filing whose matter name fails to resolve still counts its
-/// rows but never contributes subjects: they would land beside the
-/// previous matter's list.
+/// One Filed outcome's lens update. The lens is one MATTER wide — its identity is the matter id,
+/// the name display only, so two matters that share a title still swap the list. A filing whose
+/// matter name fails to resolve still counts its rows but never contributes subjects.
 fn apply_filed_outcome(
     state: &mut PipelineState,
     lens_matter: &mut Option<i64>,
@@ -1427,14 +1301,10 @@ fn apply_filed_outcome(
     }
 }
 
-/// The subjects — and filed-row count, this run's rows only — of the
-/// conversation a Filed tick just landed in the matter: exactly this
-/// conversation's members whose filing row reads filed for exactly
-/// this matter at or after `run_started_ms`. Subject order follows
-/// the message ids the claim collected, the conversation's read
-/// order. The conversation key mirrors the filing claim's own key,
-/// so singleton (unthreaded) messages match their synthetic negative
-/// id.
+/// The subjects — and filed-row count, this run's rows only — of the conversation a Filed tick
+/// just landed: exactly this conversation's members whose filing row reads filed for exactly
+/// this matter at or after `run_started_ms`, in the claim's read order; the key mirrors the
+/// filing claim's own, so singleton messages match their synthetic negative id.
 fn filed_conversation(
     conn: &rusqlite::Connection,
     matter_id: i64,
@@ -1475,10 +1345,9 @@ fn finish(state: &Arc<Mutex<PipelineState>>, error: Option<&str>) {
     g.running = false;
 }
 
-/// The drain's single combined idle is the deterministic layer-0
-/// moment: a corpus smaller than the tick cadence would otherwise
-/// never see a pass. Count-only log; failures collapse to a fixed
-/// code.
+/// The drain's single combined idle is the deterministic layer-0 moment: a corpus smaller than
+/// the tick cadence would otherwise never see a pass. Count-only log; failures collapse to a
+/// fixed code.
 fn run_layer0_at_drain_end(store: &Store) {
     // SAFETY: layer0 is idempotent, so a panic here only skips the
     // final pass — the same per-tick containment contract.
@@ -1494,9 +1363,8 @@ fn run_layer0_at_drain_end(store: &Store) {
     }
 }
 
-/// The real LLM adapters over `call_extraction_llm` /
-/// `call_filing_llm`, with the extraction agent's timeouts. Owned
-/// agent + endpoint so each box is Send + 'static.
+/// The real LLM adapters, with the extraction agent's timeouts; owned agent + endpoint so each
+/// box is Send + 'static.
 pub(crate) fn network_llm(base_url: String, model: String) -> Box<PipelineLlm> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
@@ -1547,10 +1415,8 @@ mod tests {
         })
     }
 
-    /// The drain reprojections the entity book at sweep start, so
-    /// every crafted-store sender resolves and the typed sweep claims
-    /// each message. Tests that don't drive typed facts answer with
-    /// an empty candidate list — the model finding nothing to type.
+    /// The drain reprojections the entity book at sweep start, so every crafted-store sender
+    /// resolves; tests that don't drive typed facts answer with an empty candidate list.
     fn typed_idle_fake() -> Box<PipelineLlm> {
         Box::new(|_, _: Option<&str>| -> Result<LlmOk, LlmCallError> { Ok(llm_ok("[]")) })
     }
@@ -1600,12 +1466,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The sweep only sees senders the entity book has, and nothing
-    /// in a single CLI session builds that book (the KB projection
-    /// rebuilds on mail rebuild and store-open heal, both outside the
-    /// drain). The drain therefore reprojections once before its
-    /// first claim — a deadline candidate against a book-less store
-    /// still lands its typed fact.
+    /// Nothing in a single CLI session builds the entity book the typed claim predicate needs;
+    /// the drain reprojections once before its first claim — a deadline candidate against a
+    /// book-less store still lands its typed fact.
     #[test]
     fn drain_typedsweep_reprojects_the_entity_book_and_lands_facts() {
         let (store, dir) = crafted_arc("pipeline-typed-book");
@@ -1648,10 +1511,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The pipeline may not report idle (running=false) while the
-    /// typed sweep is still working: a polling client snapshots
-    /// labels and tears down at that flip, so the sweep's facts would
-    /// never be visible to it.
+    /// A polling client snapshots labels and tears down at the running=false flip, so the
+    /// sweep's facts would never be visible to it.
     #[test]
     fn pipeline_stays_running_through_the_typed_sweep() {
         use std::sync::mpsc;
@@ -1696,10 +1557,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The lens is write-completion shaped: while the model call
-    /// runs, no header stands (the claim alone changes nothing), and
-    /// once the write commits the header names that email with its
-    /// facts beside it — and both survive the run's end.
+    /// The lens is write-completion shaped: while the model call runs no header stands, and once
+    /// the write commits the header names that email with its facts beside it.
     #[test]
     fn write_completion_names_the_email_and_swaps_the_facts() {
         use std::sync::mpsc;
@@ -1759,9 +1618,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Each write replaces the lens wholesale: after two emails, the
-    /// facts beside the header are the last email's rows only, and
-    /// the run-long counter has counted both.
+    /// Each write replaces the lens wholesale; the run-long counter has counted both emails.
     #[test]
     fn email_facts_hold_only_the_last_completed_email() {
         let (store, dir) = crafted_arc("pipeline-email-facts");
@@ -1780,9 +1637,8 @@ mod tests {
             .unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        // Which message claims first is the cursor's business; the
-        // lens must hold exactly one email's rows — one shared
-        // subject, the two message_meta rows.
+        // The lens must hold exactly one email's rows — one shared subject, the two message_meta
+        // rows.
         let subjects = state
             .email_facts
             .iter()
@@ -1794,9 +1650,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The lens keeps exactly the newest EMAIL_FACTS_CAP facts, in
-    /// write order, when one email's write overruns the cap — and the
-    /// run-long counter still counts every fact.
+    /// The lens keeps exactly the newest EMAIL_FACTS_CAP facts, in write order; the run-long
+    /// counter still counts every fact.
     #[test]
     fn email_facts_cap_at_sixteen() {
         let state = Mutex::new(PipelineState::default());
@@ -1868,10 +1723,9 @@ mod tests {
         }]
     }
 
-    /// The identity buffer holds the CURRENT claim, never the last
-    /// completion's: a claim whose sender or subject is missing
-    /// replaces the buffer with nothing, so the next write can never
-    /// stamp the previous email's header beside this email's facts.
+    /// The identity buffer holds the CURRENT claim, never the last completion's: a claim missing
+    /// sender or subject clears the buffer, so the next write can never stamp the previous
+    /// header beside this email's facts.
     #[test]
     fn a_claim_without_identity_never_carries_the_previous_email_over() {
         let state = Mutex::new(PipelineState::default());
@@ -1910,9 +1764,7 @@ mod tests {
         assert_eq!(g.facts_total, 2, "the run-long counter still counts");
     }
 
-    /// A Filed outcome names the matter and lists the subjects it
-    /// just received. The next filing into a DIFFERENT matter clears
-    /// the subject list — the lens is one matter wide.
+    /// A filing into a DIFFERENT matter clears the subject list — the lens is one matter wide.
     #[test]
     fn filing_names_the_matter_and_its_emails() {
         use std::sync::atomic::AtomicUsize;
@@ -1968,11 +1820,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Filings into the SAME matter accumulate their subjects in
-    /// filing order: the first conversation is pre-filed into a
-    /// matter, and later conversations with shared content reach the
-    /// same matter as an FTS candidate, so two lens events land on
-    /// one matter id.
+    /// Filings into the SAME matter accumulate their subjects in filing order: two lens events
+    /// land on one matter id.
     #[test]
     fn filings_into_one_matter_accumulate_their_subjects() {
         let (store, dir) = crafted_arc("pipeline-matter-accumulate");
@@ -1988,9 +1837,8 @@ mod tests {
                     0,
                     crate::store::kb::matters::KbSource::Model,
                 )?;
-                // The first conversation is already filed into the
-                // matter; the drain's conversations reach it through
-                // the FTS candidates their shared content produces.
+                // The drain's conversations reach the matter through the FTS candidates their
+                // shared content produces.
                 conn.execute(
                     "INSERT INTO message_filings
                          (message_id, state, filing_version, matter_id, updated_ms)
@@ -2028,11 +1876,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The matter lens is one MATTER wide, not one name wide: two
-    /// created matters that happen to share a title are distinct
-    /// matters, and the second filing swaps the lens — the first
-    /// matter's subjects never linger under the second's identical
-    /// name.
+    /// The matter lens is one MATTER wide, not one name wide: two created matters sharing a
+    /// title are distinct, and the second filing swaps the lens.
     #[test]
     fn same_name_different_id_matters_swap_their_email_lists() {
         let (store, dir) = crafted_arc("pipeline-matter-twin-names");
@@ -2066,9 +1911,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A filing whose matter name fails to resolve counts its rows
-    /// but contributes no subjects — they would land beside the
-    /// previous matter's list.
+    /// A filing whose matter name fails to resolve counts its rows but contributes no subjects.
     #[test]
     fn an_unresolved_matter_name_counts_rows_but_never_pushes_subjects() {
         let mut state = PipelineState {
@@ -2094,9 +1937,7 @@ mod tests {
         assert_eq!(lens_matter, Some(7), "an unresolved name swaps nothing");
     }
 
-    /// The filed-conversation lens reads this run's rows only: a row
-    /// an earlier run filed into the same matter and conversation
-    /// (older updated_ms) stays out of the count and the subjects.
+    /// The filed-conversation lens reads this run's rows only.
     #[test]
     fn filed_conversation_counts_only_this_runs_rows() {
         let (store, dir) = crafted_arc("pipeline-filed-conversation-run-scope");
@@ -2172,13 +2013,10 @@ mod tests {
         }
     }
 
-    /// A cross-process ask holding the front-door ask lock pauses the
-    /// drain's model work AND its clock: no LLM call runs while the
-    /// guard lives, and the phase's rate — sampled with one row
-    /// settled before the hold and again two skip-intervals into it —
-    /// repeats its pre-pause value instead of decaying with the wall
-    /// clock. After release the resumed rate counts only working
-    /// time, then the drain idles.
+    /// A cross-process ask holding the front-door ask lock pauses the drain's model work AND its
+    /// clock: no LLM call runs while the guard lives, and the phase's rate repeats its pre-pause
+    /// value instead of decaying with the wall clock; after release the resumed rate counts only
+    /// working time.
     #[test]
     fn drain_pauses_while_a_cross_process_ask_holds_the_lock() {
         use crate::mlx::priority::AskPriorityGuard;
@@ -2197,9 +2035,8 @@ mod tests {
         let (c1_release_tx, c1_release_rx) = std::sync::mpsc::channel::<()>();
         let (c3_started_tx, c3_started_rx) = std::sync::mpsc::channel::<()>();
         let (c3_release_tx, c3_release_rx) = std::sync::mpsc::channel::<()>();
-        // Call 1 settles its row only after the test holds the lock;
-        // call 2 burns one second of measurable active time; call 3
-        // parks mid-tick so done=2 is sampleable on a live clock.
+        // Call 1 settles after the test holds the lock; call 2 burns one second of measurable
+        // active time; call 3 parks mid-tick so done=2 is sampleable on a live clock.
         let order = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls = Arc::new(Mutex::new(0u32));
         let counting = Arc::clone(&calls);
@@ -2246,9 +2083,8 @@ mod tests {
         );
         assert_eq!(during.done, 1, "no row settles during the hold");
         assert_eq!(during.total, 3);
-        // Two skip intervals of wall clock would drop a one-row rate
-        // by two thirds; the open pause window freezes active time, so
-        // the sampled rate (and the warm-up-suppressed ETA) repeat.
+        // The open pause window freezes active time, so the sampled rate (and the
+        // warm-up-suppressed ETA) repeat.
         assert!(
             during.rate_per_sec > before.rate_per_sec * 0.8,
             "rate must not decay through the pause: {} -> {}",
@@ -2270,15 +2106,11 @@ mod tests {
         let parked = poll_progress(&runner, PipelinePhase::Extracting, 2)
             .progress
             .expect("post-resume progress");
-        // The mid-tick row stays in the live denominator until its
-        // decision commits (claim_one writes nothing at claim time —
-        // if claims ever become exclusive, the row leaves the
-        // denominator and this pin must flip), so the total still
-        // carries it.
+        // The mid-tick row stays in the live denominator until its decision commits (claim_one
+        // writes nothing at claim time — if claims ever become exclusive, the row leaves the
+        // denominator and this pin must flip).
         assert_eq!(parked.total, 3, "row three is mid-tick");
-        // Done doubled over a second of fresh active time, so the
-        // rate sits below the pre-pause single-row pace; a clock that
-        // never resumed would freeze at exactly double it.
+        // A clock that never resumed would freeze at exactly double the pre-pause pace.
         assert!(
             parked.rate_per_sec < before.rate_per_sec,
             "resumed rate must count working time: {} vs {}",
@@ -2294,10 +2126,8 @@ mod tests {
         std::fs::remove_dir_all(&door_dir).unwrap();
     }
 
-    /// The filing loop carries the same ask-priority pause wiring:
-    /// with one conversation decided before the hold, a cross-process
-    /// ask freezes the filing phase's rate for the duration and no
-    /// filing call runs; release resumes the phase to a normal idle.
+    /// The filing loop carries the same ask-priority pause wiring: a cross-process ask freezes
+    /// the filing phase's rate for the duration and no filing call runs.
     #[test]
     fn filing_drain_pauses_while_a_cross_process_ask_holds_the_lock() {
         use crate::mlx::priority::AskPriorityGuard;
@@ -2383,8 +2213,7 @@ mod tests {
         let parked = poll_progress(&runner, PipelinePhase::Filing, 2)
             .progress
             .expect("post-resume progress");
-        // The claim writes nothing that removes the conversation from
-        // the pending set — if that ever changes, the row leaves the
+        // If the claim ever removes the conversation from the pending set, the row leaves the
         // denominator and this pin must flip.
         assert_eq!(parked.total, 3, "conversation three is mid-tick");
         assert!(
@@ -2402,9 +2231,8 @@ mod tests {
         std::fs::remove_dir_all(&door_dir).unwrap();
     }
 
-    /// The filing phase drains after extraction idles: every ready
-    /// message lands a filed bookkeeping row, pending reaches zero,
-    /// and the combined drain still finishes idle.
+    /// Every ready message lands a filed bookkeeping row, pending reaches zero, and the combined
+    /// drain still finishes idle.
     #[test]
     fn drain_files_all_conversations_after_extraction_idle() {
         let (store, dir) = crafted_arc("pipeline-filing");
@@ -2423,9 +2251,8 @@ mod tests {
             .unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        // ready_row leaves conversation_id NULL, so each message is
-        // its own singleton conversation: two filing calls, two filed
-        // rows, nothing pending or failed.
+        // Each message is its own singleton conversation: two filing calls, two filed rows,
+        // nothing pending.
         assert_eq!(state.filing.filed, 2);
         assert_eq!(state.filing.pending, 0);
         assert_eq!(state.filing.failed, 0);
@@ -2433,10 +2260,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Drain ordering: no filing call happens before the extraction
-    /// drain reaches idle — both fakes append to one shared recorder
-    /// and the sequence must be all extraction labels, then all
-    /// filing labels.
+    /// Drain ordering: no filing call happens before the extraction drain reaches idle — one
+    /// shared recorder, all extraction labels then all filing labels.
     #[test]
     fn filing_drain_starts_only_after_extraction_idle() {
         let (store, dir) = crafted_arc("pipeline-order");
@@ -2550,10 +2375,8 @@ mod tests {
         assert_eq!(state.filings_total, 0);
     }
 
-    /// The renamed lens is a replacement, not an alias: a payload from
-    /// the old dual-tail shape decodes with the new defaults and its
-    /// current_email/facts_tail/matters_tail/current_matter keys drop
-    /// silently — correct for the pre-merge window only.
+    /// The renamed lens is a replacement, not an alias: an old dual-tail payload decodes with
+    /// the new defaults and its old keys drop silently — correct for the pre-merge window only.
     #[test]
     fn dual_tail_shape_json_drops_the_old_keys_for_new_defaults() {
         let old = serde_json::json!({
@@ -2667,9 +2490,8 @@ mod tests {
         );
     }
 
-    /// Warm-up suppression: no ETA before ETA_WARMUP_DONE items — a
-    /// wrong number is worse than no number. Elapsed is honest from
-    /// the first item; only the line withholds it.
+    /// No ETA before ETA_WARMUP_DONE items — a wrong number is worse than no number; elapsed is
+    /// honest from the first item.
     #[test]
     fn eta_stays_hidden_until_warmup_then_appears() {
         let warm = build_progress(4, 96, Duration::from_secs(4), Duration::from_secs(4));
@@ -2681,13 +2503,9 @@ mod tests {
         assert_eq!(warm.eta_ms, Some(95_000));
     }
 
-    /// Rate and ETA divide by active time, not wall time. An
-    /// ask-priority pause window leaves the clock: sampled during
-    /// the pause, rate and ETA equal their pre-pause values (the
-    /// remaining work did not change); after resume, the rate
-    /// reflects only new work — no diluted denominator, no scar.
-    /// Elapsed deliberately counts the wall clock straight through
-    /// the pause.
+    /// Rate and ETA divide by active time, not wall time. During a pause they equal their
+    /// pre-pause values; after resume the rate reflects only new work — no diluted denominator,
+    /// no scar. Elapsed deliberately counts the wall clock straight through the pause.
     #[test]
     fn rate_and_eta_hold_steady_through_pause_windows() {
         let mut run = PhaseRun {
@@ -2707,9 +2525,8 @@ mod tests {
         );
         assert!((before.eta_ms.unwrap() as f64 - 90_000.0).abs() < 200.0);
 
-        // Ten wall seconds pass inside a still-open pause: active
-        // time is unchanged, so a mid-pause snapshot repeats the
-        // pre-pause rate and ETA instead of decaying toward zero.
+        // Active time is unchanged inside an open pause, so a mid-pause snapshot repeats the
+        // pre-pause rate and ETA.
         run.started = Instant::now() - Duration::from_secs(20);
         run.pause_started = Some(Instant::now() - Duration::from_secs(10));
         let during = build_progress(10, 90, run.active_elapsed(), Duration::from_secs(20));
@@ -2723,16 +2540,14 @@ mod tests {
             during.elapsed_ms, 20_000,
             "elapsed counts wall time through the pause"
         );
-        // The same wall clock WITHOUT pause accounting would halve
-        // the rate and double the ETA — the decay this guards
-        // against.
+        // The same wall clock WITHOUT pause accounting would halve the rate and double the ETA —
+        // the decay this guards against.
         let wall_only = build_progress(10, 90, Duration::from_secs(20), Duration::from_secs(20));
         assert_eq!(wall_only.rate_per_sec, 0.5);
         assert_eq!(wall_only.eta_ms, Some(180_000));
 
-        // Resume folds the window into `excluded`; ten more settle in
-        // ten more active seconds (thirty wall): rate back at ~1/s —
-        // an unpaused run's numbers, with no pause term.
+        // Resume folds the window into `excluded`; the rate returns to an unpaused run's
+        // numbers.
         run.resumed();
         assert!(run.excluded >= Duration::from_secs(10));
         run.started = Instant::now() - Duration::from_secs(30);
@@ -2838,11 +2653,9 @@ mod tests {
         );
     }
 
-    /// A failed denominator read degrades honestly: counts() returns
-    /// None, so a due line emits nothing and snapshot() keeps the
-    /// phase while progress reports null — the pipeline_status tool
-    /// description's promise. A fabricated zero denominator fails
-    /// here.
+    /// A failed denominator read degrades honestly: a due line emits nothing and snapshot()
+    /// keeps the phase while progress reports null — the pipeline_status tool description's
+    /// promise; a fabricated zero denominator fails here.
     #[test]
     fn failed_denominator_read_skips_the_line_and_nulls_progress() {
         let (store, dir) = crafted_arc("pipeline-counts-failure");
@@ -2906,11 +2719,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Spawns the filing drain over a one-message store whose
-    /// extraction stays undecided: every tick defers, pending stays
-    /// 1, and the drain wedges until stopped — the filing model must
-    /// never be reached. Returns the stop flag, the collected sink
-    /// lines, and the worker handle.
+    /// Every tick defers, pending stays 1, and the drain wedges until stopped — the filing model
+    /// must never be reached. Returns the stop flag, the collected sink lines, and the worker
+    /// handle.
     fn spawn_stalling_drain(
         store: &Arc<Store>,
         door: Option<FrontDoor>,
@@ -2953,10 +2764,8 @@ mod tests {
         (stop, lines, worker)
     }
 
-    /// A conversation whose extraction stays undecidable wedges the
-    /// drain on Idle-with-pending ticks: the heartbeat names the
-    /// wedged conversation on the first such tick, and the throttle
-    /// hides the per-tick repeats behind the interval.
+    /// The heartbeat names the wedged conversation on the first idle-with-pending tick; the
+    /// throttle hides the per-tick repeats.
     #[test]
     fn filing_wedge_heartbeat_names_the_conversation_and_throttles() {
         let (store, dir) = crafted_arc("pipeline-filing-stall-wedge");
@@ -2994,9 +2803,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// While a cross-process ask holds the lock the drain sits in
-    /// the ask-pause branch — no tick runs and the heartbeat stays
-    /// silent; releasing the ask lets the wedge tick and speak.
+    /// While a cross-process ask holds the lock no tick runs and the heartbeat stays silent;
+    /// releasing lets the wedge tick and speak.
     #[test]
     fn ask_pause_holds_the_filing_stall_heartbeat() {
         use crate::mlx::priority::AskPriorityGuard;
@@ -3037,10 +2845,8 @@ mod tests {
         std::fs::remove_dir_all(&door_dir).unwrap();
     }
 
-    /// While another background call holds the busy lock the drain
-    /// takes the busy-claim skip branch — no tick runs and the
-    /// heartbeat stays silent; releasing the claim lets the wedge
-    /// tick and speak.
+    /// While another background call holds the busy lock the drain takes the busy-claim skip
+    /// branch; releasing the claim lets the wedge tick and speak.
     #[test]
     fn busy_claim_skip_holds_the_filing_stall_heartbeat() {
         let (store, dir) = crafted_arc("pipeline-filing-stall-busy");
@@ -3138,12 +2944,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// End to end over the drain: a budgeted defer wedge (decided
-    /// extraction, FTS search broken) with a tiny injected budget
-    /// ages to the `DeferTerminal` stamp — the heartbeat fired while
-    /// it wedged and stays silent after the stamp, the drain exits
-    /// idle with nothing pending, and the transport streak never
-    /// tripped. The stamp is progress, not a transport failure.
+    /// A budgeted defer wedge with a tiny injected budget ages to the `DeferTerminal` stamp —
+    /// the heartbeat fired while it wedged and stays silent after; the drain exits idle with
+    /// nothing pending, and the transport streak never tripped: the stamp is progress, not a
+    /// transport failure.
     #[test]
     fn defer_budget_stamps_the_wedge_and_the_drain_exits_idle() {
         let (store, dir) = crafted_arc("pipeline-defer-budget-e2e");
@@ -3223,9 +3027,7 @@ mod tests {
             .iter()
             .filter(|line| line.contains("pipeline filing stalled"))
             .collect();
-        // One line suffices: the stamp drops pending to zero, so the
-        // drain leaves idle-with-pending and no further heartbeat can
-        // fire.
+        // The stamp drops pending to zero, so no further heartbeat can fire.
         assert_eq!(
             stalls.len(),
             1,
@@ -3249,9 +3051,8 @@ mod tests {
         );
     }
 
-    /// The heartbeat's throttle is its own clock: inside the
-    /// interval it is silent, a zero interval is always due, and the
-    /// line carries the pending count and the conversation id.
+    /// Inside the interval it is silent, a zero interval is always due, and the line carries the
+    /// pending count and the conversation id.
     #[test]
     fn stall_heartbeat_throttles_to_one_per_interval() {
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -3298,11 +3099,9 @@ mod tests {
         assert_eq!(PipelinePhase::Embedding.as_str(), "embedding");
     }
 
-    /// The doc's progress mirrors the drain: while extraction runs,
-    /// phase/progress report per-run done against the live claimable
-    /// denominator; once the drain lands idle, both go null. Phases
-    /// only ever move forward — a stale phase surviving into its
-    /// successor's window would regress the observed sequence.
+    /// While extraction runs, phase/progress report per-run done against the live denominator;
+    /// once the drain lands idle, both go null. Phases only ever move forward — a stale phase
+    /// surviving into its successor's window would regress the observed sequence.
     #[test]
     fn snapshot_reports_phase_and_progress_while_draining_then_nulls_at_idle() {
         let (store, dir) = crafted_arc("pipeline-progress-snapshot");
@@ -3333,9 +3132,8 @@ mod tests {
             }
             if let (Some(phase), Some(progress)) = (state.phase, state.progress) {
                 if phase == PipelinePhase::Extracting && progress.done >= 1 {
-                    // One row may be mid-tick — its decision committed
-                    // out of the claimable set but the reporter's done
-                    // counter hasn't settled it yet — so the live total
+                    // One row may be mid-tick — its decision committed out of the claimable set
+                    // but the reporter's done counter hasn't settled it yet — so the live total
                     // dips by one between commit and settle.
                     assert!(
                         (11..=12).contains(&progress.total),
@@ -3372,9 +3170,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// After the last drain phase ends, the finishing work (layer-0
-    /// pass, idle landing) runs with running=true and no phase: the
-    /// run ends exactly the way [`drain_embeddings`] leaves it.
+    /// The finishing work runs with running=true and no phase: the run ends exactly the way
+    /// [`drain_embeddings`] leaves it.
     #[test]
     fn snapshot_reports_no_phase_after_the_last_drain_phase_ends() {
         let (store, dir) = crafted_arc("pipeline-phase-null-after-embeddings");
@@ -3404,9 +3201,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The embeddings phase drains after filing idle: with a fake
-    /// embedder injected, every ready message lands current bookkeeping
-    /// and the state carries the cumulative embedded count.
+    /// With a fake embedder injected, every ready message lands current bookkeeping and the
+    /// state carries the cumulative embedded count.
     #[test]
     fn drain_embeds_all_messages_after_filing_idle() {
         let (store, dir) = crafted_arc("pipeline-embed");
@@ -3442,16 +3238,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// No staged embeddings model: the drain still succeeds with
-    /// idle_done, and the state records the skip visibly instead of
-    /// failing silently.
+    /// No staged embeddings model: the drain still succeeds with idle_done, and the state
+    /// records the skip visibly.
     #[test]
     fn drain_without_embeddings_model_skips_and_still_succeeds() {
         use crate::embeddings::ENV_MODEL_DIR;
         let _guard = crate::embeddings::ENV_LOCK.lock().unwrap();
-        // An absolute nonexistent dir is ignored by resolution, so the
-        // env contract resolves to Unavailable regardless of the
-        // ambient shell.
+        // An absolute nonexistent dir is ignored by resolution, so the env contract resolves to
+        // Unavailable regardless of the ambient shell.
         std::env::set_var(ENV_MODEL_DIR, "/nonexistent/anymatter-e5-small");
 
         let (store, dir) = crafted_arc("pipeline-embed-no-model");
@@ -3497,10 +3291,9 @@ mod tests {
         }
     }
 
-    /// A persistently failing embedder stops the embeddings drain
-    /// with the fixed code and no idle_done — and because failures
-    /// write nothing, a second run with a healthy embedder re-claims
-    /// and embeds the same rows.
+    /// A persistently failing embedder stops the embeddings drain with the fixed code and no
+    /// idle_done — and because failures write nothing, a second run with a healthy embedder
+    /// re-claims the same rows.
     #[test]
     fn persistent_embed_failure_stops_the_drain_then_a_rerun_recovers() {
         let (store, dir) = crafted_arc("pipeline-embed-fail");
@@ -3543,9 +3336,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A stored dims stamp the embedder cannot produce stops the
-    /// embeddings drain with the fixed code, no idle_done, and no
-    /// row touched.
+    /// A stored dims stamp the embedder cannot produce stops the drain with the fixed code, no
+    /// idle_done, no row touched.
     #[test]
     fn dims_mismatch_stops_the_drain_without_idle() {
         let (store, dir) = crafted_arc("pipeline-embed-dims");
@@ -3586,9 +3378,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A corpus far below the 150-tick layer-0 cadence still gets its
-    /// deterministic contact facts: the combined drain's single idle
-    /// (after filing) runs one layer-0 pass.
+    /// A corpus far below the layer-0 cadence still gets its deterministic contact facts: the
+    /// combined drain's single idle runs one layer-0 pass.
     #[test]
     fn drain_runs_layer0_at_first_idle() {
         let (store, dir) = crafted_arc("pipeline-layer0");
@@ -3630,9 +3421,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A tick whose LLM call outlives the join grace must not stall
-    /// teardown: stop_and_join returns within the budget and the
-    /// worker is left detached.
+    /// A tick whose LLM call outlives the join grace must not stall teardown: stop_and_join
+    /// returns within the budget and the worker is left detached.
     #[test]
     fn stop_and_join_returns_within_the_grace_despite_a_hung_tick() {
         let (store, dir) = crafted_arc("pipeline-join-timeout");
@@ -3721,17 +3511,14 @@ mod tests {
             Some("pipeline endpoint unavailable")
         );
         assert!(!state.idle_done);
-        // Each message burns two retryables before its transport
-        // terminal; the streak trips at ten, one retryable into the
-        // fourth message.
+        // The streak trips at ten, one retryable into the fourth message.
         assert_eq!(state.retryable, 7);
         assert_eq!(state.terminal_failed, 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The filing phase keeps the runner's coarse dead-endpoint guard:
-    /// a filing transport that never succeeds stops the drain with the
-    /// fixed code instead of walking every conversation to terminal.
+    /// A filing transport that never succeeds stops the drain with the fixed code instead of
+    /// walking every conversation to terminal.
     #[test]
     fn dead_filing_endpoint_stops_at_the_transport_streak_limit() {
         let (store, dir) = crafted_arc("pipeline-filing-dead");
