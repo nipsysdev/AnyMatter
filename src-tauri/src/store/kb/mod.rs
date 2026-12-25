@@ -1,6 +1,6 @@
 //! The KB projection engine: `entities`, `persons`,
 //! `shared_mailboxes`, their aliases, and `person_sightings`,
-//! recomputed from scratch from the mirror, contact-name facts, and
+//! recomputed from scratch from the message store, contact-name facts, and
 //! the authored correction ledger (`entity_events`) in one
 //! caller-timed transaction. No model runs here — the seed is
 //! existence by query, and the ledger is replayed as pure row moves.
@@ -170,7 +170,7 @@ fn rebuild_kb_in_txn(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
 
 #[cfg(test)]
 pub(crate) mod testkit {
-    //! Shared fixtures for the kb module tree's tests: crafted mirror
+    //! Shared fixtures for the kb module tree's tests: crafted message
     //! rows, ledger events, and deterministic table dumps.
 
     use rusqlite::types::Value as SqlValue;
@@ -411,7 +411,7 @@ mod tests {
     use crate::store::Store;
     use rusqlite::{params, Connection};
 
-    /// A mixed fixture: crafted mirror rows (no rfc ids — the Apple
+    /// A mixed fixture: crafted rows without rfc ids (the legacy
     /// shape), contact facts, a user word, a shared sender, a sent
     /// message for the own address, one merge event, and an import
     /// with rfc ids and band conversations.
@@ -1069,7 +1069,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// An empty projection over a non-empty mirror is unprojected,
+    /// An empty projection over non-empty mail is unprojected,
     /// not authored emptiness: open heals it by rebuilding.
     #[test]
     fn empty_projection_with_mail_heals_on_open() {
@@ -1194,7 +1194,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Imported rows project like mirror rows: rfc provenance on the
+    /// Imported rows project like any other rows: rfc provenance on the
     /// alias, negative message ids in sightings, and band
     /// conversation ids passing through untouched.
     #[test]
@@ -2165,7 +2165,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A pre-populated mirror projects on the first open: no stale
+    /// Pre-existing mail projects on the first open: no stale
     /// gap between mail landing and the projection catching up.
     #[test]
     fn preexisting_mail_projects_on_first_open() {

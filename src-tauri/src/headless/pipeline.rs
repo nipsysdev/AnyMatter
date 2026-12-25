@@ -10,7 +10,7 @@
 //! Both ticks have per-claim streak logic (3 retryables on one
 //! message/conversation trip a transport terminal); the runner adds a
 //! coarser guard per phase so a dead endpoint cannot walk the whole
-//! mirror stamping transport terminals: [`TRANSPORT_STREAK_LIMIT`]
+//! archive stamping transport terminals: [`TRANSPORT_STREAK_LIMIT`]
 //! consecutive transport-failure outcomes (Retryable or
 //! TransportTerminal) stop the drain with a fixed error code.
 //!

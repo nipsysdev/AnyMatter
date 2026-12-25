@@ -14,8 +14,8 @@
 //!   classifies.
 //! - date: newest conversation (by newest message date) first.
 //! - id: conversation id ascending breaks date ties. Import-band
-//!   conversations (ids >= 2^62) are numerically far above mirrored
-//!   ids, so mirrored conversations — unthreaded singletons (ids
+//!   conversations (ids >= 2^62) are numerically far above legacy
+//!   ids, so legacy conversations — unthreaded singletons (ids
 //!   <= 0) included — win ties; deterministic and accepted.
 //!
 //! On top of the static order sits one interleave: picks repeat the
@@ -296,7 +296,7 @@ mod tests {
         ];
         let mut state = SchedulerState::default();
         let picked = drain(&mut cards, ANCHOR, &mut state);
-        // Mirrored ids (including the negative unthreaded band) sort
+        // Legacy ids (including the negative unthreaded band) sort
         // below the import band, so they win ties.
         assert_eq!(picked, vec![-9, 7, import_base + 1, import_base + 2]);
     }

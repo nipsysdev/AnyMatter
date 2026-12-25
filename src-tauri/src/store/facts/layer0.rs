@@ -1,7 +1,7 @@
 //! Layer 0 deterministic miners: free, high-precision contact-name and
-//! own-identity facts from mirrored metadata and cleaned bodies — no
+//! own-identity facts from message metadata and cleaned bodies — no
 //! model, no network. The miners are pure functions over fetched rows;
-//! one orchestrator reads the mirror and lands everything through
+//! one orchestrator reads the message store and lands everything through
 //! `record_aggregate_facts`, so a re-run is idempotent and other
 //! layers writing the same keys are never clobbered.
 //!

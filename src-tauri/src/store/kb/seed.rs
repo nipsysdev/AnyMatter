@@ -1,5 +1,5 @@
 //! Deterministic seed of the person/shared-mailbox projection:
-//! existence by query over the mirror (no model, no facts), aliases
+//! existence by query over the message store (no model, no facts), aliases
 //! with the strongest available provenance, display names through
 //! the survivorship tiers, and person sightings for every live
 //! message. The laws live in the `super` module docblock.
@@ -88,7 +88,7 @@ fn assigned_ids(tx: &Transaction<'_>) -> rusqlite::Result<HashMap<String, i64>> 
 
 /// Earliest live message per canonical address (date, then rowid): the
 /// alias row's provenance anchor and first-seen date — one ordered
-/// pass over the mirror instead of a query per address.
+/// pass over the message store instead of a query per address.
 fn first_messages(
     tx: &Transaction<'_>,
 ) -> rusqlite::Result<HashMap<String, (Option<String>, i64)>> {
@@ -179,7 +179,7 @@ pub(super) fn contact_fact_tiers(
 /// The header-tier name per canonical address: the variant with the
 /// latest sighting date wins, equal dates break lexicographically to
 /// the greater name. One GROUP BY pass instead of a query per entity,
-/// so the first-open heal stays linear in the mirror.
+/// so the first-open heal stays linear in the message store.
 pub(super) type HeaderNames = HashMap<String, (String, i64)>;
 
 pub(super) fn newest_header_names(tx: &Transaction<'_>) -> rusqlite::Result<HeaderNames> {
@@ -333,7 +333,7 @@ pub(super) fn entity_addresses(
 /// Ids come from the persistent assignment map: an address the map
 /// holds keeps its id forever, an unseen address takes the next free
 /// id and its assignment row lands in the same transaction. All
-/// stamps derive from the mirror (first-seen dates); the pass is
+/// stamps derive from the messages (first-seen dates); the pass is
 /// clock-free.
 pub(super) fn rebuild_persons(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
     let addresses = observed_addresses(tx)?;

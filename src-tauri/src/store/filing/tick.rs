@@ -8,7 +8,7 @@
 //! CLAIM (one transaction, no LLM): load or initialize
 //! `filing_anchor_ms` (once, at the first tick that sees mail = max
 //! COALESCE(date_sent, date_received); never recomputed), scan the
-//! claimable set (every conversation — mirrored, import-band, and
+//! claimable set (every conversation — legacy, import-band, and
 //! unthreaded singletons alike — with ≥1 unfiled body-ready message),
 //! sniff each claimable member's class through `automated::load`
 //! (any human member makes the conversation human), hand the cards to
@@ -43,7 +43,7 @@
 //! conversation id never inherits a stale window as an instant stamp.
 //!
 //! SINGLETON KEY LAW: an unthreaded message (conversation_id NULL or
-//! ≤ 0 — the mirror's shape; imports always carry band ids) is its
+//! ≤ 0 — the legacy shape; imports always carry band ids) is its
 //! own conversation keyed `-ABS(message_id)`, negative so it can
 //! never collide with real or import-band conversation ids; the kb
 //! ledger stores that same key, so replay reproduces the membership.
@@ -100,7 +100,7 @@ const DEFER_SINCE_KEY_PREFIX: &str = "filing_defer_since:";
 /// Consecutive retryable LLM attempts on one conversation before the
 /// tick gives up on it: the streak lands a `transport` terminal
 /// failure for the conversation's claimable messages so a permanently
-/// failing call cannot starve the rest of the mirror.
+/// failing call cannot starve the rest of the mail.
 const FILING_MAX_RETRYABLE: i64 = 3;
 /// Wall-clock budget per conversation for ticks that defer without
 /// deciding: once the conversation's defer window ages past this, its
@@ -123,7 +123,7 @@ const MAX_SUMMARY_TO: usize = 5;
 /// the streak counter climbs; at [`FILING_MAX_RETRYABLE`] consecutive
 /// retryables the streak lands a `transport` terminal failure instead
 /// (`TransportTerminal`), freeing the scheduler for the rest of the
-/// mirror. A defer-budget stamp is decisive the same way and reports
+/// mail. A defer-budget stamp is decisive the same way and reports
 /// `DeferTerminal` — decisive but transport-streak-neutral: consumers
 /// reset their streak on it like any decisive outcome and never
 /// increment toward a transport abort.
@@ -188,7 +188,7 @@ struct StarterRow {
 /// request; `model_id` (the sidecar's loaded model) is stamped on the
 /// observation facts. `yield_flag` mirrors `MlxServer::extraction_yield`:
 /// background filing never competes with a user-facing ask. `Idle`
-/// covers a closed store, a paused tick, a drained mirror, an empty
+/// covers a closed store, a paused tick, a drained store, an empty
 /// claim, and a deferral still inside its budget.
 pub(crate) fn filing_tick(
     store: &Store,
@@ -2080,7 +2080,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The first-sync blocker regression: mirror INSERTs stamp
+    /// The first-sync blocker regression: import INSERTs stamp
     /// 'pending' bodies and the body sync drains them in batches, so a
     /// live filing tick meets conversations whose undecided member's
     /// body is still pending next to a ready sibling. A pending body
@@ -3233,7 +3233,7 @@ mod tests {
     }
 
     /// Both origins plus the unthreaded singleton flow one path:
-    /// mirrored rowids/ids, import-band conversations, and a NULL
+    /// legacy rowids/ids, import-band conversations, and a NULL
     /// conversation filed under its negative singleton key.
     #[test]
     fn both_origins_and_unthreaded_singletons_file_identically() {

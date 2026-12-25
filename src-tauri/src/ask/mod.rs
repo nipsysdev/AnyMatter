@@ -1,6 +1,6 @@
 //! Grounded Q&A over the local mail store: a router LLM call turns
 //! the question into a lookup decision via native function calling,
-//! and Rust executes it against the mirror. Search, counts, and plain
+//! and Rust executes it against the store. Search, counts, and plain
 //! sender-list answers are deterministic typed forms rendered by
 //! code. The model never narrates them. Only tool-less questions
 //! (chit-chat) get model prose. A terms-narrowed sender list adds
@@ -202,7 +202,7 @@ pub enum AskEvent {
     Cancelled,
 }
 
-/// Grounded chat over the mirror. Router failures answer honestly
+/// Grounded chat over the message store. Router failures answer honestly
 /// (unavailability / couldn't-decide messages), never error. Only
 /// readiness and store state fail hard.
 #[tauri::command]
@@ -1786,7 +1786,7 @@ fn form_rows(hits: &[SearchHit], order: HitOrder, directory: &identity::Director
 }
 
 /// Who sent a hit, for display: the directory's fact-extracted name
-/// first, the mirror's stored sender_name second, the bare address
+/// first, the message's stored sender_name second, the bare address
 /// last.
 fn sender_display(hit: &SearchHit, directory: &identity::Directory) -> String {
     if let Some(name) = hit
@@ -3116,7 +3116,7 @@ mod tests {
     }
 
     /// Row sender display prefers the directory's fact-extracted name,
-    /// then the mirror's stored sender_name, then the bare address.
+    /// then the message's stored sender_name, then the bare address.
     #[test]
     fn search_rows_carry_sender_display_with_directory_precedence() {
         let directory = crate::ask::identity::Directory::from_rows(
@@ -3712,7 +3712,7 @@ mod tests {
         assert_eq!(form.outcome, Outcome::Answered);
         assert_eq!(form.rows.len(), 1);
         // The directory has no fact for this address, so the row's
-        // display falls to the mirror's stored sender_name.
+        // display falls to the row's stored sender_name.
         assert_eq!(
             form.rows[0].sender_display.as_deref(),
             Some("Northlight Studio")

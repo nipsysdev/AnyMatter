@@ -11,9 +11,9 @@
 //!
 //! Claiming follows the body-backfill law at a one-message cadence: a
 //! rotating `mail_rowid` cursor (its own `sync_state` keys) walks the
-//! mirror newest-first, an empty claim rotates above the max, and the
+//! mail newest-first, an empty claim rotates above the max, and the
 //! per-message `messages.typed_facts_version` stamp makes a processed
-//! message unclaimable — so already-mirrored mail is swept
+//! message unclaimable — so already-processed mail is swept
 //! incrementally and a version bump needs no wipe. Completion stamps
 //! even with zero candidates; a terminal model failure (parse ladder
 //! exhausted, length truncation) stamps the same way so a poison
@@ -280,7 +280,7 @@ pub(crate) fn typed_facts_tick(
 /// typed pass's own `sync_state` keys: a retryable writes no decision
 /// and the streak climbs; at [`TYPED_MAX_RETRYABLE`] the message
 /// stamps terminal (never re-claims) and the cursor frees the rest of
-/// the mirror.
+/// the mail.
 fn handle_retryable(
     store: &Store,
     message_id: i64,

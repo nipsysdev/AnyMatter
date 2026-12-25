@@ -24,9 +24,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 ///
 /// * mbox-imported rows: `import/parse.rs` scans the full RFC 5322
 ///   bytes at parse and writes every field once at row construction.
-/// * Rows with no sniff row (legacy mirrored rows, pre-v20 stores,
-///   capture failures) fall back to the `messages.sender` localpart
-///   at [`load`] time. Rules 1-5 and the Return-Path arm stay dark
+/// * Rows with no sniff row (rows written before sniff capture
+///   existed, capture failures) fall back to the `messages.sender`
+///   localpart at [`load`] time. Rules 1-5 and the Return-Path arm
+///   stay dark
 ///   for them. That recall gap is accepted: a missed automated mail
 ///   merely gets human scheduling priority.
 #[derive(Debug, Clone, Default)]
@@ -264,9 +265,9 @@ impl SniffHeaders {
 
 /// Load the sniff inputs for one message (stable
 /// `messages.message_id`, never `mail_rowid`). Prefers the
-/// `message_sniff_headers` row. When no row exists (pre-v20 stores,
-/// fileless mirrors, capture failures), falls back to the From
-/// localpart of `messages.sender`. A store error degrades to
+/// `message_sniff_headers` row. When no row exists (rows written
+/// before sniff capture existed, capture failures), falls back to the
+/// From localpart of `messages.sender`. A store error degrades to
 /// all-absent. A scheduling hint never fails a caller.
 pub fn load(conn: &Connection, message_id: i64) -> SniffHeaders {
     let row = conn

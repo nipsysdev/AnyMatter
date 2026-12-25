@@ -87,7 +87,7 @@ fn fetch_events(tx: &Transaction<'_>) -> rusqlite::Result<Vec<Event>> {
     rows.collect()
 }
 
-/// Replay every event in id order. Contact-name facts and mirror
+/// Replay every event in id order. Contact-name facts and message
 /// rows cannot change mid-replay, so the display tiers and header
 /// names load once and serve every recompute; the suppression set
 /// carries the filing law's user unfiles across membership events.
@@ -228,7 +228,7 @@ fn delete_entity_rows(tx: &Transaction<'_>, entity_id: i64) -> rusqlite::Result<
 
 /// Conversations whose live messages mention any of the addresses:
 /// the derived sighting-move set for a split — one pass over the
-/// mirror, tokenizing recipients exactly as sightings do.
+/// message store, tokenizing recipients exactly as sightings do.
 fn conversations_touching(tx: &Transaction<'_>, addresses: &[&str]) -> rusqlite::Result<Vec<i64>> {
     let moved: HashSet<String> = addresses
         .iter()

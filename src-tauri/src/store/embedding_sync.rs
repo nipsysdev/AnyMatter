@@ -212,7 +212,7 @@ pub(crate) fn embedding_state_counts(
 
 /// Embedding-backfill slot decision from cumulative counts, the
 /// body_progress law: remaining claimable work is Running, a drained
-/// mirror is an idempotent Done, an empty mirror stays unsaid (the
+/// store is an idempotent Done, an empty store stays unsaid (the
 /// slot keeps Idle instead of flashing Done 0/0).
 pub(crate) fn embedding_progress(counts: &EmbeddingStateCounts) -> Option<(JobPhase, u64, u64)> {
     let total = counts.total();

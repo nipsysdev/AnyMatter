@@ -4,9 +4,9 @@
 //! time so everything stays deterministic and testable without
 //! Tauri.
 //!
-//! Rows carry no foreign key into the mirror (keyed on the stable
-//! mail message_id, never mail_rowid) so knowledge survives mirror
-//! wipes. Only a full store reset deletes it.
+//! Rows carry no foreign key into the message store (keyed on the
+//! stable mail message_id, never mail_rowid). Only a full store reset
+//! deletes the knowledge.
 //!
 //! PRECEDENCE LAW: user decisions are final. A model write never
 //! supersedes or modifies a row carrying user authority (source='user'

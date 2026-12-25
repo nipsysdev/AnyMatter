@@ -208,7 +208,7 @@ pub(crate) fn no_tool(lang: Lang) -> String {
 }
 
 /// The mailbox scope phrase for counts sentences: the scoped mailbox
-/// when the decision named one, the whole-mirror phrase otherwise.
+/// when the decision named one, the whole-archive phrase otherwise.
 fn mailbox_phrase(lang: Lang, mailbox: Option<&str>) -> &'static str {
     match (lang, mailbox) {
         (Lang::En, Some("sent")) => "in your sent mail",
@@ -730,7 +730,7 @@ mod tests {
             counts_sentence(Lang::Fr, 10, 2, None, None, None, false, Some("inbox")),
             "Vous avez 10 messages correspondants, dont 2 non lus, dans votre boîte de réception."
         );
-        // The "any" label is unscoped and keeps the whole-mirror phrase.
+        // The "any" label is unscoped and keeps the whole-archive phrase.
         assert_eq!(
             counts_sentence(Lang::En, 10, 2, None, None, None, false, Some("any")),
             "10 messages (2 unread) in your indexed mail."

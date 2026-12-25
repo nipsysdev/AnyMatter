@@ -1,4 +1,4 @@
-//! Executor stage of ask: runs a router decision against the mirrored
+//! Executor stage of ask: runs a router decision against the message
 //! store as narrow, parameterized queries — the model fills parameters
 //! of SQL we wrote; it never composes queries itself. Plain functions
 //! on `&Connection` with caller-supplied time (ledger contract).

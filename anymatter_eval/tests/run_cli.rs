@@ -434,7 +434,7 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
     // The drawer's deterministic fake-router outcomes. Q36 carries the
     // canonical who-is shape, so the backstop rescues the count route
-    // into a sender-scoped search and the mirror answers with the
+    // into a sender-scoped search and the store answers with the
     // contact's own mail. Q42's presupposition shape ("Do we know who
     // … is?") is not a who-is form, so it rides the count route like
     // Q37-Q41 — the fake router cannot specialize any of them; the

@@ -1,7 +1,7 @@
 //! Cross-process ask priority over the front door's ask lock: one
 //! exclusive flock marks "an ask's model calls are in flight"; the
 //! extraction loops in ingest and the headless drain poll it and skip
-//! their ticks until it clears. The busy lock is the mirror signal:
+//! their ticks until it clears. The busy lock is the shared signal:
 //! background loops hold it for the duration of one model call, and
 //! asks wait it out (abort-aware) instead of racing the server's
 //! single slot behind an in-flight call.

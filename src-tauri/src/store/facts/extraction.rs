@@ -13,7 +13,7 @@
 //! them.
 //!
 //! Layer 0 (deterministic miners, no model) rides this tick on a slow
-//! cadence. `layer0::run` is a full-mirror scan by design; running it
+//! cadence. `layer0::run` is a full-store scan by design; running it
 //! every [`LAYER0_INTERVAL_TICKS`] invocations keeps that cost rare
 //! while the counter surviving in `sync_state` keeps the cadence
 //! honest across restarts.
@@ -65,7 +65,7 @@ pub(crate) const LAYER0_INTERVAL_TICKS: i64 = 150;
 /// streak counter climbs; at [`EXTRACTION_MAX_RETRYABLE`] consecutive
 /// retryables the streak lands a `transport` terminal failure instead
 /// (`TransportTerminal`), freeing the cursor for the rest of the
-/// mirror.
+/// mail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TickOutcome {
     Extracted,
@@ -129,7 +129,7 @@ fn first_to_address(to_names: Option<&str>, recipients: Option<&str>) -> Option<
 /// One extraction step. The LLM is injected and receives the message
 /// plus layer1's fixed retry notice; `model_id` (the sidecar's loaded
 /// model) is stamped on the extraction bookkeeping. `Idle` covers a
-/// closed store, a drained mirror, and an empty claim after rotation.
+/// closed store, a drained store, and an empty claim after rotation.
 pub(crate) fn extraction_tick<S: TickEvents>(
     store: &Store,
     model_id: Option<&str>,
@@ -590,7 +590,7 @@ fn write_terminal(
 /// source): total is body-ready messages deduplicated on message_id,
 /// processed is decided extractions (any version — state-based
 /// honesty) scoped to those same messages. Running while work remains,
-/// an idempotent Done when equal, None for an empty mirror so the slot
+/// an idempotent Done when equal, None for an empty store so the slot
 /// stays Idle instead of flashing Done 0/0.
 pub(crate) fn extraction_progress(store: &Store) -> Option<(JobPhase, u64, u64)> {
     store.with_conn(progress).and_then(|r| r.ok().flatten())
@@ -1312,7 +1312,7 @@ mod tests {
     #[test]
     fn extraction_progress_math_including_empty() {
         let (store, dir) = crafted("extract-progress");
-        assert_eq!(progress_of(&store), None, "empty mirror stays Idle");
+        assert_eq!(progress_of(&store), None, "empty store stays Idle");
         ready_row(&store, 1, 101, "One.");
         assert_eq!(progress_of(&store), Some((JobPhase::Running, 0, 1)));
         // A decision for a message that is not body-ready never counts

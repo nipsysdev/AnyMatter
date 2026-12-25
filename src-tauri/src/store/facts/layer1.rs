@@ -155,7 +155,7 @@ pub(crate) struct ExtractionInput {
     pub(crate) body_text: String,
     /// Substance signal for the gesture rule — the attachment COUNT
     /// only, never names (PII law: attachment names are
-    /// message-derived). The mirror records no attachment signal
+    /// message-derived). The store records no attachment signal
     /// today, so the claim path passes 0.
     pub(crate) attachment_count: u32,
 }

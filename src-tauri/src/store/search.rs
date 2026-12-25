@@ -1,4 +1,4 @@
-//! bm25-ranked FTS search over the mirrored messages. The same
+//! bm25-ranked FTS search over the stored messages. The same
 //! message can sit in several mailboxes, so hits are deduped by
 //! message id keeping the best (lowest) rank. Ids serialize as JSON
 //! strings — message ids are 63-bit and lose precision as JS numbers.
@@ -25,7 +25,7 @@ pub struct SearchHit {
     /// Head of the cleaned body — the only body text non-MATCH paths
     /// (recency/filters) can carry, since FTS snippets need a match.
     pub body_excerpt: Option<String>,
-    /// The sender's display name as the mirror stored it (the address
+    /// The sender's display name as the store recorded it (the address
     /// book comment). Precedence for what to SHOW is the ask layer's:
     /// directory facts first, this column second, the bare address
     /// last.
@@ -33,7 +33,7 @@ pub struct SearchHit {
 }
 
 /// Shared core of both FTS consumers (store search, ask executor):
-/// the hit columns, the mirror join, and the MATCH term. Column
+/// the hit columns, the join to messages, and the MATCH term. Column
 /// weights live in the table's persistent rank config (subject 10,
 /// sender/sender_name/recipients 6, summary 3, body 1), so the rank
 /// value is the `messages_fts.rank` hidden column. snippet(-1)

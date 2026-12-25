@@ -47,7 +47,7 @@ use rusqlite_migration::{Migrations, M};
 /// prompt_version/model_id enable selective distrust. Any future
 /// re-derivation requires a user-wins source guard first. `facts`
 /// rows with source='model' and `message_extractions` follow the
-/// same law: no FK to the mirror so they survive wipes, per-row
+/// same law: no FK to the message store, per-row
 /// extraction_version enables selective distrust, and re-extraction
 /// supersedes displaced model rows without ever touching user rows.
 /// `message_filings` follows the same law under `filing_version`.
@@ -934,7 +934,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
     // reaches connections opened after it.
     crate::store::vec::ensure_vec0_registered();
     // Pre-create 0600: SQLite's own create honors the process umask,
-    // and a mirror holding message-derived PII must never exist
+    // and a store holding message-derived PII must never exist
     // group- or world-readable, even briefly.
     if !path.exists() {
         drop(std::fs::File::create(path)?);
@@ -1376,7 +1376,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// v7 adds the display-name mirror columns: an upgraded store
+    /// v7 adds the display-name columns: an upgraded store
     /// keeps its rows, which arrive NULL — the rotating reconcile scan
     /// fills them through the ordinary change-guarded update.
     #[test]
@@ -1510,8 +1510,7 @@ mod tests {
     }
 
     /// v10 adds the mailbox origin marker: existing rows default to
-    /// 'apple', so an upgraded store keeps its rows and the mirror
-    /// sweeps treat them exactly as before.
+    /// 'apple', so an upgraded store keeps its rows unchanged.
     #[test]
     fn v9_upgrade_adds_mailboxes_origin_defaulting_apple() {
         let dir = scratch("v9-upgrade-origin");
@@ -1642,7 +1641,7 @@ mod tests {
         rows.collect::<Result<Vec<_>, _>>().unwrap()
     }
 
-    /// Seed a v12 store the way a pre-KB build left it: mirror rows,
+    /// Seed a v12 store the way a pre-KB build left it: message rows,
     /// facts, classifications. Returns the connection at v12.
     fn v12_store_with_rows(tag: &str) -> (Connection, std::path::PathBuf) {
         let dir = scratch(tag);
@@ -2205,7 +2204,7 @@ mod tests {
             )
             .is_ok());
 
-        // The mirror row and the FTS trigger survived the upgrade.
+        // The legacy row and the FTS trigger survived the upgrade.
         let legacy: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '\"pre-domain\"'",
@@ -2393,7 +2392,7 @@ mod tests {
 
     /// v19 adds the filing bookkeeping table. It mirrors
     /// message_extractions, keyed on the stable messages.message_id,
-    /// no FK so decisions survive mirror rebuilds. It arrives empty
+    /// no FK so decisions survive message-table churn. It arrives empty
     /// on upgrade (no data migration), accepts all three states, and
     /// rejects anything else through the CHECK.
     #[test]
@@ -2473,7 +2472,7 @@ mod tests {
                 .is_err());
         }
 
-        // The mirror row survived the upgrade untouched.
+        // The legacy row survived the upgrade untouched.
         let subject: String = conn
             .query_row(
                 "SELECT subject FROM messages WHERE mail_rowid = 10",
@@ -2540,7 +2539,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(fk_count, 0, "no FK — rows survive mirror rebuilds");
+        assert_eq!(fk_count, 0, "no FK — rows survive message-table churn");
 
         conn.execute(
             "INSERT INTO message_sniff_headers
@@ -2567,7 +2566,7 @@ mod tests {
             .unwrap();
         assert_eq!(from_local, "a");
 
-        // The mirror row survived the upgrade untouched.
+        // The legacy row survived the upgrade untouched.
         let subject: String = conn
             .query_row(
                 "SELECT subject FROM messages WHERE mail_rowid = 10",
@@ -2582,7 +2581,7 @@ mod tests {
 
     /// v21 adds the embedding tables: both arrive, the bookkeeping
     /// table has its columns, the vec0 table answers KNN on the same
-    /// connection the migration ran in, and pre-existing mirror rows
+    /// connection the migration ran in, and pre-existing rows
     /// survive.
     #[test]
     fn v20_upgrade_adds_embedding_tables() {
@@ -2634,7 +2633,7 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
 
-        // The mirror row survived the upgrade untouched.
+        // The legacy row survived the upgrade untouched.
         let subject: String = conn
             .query_row(
                 "SELECT subject FROM messages WHERE mail_rowid = 10",

@@ -320,8 +320,8 @@ struct ExistingConversations {
 /// merge pairs. The map points every mid at its split's surviving
 /// (minimum) conversation. The batch joins the conversation that
 /// outlives the merge. Import-origin rows only, and only
-/// conversations inside the reserved band. Apple conversations can
-/// never be joined or merged. One scan of the import-origin rows
+/// conversations inside the reserved band. Legacy conversations are
+/// never joined or merged. One scan of the import-origin rows
 /// beats per-mid lookups; no index serves rfc_message_id. Stored ids
 /// are normalized with the same `normalize_mid` the batch keys use.
 /// A stored angle-bracketed or padded form still joins.

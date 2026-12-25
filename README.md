@@ -11,7 +11,7 @@ cloud, no telemetry. Open-source core, MIT.
 
 Early stage: a windowed macOS app (main + settings windows)
 with local SwiftLM sidecar inference working
-end-to-end — mail mirroring, briefing, grounded ask, and fact extraction all
+end-to-end — mbox import, briefing, grounded ask, and fact extraction all
 run locally. The knowledge-base pipeline and a synthetic eval harness are
 the active build tracks.
 

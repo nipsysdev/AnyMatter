@@ -70,7 +70,7 @@ pub struct MatterCandidate {
 }
 
 /// Load a conversation's snapshot, or `None` when it has no live
-/// messages. Works for every conversation id space: mirrored,
+/// messages. Works for every conversation id space: legacy,
 /// negative unthreaded singletons, and the import band.
 pub fn conversation_snapshot(
     conn: &Connection,
