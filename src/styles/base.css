@@ -1,8 +1,7 @@
 @import "./ui.css";
 
-/* Shared base for every standard-chrome window (main, settings):
-   document reset, system font, color scheme, and the generic view
-   container. */
+/* Shared base for every standard-chrome window (main, settings): document
+   reset, system font, color scheme, and the generic view container. */
 
 html,
 body,

@@ -30,9 +30,8 @@ pub(crate) struct ActiveSource {
     pub label: String,
 }
 
-/// The registry row one command call created, with the full identity
-/// captured at insert: the rollback may only ever delete THIS row,
-/// even if a wipe + re-insert later reused the id.
+/// The full identity captured at insert: the rollback may only ever delete THIS row, even if a
+/// wipe + re-insert later reused the id.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct ActiveSourceRow {
     pub id: i64,
@@ -47,9 +46,7 @@ pub struct AccountSource {
     pub label: String,
 }
 
-/// The one active-source SELECT: the row's identity and kind read
-/// together. Every consumer (status reads, guards, the import
-/// freshness gate) runs one query shape.
+/// Row identity and kind read together; every consumer runs one query shape.
 pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     use rusqlite::OptionalExtension;
     let row: Option<(String, String, i64)> = store
@@ -87,10 +84,9 @@ pub(crate) fn active_source_row_id(store: &Store) -> Option<i64> {
     active_source_row(store).map(|(_, id)| id)
 }
 
-/// Insert the one active source and return its row identity. Stable
-/// error codes only: the raw sqlite/open detail goes to stderr, the
-/// code is what reaches the webview. A lost check-then-insert race
-/// lands on the partial unique index and answers `source_exists`.
+/// Stable error codes only: the raw sqlite/open detail goes to stderr, the code reaches the
+/// webview. A lost check-then-insert race lands on the partial unique index and answers
+/// `source_exists`.
 pub(crate) fn insert_active(
     store: &Store,
     kind: SourceKind,
@@ -130,13 +126,10 @@ pub(crate) fn insert_active(
     }
 }
 
-/// Roll back the row a failed import created: matched by the full
-/// identity captured at insert, so a row a different, later command
-/// created can never be deleted even if a wipe made SQLite reuse the
-/// id. A failed or store-closed first attempt gets one reopen-and-
-/// retry; when even that leaves the row behind the dedicated
-/// `rollback_failed` code answers — the command must never report the
-/// import failure as if the row were gone.
+/// Rollback matches by the FULL identity captured at insert, not the id — a wipe can make SQLite reuse ids, and
+/// a row a different, later command created must never be deleted. A failed or store-closed first attempt gets
+/// one reopen-and-retry; when even that leaves the row behind, the dedicated `rollback_failed` code answers —
+/// never report the import failure as if the row were gone.
 pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<(), &'static str> {
     use super::errors::ERR_ROLLBACK_FAILED;
     let delete = || -> Option<rusqlite::Result<usize>> {
@@ -332,8 +325,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(survivors(&store), 1, "the other command's row survives");
-        // A near-miss identity (same id and label, different created_at)
-        // must not delete either.
+        //  A near-miss identity (same id and label, different created_at) must not delete either.
         let stale = ActiveSourceRow {
             created_at_unix_ms: created.created_at_unix_ms + 1,
             ..created.clone()
@@ -370,9 +362,8 @@ mod tests {
         let dir = crate::store::testutil::scratch("rollback-unopenable");
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, b"").unwrap();
-        // The db path runs through a regular file, so neither the
-        // first attempt nor the reopen inside the rollback can reach
-        // the row: the failure must be answered, never swallowed.
+        // Neither the first attempt nor the reopen can reach the row: the failure must be
+        // answered, never swallowed.
         let store = Store::new(blocker.join("anymatter.db"));
         let row = ActiveSourceRow {
             id: 1,

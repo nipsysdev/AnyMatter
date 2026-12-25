@@ -1,8 +1,7 @@
-//! The scoring pipeline entry point: loads a run record plus the manifest's truth,
-//! fingerprint-checks them against each other, runs the oracle self-test, scores every ok
-//! repeat, optionally compares a second run version with paired re-draws, and renders + writes
-//! the plain-text report card. Deterministic: no clock, and the only randomness is the fixed
-//! comparison seed.
+//! The scoring pipeline entry point: loads a run record plus the manifest's truth, fingerprint-checks them
+//! against each other, runs the oracle self-test, scores every ok repeat, optionally compares a second run
+//! version with paired re-draws, and renders + writes the plain-text report card. Deterministic: no clock, and
+//! the only randomness is the fixed comparison seed.
 
 use std::path::{Path, PathBuf};
 
@@ -10,8 +9,7 @@ use super::metrics::{adjusted_mutual_information, adjusted_rand_index};
 use super::{dims, model, oracle, predicted, report, stats, truth};
 use crate::record::RunRecord;
 
-/// Fixed seed for the paired comparison so the same inputs always
-/// produce the same report, byte for byte.
+/// Fixed seed for the paired comparison so the same inputs always produce the same report, byte for byte.
 const COMPARE_SEED: u64 = 0x5EED_000C;
 
 pub struct ScoreOptions {
@@ -62,8 +60,7 @@ pub enum ScoreError {
     },
 }
 
-/// One scored repeat: the card plus the per-question ask verdicts the
-/// card's counters aggregate.
+/// One scored repeat: the card plus the per-question ask verdicts the card's counters aggregate.
 pub struct ScoredRepeat {
     /// The repeat's index inside the run record.
     pub index: usize,
@@ -321,16 +318,14 @@ fn baseline_note(truth: &model::Truth) -> String {
     }
 }
 
-/// `foo.json` → `foo.report.txt` (the extension is replaced, so the
-/// report never shadows the record).
+/// `foo.json` → `foo.report.txt` (the extension is replaced, so the report never shadows the record).
 fn default_report_path(record_path: &Path) -> PathBuf {
     let mut path = record_path.to_path_buf();
     path.set_extension("report.txt");
     path
 }
 
-/// Atomic write mirroring the run-record pattern: write a temp file
-/// beside the target, then rename over it.
+/// Atomic write mirroring the run-record pattern: write a temp file beside the target, then rename over it.
 fn write_report(path: &Path, text: &str) -> Result<(), ScoreError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -475,8 +470,7 @@ mod tests {
             )
             .unwrap();
         }
-        // Gold mentions come only from email_mentions: p1 in-text on
-        // two surfaces, the trap p2 header-only.
+        //  Gold mentions come only from email_mentions: p1 in-text on two surfaces, the trap p2 header-only.
         for (email_id, entity_id, surface) in [
             ("E1", "p1", "prose"),
             ("E2", "p1", "greeting"),
@@ -1039,8 +1033,7 @@ mod tests {
         );
     }
 
-    /// Only a present-but-wrong tag is a regression; an absent lang field passes the pin and
-    /// scores normally.
+    /// Only a present-but-wrong tag is a regression; an absent lang field passes the pin and scores normally.
     #[test]
     fn french_lang_pin_tolerates_a_form_without_lang() {
         let (dir, _record_path, manifest, truth) = setup("fr-pin-absent");

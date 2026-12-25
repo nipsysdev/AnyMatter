@@ -102,8 +102,7 @@ fn base_greeting(examples: Vec<String>) -> Greeting {
     }
 }
 
-/// A store that was never opened still greets — with generic examples
-/// instead of contact names.
+/// A store that was never opened still greets — with generic examples instead of contact names.
 #[tauri::command]
 pub async fn ask_greeting(app: tauri::AppHandle) -> Result<Greeting, String> {
     let store = app.state::<crate::store::Store>();
@@ -171,8 +170,7 @@ mod tests {
         let (store, dir) = sent_store("ask-greeting", &["zz@example.test", "a@example.test"]);
         store
             .with_conn(|conn| {
-                // A machine sender is LOUD in the contacts table but
-                // never written to.
+                //  A machine sender is LOUD in the contacts table but never written to.
                 conn.execute(
                     "INSERT INTO contacts (address, first_seen, last_seen, message_count)
                      VALUES ('service@intl.paypal.example', 0, 0, 9999)

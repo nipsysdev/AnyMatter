@@ -1,10 +1,9 @@
-//! Ground-truth sender-class seeding for corpus stores: one sender_class fact per message,
-//! resolved from the manifest's rfc Message-IDs and landed through the same aggregate-facts
-//! store path the deterministic layers use — canonical precedence treats seeds exactly like any
-//! other model row, so landing them AFTER the pipeline drain makes them the newest fact per key
-//! and they override the model's opinions for deterministic grading.
-//! The seed layer owns its own model_id, so a re-seed retires only its own prior rows and never
-//! displaces message-extraction output.
+//! Ground-truth sender-class seeding for corpus stores: one sender_class fact per message, resolved from the
+//! manifest's rfc Message-IDs and landed through the same aggregate-facts store path the deterministic layers
+//! use — canonical precedence treats seeds exactly like any other model row, so landing them AFTER the pipeline
+//! drain makes them the newest fact per key and they override the model's opinions for deterministic grading.
+//! The seed layer owns its own model_id, so a re-seed retires only its own prior rows and never displaces
+//! message-extraction output.
 
 use serde::Serialize;
 
@@ -28,8 +27,7 @@ pub struct SenderClassSeed {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SeedDoc {
     pub schema_version: u32,
-    /// A mid filed under several import-origin rows lands several facts, so this can exceed the
-    /// seed count.
+    /// A mid filed under several import-origin rows lands several facts, so this can exceed the seed count.
     pub resolved: u64,
     /// Unresolved mids — seeds that matched no row.
     pub unknown: u64,
@@ -38,11 +36,10 @@ pub struct SeedDoc {
     pub unknown_mids: Vec<String>,
 }
 
-/// Validate the vocabulary, resolve every mid to the app's internal (negative) message ids —
-/// every import-origin row carrying the mid, duplicates included; non-import rows never resolve,
-/// so a colliding other-origin row cannot pin eval ground truth — and land one fact per resolved
-/// message in a single transaction. Unknown mids are counted and reported; only a total failure
-/// is an error.
+/// Validate the vocabulary, resolve every mid to the app's internal (negative) message ids — every
+/// import-origin row carrying the mid, duplicates included; non-import rows never resolve, so a colliding
+/// other-origin row cannot pin eval ground truth — and land one fact per resolved message in a single
+/// transaction. Unknown mids are counted and reported; only a total failure is an error.
 pub fn seed_sender_facts(
     store: &Store,
     seeds: &[SenderClassSeed],
@@ -375,8 +372,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Duplicate mids seed EVERY matching row: a silent LIMIT-1 would
-    /// leave the second copy ungraded.
+    /// Duplicate mids seed EVERY matching row: a silent LIMIT-1 would leave the second copy ungraded.
     #[test]
     fn duplicate_mids_seed_every_matching_row() {
         let (store, dir) = seeded_store("seed-duplicate-mids");

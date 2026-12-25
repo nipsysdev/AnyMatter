@@ -1,16 +1,9 @@
-//! The account flow: exactly ONE active source, one .mbox import.
-//! Replacing it goes through the full store reset.
-//! The registry lives in the store database.
-//! A reset clears it with everything else.
-//! A store whose source row carries an unrecognized kind reads as no
-//! active source — the first-run dialog blocks, same as a fresh
-//! install.
-//!
-//! PRIVACY: the progress event carries phases, counts, and static
-//! error strings only.
-//! Residual capability: `account_import_mbox` is a webview-directed
-//! read of any canonical `*.mbox` the user can read.
-//! Single-user local app. Picker/drop is the only UI route.
+//! The account flow: exactly ONE active source, one .mbox import; replacing it goes through the full store
+//! reset. The registry lives in the store database and a reset clears it with everything else; an unrecognized
+//! kind reads as no active source — the first-run dialog blocks, same as a fresh install. PRIVACY: the progress
+//! event carries phases, counts, and static error strings only. Residual capability: `account_import_mbox` is a
+//! webview-directed read of any canonical `*.mbox` the user can read; single-user local app; picker/drop is the
+//! only UI route.
 
 mod commands;
 mod errors;

@@ -1,8 +1,7 @@
-/* Tailwind and shadcn/ui for the dialog screens. Preflight is omitted
-   (theme + utilities only) and the base-layer element reset is scoped
-   to shadcn surfaces (everything carrying a data-slot attribute), so
-   neither can reach the hand-rolled screens styled by base.css and
-   per-module css. */
+/* Tailwind and shadcn/ui for the dialog screens. Preflight is omitted (theme +
+   utilities only); the base-layer element reset is scoped to shadcn surfaces
+   (data-slot attributes) so neither can reach the hand-rolled screens styled by
+   base.css and per-module css. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
@@ -124,12 +123,10 @@
     }
 }
 
-/* Layered base styles: the hand-rolled screens' unlayered rules in
-   base.css win over every rule here. The element reset only shapes
-   shadcn/ui surfaces — the registry marks each of their elements with
-   a data-slot attribute, and nothing hand-rolled carries one. The
-   windows' body/background styling lives in base.css, so there is no
-   body rule here. */
+/* Layered base styles: the hand-rolled screens' unlayered rules in base.css
+   win over every rule here; the element reset only shapes shadcn/ui surfaces
+   (data-slot attributes), and the windows' body/background styling lives in
+   base.css. */
 @layer base {
   :where([data-slot], [data-slot] *) {
     @apply border-border outline-ring/50;

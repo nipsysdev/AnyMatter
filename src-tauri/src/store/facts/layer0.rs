@@ -1,11 +1,9 @@
-//! Layer 0 deterministic miners: free, high-precision contact-name and own-identity facts from
-//! message metadata and cleaned bodies — no model, no network; one orchestrator lands everything
-//! through `record_aggregate_facts`, so a re-run is idempotent and other layers writing the same
-//! keys are never clobbered.
-//! The core owns structure and arithmetic only; every language or script judgment comes from the
-//! injected [`LanguageKit`].
-//! PRIVACY: names, addresses, and evidence spans are message-derived — they never reach logs,
-//! errors, or events.
+//! Layer 0 deterministic miners: free, high-precision contact-name and own-identity facts from message metadata
+//! and cleaned bodies — no model, no network; one orchestrator lands everything through
+//! `record_aggregate_facts`, so a re-run is idempotent and other layers writing the same keys are never
+//! clobbered. The core owns structure and arithmetic only; every language or script judgment comes from the
+//! injected [`LanguageKit`]. PRIVACY: names, addresses, and evidence spans are message-derived — they never
+//! reach logs, errors, or events.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -196,10 +194,9 @@ struct KeyStat {
     evidence: Vec<(i64, String)>,
 }
 
-/// Promote contact names per address: group candidates by casefolded NFC name key, weight
-/// sightings, land one fact per surviving key.
-/// A key whose name merely echoes the address local part never promotes on header sightings
-/// alone — but those echoes add their half-weight once the key was seen independently (a typed
+/// Promote contact names per address: group candidates by casefolded NFC name key, weight sightings, land one
+/// fact per surviving key. A key whose name merely echoes the address local part never promotes on header
+/// sightings alone — but those echoes add their half-weight once the key was seen independently (a typed
 /// signature or a salutation).
 fn promote_contacts(candidates: &[NameCandidate], reply: &HashSet<(i64, String)>) -> Vec<Fact> {
     let mut by_address: HashMap<&str, Vec<&NameCandidate>> = HashMap::new();
@@ -305,11 +302,10 @@ struct Sighting {
     span: String,
 }
 
-/// Own-identity personas per own address: sent-mail sender names plus corroboration from
-/// received to_names, grouped by casefolded name; every persona with ≥2 sightings lands (≥3
-/// auto-accepts) — a mailbox with several signatures stays multi-name.
-/// Received salutations addressed to us are deliberately skipped: bulk and newsletter greetings
-/// dominate that signal.
+/// Own-identity personas per own address: sent-mail sender names plus corroboration from received to_names,
+/// grouped by casefolded name; every persona with ≥2 sightings lands (≥3 auto-accepts) — a mailbox with several
+/// signatures stays multi-name. Received salutations addressed to us are deliberately skipped: bulk and
+/// newsletter greetings dominate that signal.
 fn own_identity_facts(rows: &[MirrorRow], own: &[String], kit: &dyn LanguageKit) -> Vec<Fact> {
     let own_set: HashSet<&str> = own.iter().map(String::as_str).collect();
     let mut sightings: HashMap<(String, String), Vec<Sighting>> = HashMap::new();
@@ -417,8 +413,7 @@ fn fetch_rows(conn: &Connection) -> rusqlite::Result<Vec<MirrorRow>> {
     rows.collect()
 }
 
-/// One SQL pass: the addresses that later answered in the same conversation — the reply-bonus
-/// signal.
+/// One SQL pass: the addresses that later answered in the same conversation — the reply-bonus signal.
 fn reply_pairs(conn: &Connection) -> rusqlite::Result<HashSet<(i64, String)>> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT m.message_id, r.sender

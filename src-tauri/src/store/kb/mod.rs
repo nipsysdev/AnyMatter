@@ -1,18 +1,11 @@
-//! KB projection engine: entities/persons/shared_mailboxes/aliases/sightings rebuilt from
-//! scratch (store + contact-name facts + authored ledger) in one caller-timed transaction; no
-//! model.
-//! ALLOCATION LAW: the address→id map is authored; first allocation is 1,2,3… in binary
-//! lexicographic order; ids are never re-offered (rows never deleted) so rebuilds are
-//! byte-stable.
-//! MATTER LAW: matters are ledger-derived (exist iff event history says); matter ids allocate
-//! above the band and are never reused; person ids stay below; action items are authored and
-//! survive rebuilds.
-//! ORG LAW: orgs come from the domain mint, ids above the matter band — the three id spaces stay
-//! disjoint forever.
-//! PROVENANCE LAW: alias rows point at their source message/fact.
-//! SURVIVORSHIP: user word > corroborated fact > header sender_name > bare address; override
-//! pins resolve first regardless of replay order.
-//! PRIVACY: logs carry counts only.
+//! KB projection engine: entities/persons/shared_mailboxes/aliases/sightings rebuilt from scratch (store +
+//! contact-name facts + authored ledger) in one caller-timed transaction; no model. ALLOCATION LAW: the
+//! address→id map is authored; first allocation is 1,2,3… in binary lexicographic order; ids are never
+//! re-offered so rebuilds are byte-stable. MATTER LAW: matters are ledger-derived; matter ids allocate above
+//! the band, person ids below, never reused; action items are authored and survive rebuilds. ORG LAW: orgs come
+//! from the domain mint above the matter band — the three id spaces stay disjoint. PROVENANCE: alias rows point
+//! at their source message/fact. SURVIVORSHIP: user word > corroborated fact > header sender_name > bare
+//! address; override pins resolve first. PRIVACY: logs carry counts only.
 
 // The matter/action writer APIs are pinned by tests; the ask and
 // overlay surfaces are their first production consumers.
@@ -30,8 +23,7 @@ use rusqlite::{params, Connection, Transaction};
 
 use crate::store::rebuild::{wipe_kb_in_txn, KB_DERIVATION_VERSION, META_KB_STAMP};
 
-/// Matter ids allocate ascending from here while persons occupy 1..n — the two PK spaces never
-/// collide.
+/// Matter ids allocate ascending from here while persons occupy 1..n — the two PK spaces never collide.
 #[allow(dead_code)]
 pub(crate) const MATTER_ID_BAND_BASE: i64 = 1 << 40;
 
@@ -51,11 +43,11 @@ pub(crate) struct KbCounts {
     pub(crate) events_replayed: u64,
 }
 
-/// Recompute the whole KB projection and stamp `derivation.kb` in one transaction; wipe every
-/// projection table first (AUTOINCREMENT sequences included, so rebuilds are byte-identical);
-/// the correction ledger and action items are authored and never touched.
-/// The projection is clock-free — every timestamp derives from observations or ledger events;
-/// the one clock-fed write is the occasions hook at the end (a first mint's created_at).
+/// Recompute the whole KB projection and stamp `derivation.kb` in one transaction; wipe every projection table
+/// first (AUTOINCREMENT sequences included, so rebuilds are byte-identical); the correction ledger and action
+/// items are authored and never touched. The projection is clock-free — every timestamp derives from
+/// observations or ledger events; the one clock-fed write is the occasions hook at the end (a first mint's
+/// created_at).
 pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbCounts> {
     let tx = conn.unchecked_transaction()?;
     let counts = rebuild_kb_in_txn(&tx)?;
@@ -275,8 +267,7 @@ pub(crate) mod testkit {
         }
     }
 
-    /// The person row carrying one address alias: id, display,
-    /// source.
+    /// The person row carrying one address alias: id, display, source.
     pub(crate) fn person_display(conn: &Connection, address: &str) -> (i64, String, String) {
         conn.query_row(
             "SELECT p.entity_id, p.display_name, p.display_source
@@ -440,8 +431,7 @@ mod tests {
         ]
     }
 
-    /// Two from-scratch rebuilds over identical observations produce byte-identical tables at
-    /// identical ids.
+    /// Two from-scratch rebuilds over identical observations produce byte-identical tables at identical ids.
     #[test]
     fn rebuild_twice_from_scratch_is_byte_identical() {
         use crate::store::kb::actions::{record_action_item, ActionItemIn};
@@ -543,8 +533,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Growing observations keep old entity ids in place and hand
-    /// new addresses ids never used before.
+    /// Growing observations keep old entity ids in place and hand new addresses ids never used before.
     #[test]
     fn rebuild_after_new_mail_keeps_old_ids_and_gives_fresh_ones() {
         let k = kbh("kb-growing");
@@ -748,8 +737,7 @@ mod tests {
             .unwrap();
         rebuild(&k);
 
-        // Carol's mail leaves; the merge event stays behind naming
-        // an entity the seed no longer creates.
+        //  Carol's mail leaves; the merge event stays behind naming an entity the seed no longer creates.
         k.store
             .with_conn(|conn| {
                 conn.execute("DELETE FROM messages WHERE mail_rowid = 11", [])
@@ -949,8 +937,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A stale kb stamp at open wipes the projection and rebuilds it
-    /// immediately, recording the kb wipe scope.
+    /// A stale kb stamp at open wipes the projection and rebuilds it immediately, recording the kb wipe scope.
     #[test]
     fn stale_kb_stamp_wipes_and_rebuilds_on_open() {
         let k = kbh("kb-stale-stamp");
@@ -1015,8 +1002,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Sightings pin roles, directions, and conversation passthrough; NULL conversations stay
-    /// NULL.
+    /// Sightings pin roles, directions, and conversation passthrough; NULL conversations stay NULL.
     #[test]
     fn sightings_pin_roles_directions_and_conversation_passthrough() {
         let k = kbh("kb-sightings");
@@ -1267,8 +1253,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A merge folds two persons into the winner; the loser id disappears and a later address
-    /// never takes it.
+    /// A merge folds two persons into the winner; the loser id disappears and a later address never takes it.
     #[test]
     fn merge_event_folds_two_persons_and_retires_loser_id() {
         let k = kbh("kb-merge");
@@ -1421,8 +1406,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A split resurrects a retired id and moves the listed address
-    /// aliases back to it.
+    /// A split resurrects a retired id and moves the listed address aliases back to it.
     #[test]
     fn split_event_resurrects_old_id_and_moves_aliases() {
         let k = kbh("kb-split");
@@ -1486,8 +1470,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// An unlink event drops the listed address alias; the person
-    /// survives with recomputed display.
+    /// An unlink event drops the listed address alias; the person survives with recomputed display.
     #[test]
     fn unlink_event_drops_address_alias() {
         let k = kbh("kb-unlink");
@@ -1602,8 +1585,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The override pin is replay-order-independent — the pin's alias row is the tier recomputes
-    /// resolve first.
+    /// The override pin is replay-order-independent — the pin's alias row is the tier recomputes resolve first.
     #[test]
     fn override_pin_survives_merge_in_any_replay_order() {
         let pin_and_merge = |tag: &str, override_first: bool| {
@@ -1828,8 +1810,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A historical retype→organization event replays as a no-op; the domain mint keeps owning
-    /// the org book.
+    /// A historical retype→organization event replays as a no-op; the domain mint keeps owning the org book.
     #[test]
     fn historical_org_retype_replays_as_no_op() {
         let k = kbh("kb-retype-org-noop");
@@ -1877,8 +1858,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Person allocation refuses at the matter band with the fixed string instead of leaking
-    /// into it.
+    /// Person allocation refuses at the matter band with the fixed string instead of leaking into it.
     #[test]
     fn person_allocation_refuses_at_the_matter_band() {
         let k = kbh("kb-person-band-guard");

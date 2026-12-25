@@ -1,8 +1,7 @@
-//! Identity layer of ask: the contact directory loaded from facts, and name→address resolution
-//! for router sender/to values. Resolution folds names with `normalize_for_span`: an exact
-//! display-name match wins, then a bare first name; a collision resolves to every matching
-//! address so the grounding card can say so. Values that already are addresses, or names with no
-//! directory match, pass through untouched.
+//! Identity layer of ask: the contact directory loaded from facts, and name→address resolution for router
+//! sender/to values. Resolution folds names with `normalize_for_span`: an exact display-name match wins, then a
+//! bare first name; a collision resolves to every matching address so the grounding card can say so. Values
+//! that already are addresses, or names with no directory match, pass through untouched.
 
 use rusqlite::Connection;
 
@@ -168,8 +167,7 @@ impl Directory {
         if raw.is_empty() || raw.contains('@') {
             return Resolution::PassThrough;
         }
-        // Questions arrive possessive ("Rollo's latest message").
-        // The directory holds bare names.
+        //  Questions arrive possessive ("Rollo's latest message"). The directory holds bare names.
         let folded = normalize_for_span(raw);
         let needle = folded
             .strip_suffix("'s")
@@ -410,20 +408,17 @@ mod tests {
             dir.scope_for(Some("zorbia.address")),
             vec!["zorbia".to_string()]
         );
-        // When the stripped name matches the directory, it resolves
-        // like any other name.
+        //  When the stripped name matches the directory, it resolves like any other name.
         assert_eq!(
             dir.scope_for(Some("rollo.email")),
             vec!["b@example.test".to_string(), "r2@example.test".to_string()]
         );
-        // Real dot-bearing values keep their dots (squashed-twin and
-        // domain-phrase paths depend on them).
+        //  Real dot-bearing values keep their dots (squashed-twin and domain-phrase paths depend on them).
         assert_eq!(
             dir.scope_for(Some("zor bia.com")),
             vec!["zor bia.com".to_string(), "zorbia.com".to_string()]
         );
-        // A dotted human name rides with its squashed twin — harmless
-        // OR widening.
+        //  A dotted human name rides with its squashed twin — harmless OR widening.
         assert_eq!(
             dir.scope_for(Some("St. Laurent")),
             vec!["St. Laurent".to_string(), "St.Laurent".to_string()]
@@ -512,8 +507,7 @@ mod tests {
                     status: crate::store::facts::FactStatus::AutoAccepted,
                     evidence: vec![],
                 },
-                // Extraction also files contact facts on the user's own
-                // address — load must drop them.
+                //  Extraction also files contact facts on the user's own address — load must drop them.
                 crate::store::facts::Fact {
                     kind: "contact_name".to_string(),
                     subject: "me@x.test".to_string(),

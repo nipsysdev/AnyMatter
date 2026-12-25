@@ -1,10 +1,7 @@
-//! Semantic message embeddings via multilingual-e5-small, all
-//! inference local (ONNX Runtime). The only network the app performs
-//! is the explicit first-run model fetch (`fetch`) into the app-data
-//! cache — inference itself never touches the network.
-//!
-//! The e5 task prefixes ("query: "/"passage: ") are applied inside this
-//! module — call sites always pass raw text and never prepend anything.
+//! Semantic message embeddings via multilingual-e5-small, all inference local (ONNX Runtime); the only network
+//! the app performs is the explicit first-run model fetch (`fetch`) into the app-data cache — inference itself
+//! never touches the network. The e5 task prefixes ("query: "/"passage: ") are applied inside this module —
+//! call sites always pass raw text and never prepend anything.
 
 mod chunker;
 mod embedder;
@@ -20,15 +17,11 @@ pub use embedder::{
 pub use fastembed_model::{FastEmbedEmbedder, E5_DIMS};
 pub use fetch::{ensure_model, FetchError, FetchOutcome, PINNED_TOTAL_BYTES};
 
-/// The one model home under an app-data root: every current and
-/// future embedder resolves its cache
-/// under this path instead of re-joining "models".
+/// Every current and future embedder resolves its cache under this path instead of re-joining "models".
 pub fn models_home(app_data: &std::path::Path) -> std::path::PathBuf {
     app_data.join("models")
 }
 
-/// Env mutation is process-global: tests that touch ENV_MODEL_DIR
-/// serialize on this lock so parallel test threads never see each
-/// other's values.
+/// Env mutation is process-global: tests that touch ENV_MODEL_DIR serialize on this lock.
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

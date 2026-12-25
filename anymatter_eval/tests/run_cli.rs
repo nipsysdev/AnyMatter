@@ -243,8 +243,7 @@ fn happy_path_single_repeat() {
     // Every count below sees the full 175-email manifest.
     assert_eq!(repeat["ingest"]["messages"], json!(161));
     assert_eq!(repeat["sent_ingest"]["messages"], json!(14));
-    // notes is skip-serialized when empty — a present, empty, or
-    // absent array both mean "nothing to report".
+    //  notes is skip-serialized when empty — a present, empty, or absent array both mean "nothing to report".
     assert!(repeat["notes"].as_array().is_none_or(Vec::is_empty));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
     // The filing/embeddings sub-objects must survive into the stored record instead of being
@@ -350,11 +349,10 @@ fn happy_path_single_repeat() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--with-drawer` opens the locked drawer end to end: the record carries the full manifest set,
-/// every drawer ask flows through the same typed envelope as the core, and the drawer rows'
-/// deterministic fake-router outcomes stay pinned without a real model. The strict/recorded
-/// grading of an opted-in drawer is the scorer's own contract, pinned by its unit tests; this
-/// test pins the run-mode half.
+/// `--with-drawer` opens the locked drawer end to end: the record carries the full manifest set, every drawer
+/// ask flows through the same typed envelope as the core, and the drawer rows' deterministic fake-router
+/// outcomes stay pinned without a real model. The strict/recorded grading of an opted-in drawer is the scorer's
+/// own contract, pinned by its unit tests; this test pins the run-mode half.
 #[test]
 fn with_drawer_run_unlocks_the_locked_drawer() {
     let dir = scratch_dir("drawer");
@@ -431,13 +429,11 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Live-fire gate for the card's last-answered pair: the pipeline under the fake model writes
-/// `ask_last` onto the whiteboard card, and the pair carries the LAST asked question
-/// (swap-on-answer) with a non-empty answer-or-value and a tool label.
-/// The fake model's asks are near-instant, so one repeat's ask phase can pass inside a single
-/// heartbeat window; with two repeats the final pair provably survives into the second repeat's
-/// long pipeline phase. The card is deleted at clean finish, so the test kills the child: the
-/// unclean exit leaves the card behind and the durable copy carries the assertions.
+/// Live-fire gate for the card's last-answered pair: the pipeline under the fake model writes `ask_last` onto
+/// the whiteboard card, and the pair carries the LAST asked question (swap-on-answer) with a non-empty
+/// answer-or-value and a tool label. The fake model's asks are near-instant, so with two repeats the final pair
+/// provably survives into the second repeat's heartbeat window. The card is deleted at clean finish, so the
+/// test kills the child: the unclean exit leaves the card behind and the durable copy carries the assertions.
 #[test]
 fn ask_last_pair_lands_on_the_live_card_with_the_final_question() {
     let dir = scratch_dir("ask-last");
@@ -563,11 +559,10 @@ fn ask_last_pair_lands_on_the_live_card_with_the_final_question() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `--json-events` reserves stdout for one JSON object per line: the human stream moves to
-/// stderr, every stdout line decodes as a schema-1 event, run_start opens with the resolved
-/// config, one repeat_done closes per repeat, and run_end is the last event with the record path
-/// and exit code. Progress samples are checked only when present: the fake model's drain can
-/// finish inside the first throttle window.
+/// `--json-events` reserves stdout for one JSON object per line: the human stream moves to stderr, every stdout
+/// line decodes as a schema-1 event, run_start opens with the resolved config, one repeat_done closes per
+/// repeat, and run_end is the last event with the record path and exit code. Progress samples are checked only
+/// when present: the fake model's drain can finish inside the first throttle window.
 #[test]
 fn json_events_stream_is_machine_readable() {
     let dir = scratch_dir("events");
@@ -696,11 +691,10 @@ fn json_events_stream_is_machine_readable() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A client that promises a body then stalls past the fake server's read timeout is a load
-/// artifact, not a protocol mismatch: the server must close THAT connection and keep serving —
-/// the accept-loop thread dying takes the whole model endpoint down, the under-load failure
-/// shape the harness hardening targets. The mid-header variant exercises the header loop's
-/// truncated-request path.
+/// A client that promises a body then stalls past the fake server's read timeout is a load artifact, not a
+/// protocol mismatch: the server must close THAT connection and keep serving — the accept-loop thread dying
+/// takes the whole model endpoint down, the under-load failure shape the harness hardening targets. The
+/// mid-header variant exercises the header loop's truncated-request path.
 #[test]
 fn fake_server_survives_a_client_that_stalls_mid_request() {
     let port = spawn_fake_swiftlm_with_read_timeout(Duration::from_secs(1));

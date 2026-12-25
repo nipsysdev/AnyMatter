@@ -59,8 +59,7 @@ pub(crate) fn sender_no_match(lang: Lang) -> String {
     .to_string()
 }
 
-/// People did write in the window, none matched the topic — the plain no-match sentence would be
-/// false here.
+/// People did write in the window, none matched the topic — the plain no-match sentence would be false here.
 pub(crate) fn narrowed_sender_no_match(lang: Lang) -> String {
     match lang {
         Lang::En => "None of the people who wrote to you match that.",
@@ -122,8 +121,7 @@ pub(crate) fn facts_previous_note(
     )
 }
 
-/// Rejections never serve, but the note tells the truth about the newer value the user
-/// dismissed.
+/// Rejections never serve, but the note tells the truth about the newer value the user dismissed.
 pub(crate) fn rejected_newer_note(lang: Lang) -> &'static str {
     match lang {
         Lang::En => "a newer value on file was dismissed as wrong",
@@ -180,8 +178,7 @@ pub(crate) fn busy(lang: Lang) -> String {
     .to_string()
 }
 
-/// No ask path emits the NoTool outcome yet; the sentence ships for
-/// the day one does.
+/// No ask path emits the NoTool outcome yet; the sentence ships for the day one does.
 #[allow(dead_code)]
 pub(crate) fn no_tool(lang: Lang) -> String {
     match lang {
@@ -204,8 +201,7 @@ fn mailbox_phrase(lang: Lang, mailbox: Option<&str>) -> &'static str {
     }
 }
 
-/// English is byte-identical to the sentence the pre-form pipeline rendered from the same
-/// inputs.
+/// English is byte-identical to the sentence the pre-form pipeline rendered from the same inputs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn counts_sentence(
     lang: Lang,
@@ -299,8 +295,7 @@ fn day_window(lang: Lang, days: u32) -> String {
     }
 }
 
-/// The window phrase with its first letter capitalized, as the French
-/// count lead opens with it.
+/// The window phrase with its first letter capitalized, as the French count lead opens with it.
 fn capitalized_day_window(lang: Lang, days: u32) -> String {
     let window = day_window(lang, days);
     let mut chars = window.chars();
@@ -352,8 +347,7 @@ pub(crate) fn search_rows(lang: Lang, rows: &[FormRow]) -> String {
         .join("\n")
 }
 
-/// One sanitized bridge line for one row — the unit shared by the
-/// search and sender-list renderings.
+/// One sanitized bridge line for one row — the unit shared by the search and sender-list renderings.
 fn row_line(lang: Lang, row: &FormRow) -> String {
     let unknown_sender = match lang {
         Lang::En => "unknown sender",
@@ -381,8 +375,7 @@ fn row_line(lang: Lang, row: &FormRow) -> String {
     }
 }
 
-/// How many automated senders the sender-list bridge names before the
-/// "+K more" suffix takes over.
+/// How many automated senders the sender-list bridge names before the "+K more" suffix takes over.
 const AUTOMATED_LINE_CAP: usize = 5;
 
 /// Counted labels in the rollup's volume order, capped at [`AUTOMATED_LINE_CAP`] names with a
@@ -663,8 +656,7 @@ mod tests {
         );
     }
 
-    /// A scoped mailbox restates itself in the sentence — both
-    /// languages, both clause shapes.
+    /// A scoped mailbox restates itself in the sentence — both languages, both clause shapes.
     #[test]
     fn counts_restate_the_scoped_mailbox() {
         assert_eq!(
@@ -919,8 +911,7 @@ mod tests {
         );
     }
 
-    /// The fact note carries the kind label plus the source line;
-    /// without a source it is the label alone.
+    /// The fact note carries the kind label plus the source line; without a source it is the label alone.
     #[test]
     fn facts_note_carries_the_kind_label_and_source_line() {
         assert_eq!(
@@ -941,8 +932,7 @@ mod tests {
         assert_eq!(facts_note(Lang::Fr, "hostile\nkind", None, None), "Fait");
     }
 
-    /// The history marker lets the provenance line itself distinguish history from the current
-    /// note.
+    /// The history marker lets the provenance line itself distinguish history from the current note.
     #[test]
     fn facts_previous_note_opens_with_the_history_marker() {
         assert_eq!(
@@ -1039,8 +1029,7 @@ mod tests {
         );
     }
 
-    /// The sender-list bridge renders row lines with indented notes
-    /// and the tail sentence on its own line.
+    /// The sender-list bridge renders row lines with indented notes and the tail sentence on its own line.
     #[test]
     fn sender_list_bridge_renders_rows_notes_and_tail() {
         use super::super::form::{NoteLine, RowKind};

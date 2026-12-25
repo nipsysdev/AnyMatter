@@ -24,11 +24,10 @@ fn observed_addresses(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     rows.collect()
 }
 
-/// The next free person id. With an empty map allocation starts at 1 and reproduces the binary
-/// lexicographic order, so pre-map events bind exactly where their writers saw them.
-/// Once the map holds anything, the next id is one past the largest id below the matter band
-/// that the map, the projection, or any ledger event column names — an id is never offered
-/// twice, and allocation refuses at the band boundary.
+/// The next free person id: with an empty map allocation starts at 1 and reproduces the binary lexicographic
+/// order, so pre-map events bind exactly where their writers saw them; once the map holds anything, the next id
+/// is one past the largest id below the matter band that the map, the projection, or any ledger event column
+/// names — an id is never offered twice, and allocation refuses at the band boundary.
 fn next_person_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     let map_largest: Option<i64> = tx.query_row(
         "SELECT MAX(entity_id) FROM entity_id_assignments",
@@ -200,8 +199,7 @@ pub(super) fn newest_header_names(tx: &Transaction<'_>) -> rusqlite::Result<Head
     Ok(best)
 }
 
-/// Survivorship: user word > corroborated fact name > most-recent header name > smallest bare
-/// address.
+/// Survivorship: user word > corroborated fact name > most-recent header name > smallest bare address.
 pub(super) fn survivorship(
     tiers: &HashMap<String, NameTiers>,
     headers: &HeaderNames,
@@ -293,8 +291,7 @@ pub(super) fn recompute_person_display(
     Ok(())
 }
 
-/// An entity's canonical address aliases, ascending — the first is
-/// the bare-address fallback.
+/// An entity's canonical address aliases, ascending — the first is the bare-address fallback.
 pub(super) fn entity_addresses(
     tx: &Transaction<'_>,
     entity_id: i64,
@@ -308,11 +305,9 @@ pub(super) fn entity_addresses(
     rows.collect()
 }
 
-/// Seed entities, type-detail rows, aliases, and display names for every observed sender
-/// address; the caller's transaction makes the pass atomic with the sightings and replay that
-/// follow.
-/// Ids come from the persistent assignment map; all stamps derive from the messages — the pass
-/// is clock-free.
+/// Seed entities, type-detail rows, aliases, and display names for every observed sender address; the caller's
+/// transaction makes the pass atomic with the sightings and replay that follow. Ids come from the persistent
+/// assignment map; all stamps derive from the messages — the pass is clock-free.
 pub(super) fn rebuild_persons(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
     let addresses = observed_addresses(tx)?;
     let tiers = contact_fact_tiers(tx)?;

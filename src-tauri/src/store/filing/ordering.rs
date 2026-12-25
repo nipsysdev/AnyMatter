@@ -1,12 +1,10 @@
-//! Pure cold-start scheduler. Order: lane (live beats catch-up; 90-day buckets, newest first),
-//! class (human before automated — precomputed by the automated sniff, never re-classified
-//! here), date (newest first), id ascending (legacy and unthreaded ids win ties over import-band
-//! ids — deterministic, accepted).
-//! One interleave: picks repeat H H H H A, the A slot taking the longest-waiting automated
-//! conversation across ALL lanes, wait counted in scheduler decisions, never clock.
-//! Pure function: same inputs → same pick + advanced state; wait counters cannot be derived from
-//! a snapshot, so the caller persists SchedulerState.
-//! PRIVACY: ids, dates, booleans only.
+//! Pure cold-start scheduler. Order: lane (live beats catch-up; 90-day buckets, newest first), class (human
+//! before automated — precomputed by the automated sniff, never re-classified here), date (newest first), id
+//! ascending (legacy and unthreaded ids win ties over import-band ids — deterministic, accepted). One
+//! interleave: picks repeat H H H H A, the A slot taking the longest-waiting automated conversation across ALL
+//! lanes, wait counted in scheduler decisions, never clock. Pure function: same inputs → same pick + advanced
+//! state; wait counters cannot be derived from a snapshot, so the caller persists SchedulerState. PRIVACY: ids,
+//! dates, booleans only.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -29,15 +27,12 @@ pub struct ConversationCard {
     pub claimable: bool,
 }
 
-/// The scheduler's own bookkeeping, persisted by the filing tick
-/// between decisions.
+/// The scheduler's own bookkeeping, persisted by the filing tick between decisions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SchedulerState {
-    /// Picks made (including defers, which claim and return without deciding); `picks % 5 == 4`
-    /// is the A slot.
+    /// Picks made (including defers, which claim and return without deciding); `picks % 5 == 4` is the A slot.
     pub picks: u64,
-    /// Wait counters, pruned to the current claimable set on every call, so the persisted state
-    /// stays bounded.
+    /// Wait counters, pruned to the current claimable set on every call, so the persisted state stays bounded.
     pub waits: BTreeMap<i64, u64>,
 }
 
@@ -93,8 +88,7 @@ fn lane_rank(newest_date_ms: i64, anchor_ms: i64) -> (i64, i64) {
     }
 }
 
-/// Total static order within a class: better lane, newer date, then
-/// smaller conversation id.
+/// Total static order within a class: better lane, newer date, then smaller conversation id.
 fn class_order(a: &ConversationCard, b: &ConversationCard, anchor_ms: i64) -> Ordering {
     lane_rank(a.newest_date_ms, anchor_ms)
         .cmp(&lane_rank(b.newest_date_ms, anchor_ms))
@@ -102,8 +96,7 @@ fn class_order(a: &ConversationCard, b: &ConversationCard, anchor_ms: i64) -> Or
         .then_with(|| a.conversation_id.cmp(&b.conversation_id))
 }
 
-/// The static head of one class: best lane, then newest, then lowest
-/// id.
+/// The static head of one class: best lane, then newest, then lowest id.
 fn head_of_class(claimable: &[&ConversationCard], anchor_ms: i64, human: bool) -> Option<i64> {
     claimable
         .iter()
@@ -260,8 +253,7 @@ mod tests {
         ];
         let mut state = SchedulerState::default();
         let picked = drain(&mut cards, ANCHOR, &mut state);
-        // Legacy ids (including the negative unthreaded band) sort
-        // below the import band, so they win ties.
+        //  Legacy ids (including the negative unthreaded band) sort below the import band, so they win ties.
         assert_eq!(picked, vec![-9, 7, import_base + 1, import_base + 2]);
     }
 

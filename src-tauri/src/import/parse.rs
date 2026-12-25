@@ -189,8 +189,7 @@ fn raw_date_header(raw: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&value?).into_owned())
 }
 
-/// First occurrence of each core date token; both token orders occur (day-month-year and
-/// month-day asctime).
+/// First occurrence of each core date token; both token orders occur (day-month-year and month-day asctime).
 fn date_tokens(header: &str) -> Option<(u8, u8, u16)> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -368,8 +367,7 @@ mod tests {
         assert_eq!(parsed.sender_name, None);
     }
 
-    /// The fallback fires only when the From: header yields no
-    /// address — a parsed header sender wins.
+    /// The fallback fires only when the From: header yields no address — a parsed header sender wins.
     #[test]
     fn header_sender_wins_over_envelope_sender() {
         let parsed = parse_message(b"From: ann@x.test\n\nbody\n", Some("daemon@example.com"));
@@ -384,8 +382,7 @@ mod tests {
         assert_eq!(parsed.sender_name.as_deref(), Some("Foo Bar"));
     }
 
-    /// The envelope token stands in only when it is itself an
-    /// address: bare, or one bracket pair around one.
+    /// The envelope token stands in only when it is itself an address: bare, or one bracket pair around one.
     #[test]
     fn envelope_sender_kept_only_when_it_is_an_address() {
         let parsed = parse_message(b"Subject: bare\n\nbody\n", Some("<bounce@host.example>"));
@@ -469,8 +466,7 @@ mod tests {
         assert_eq!(parsed.date_sent, Some(1_740_060_245));
     }
 
-    /// CRLF headers: a lone CR is the blank line ending the header block, not a folded
-    /// continuation.
+    /// CRLF headers: a lone CR is the blank line ending the header block, not a folded continuation.
     #[test]
     fn crlf_blank_line_ends_the_header_scan() {
         let raw =
@@ -487,8 +483,7 @@ mod tests {
         assert!(parsed.date_sent.is_some());
     }
 
-    /// Single-digit days are compliant RFC 5322; the guard passes
-    /// them through unchanged.
+    /// Single-digit days are compliant RFC 5322; the guard passes them through unchanged.
     #[test]
     fn single_digit_day_date_is_unchanged() {
         let parsed = parse_message(

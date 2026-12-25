@@ -1,9 +1,8 @@
-//! Sender classification and the uncapped human-sender rollup for ask. The classification
-//! cascade is the ONE implementation shared with the listing path: an effective sender_class
-//! fact outranks the address heuristic, which outranks the volume-without-replies cadence probe.
-//! The rollup gives every distinct human sender in a window exactly one row (no cap) while
-//! automated senders compress into counted labels. Nothing logs: rows are message-derived data
-//! and stay in the payload.
+//! Sender classification and the uncapped human-sender rollup for ask; the classification cascade is the ONE
+//! implementation shared with the listing path: an effective sender_class fact outranks the address heuristic,
+//! which outranks the volume-without-replies cadence probe. The rollup gives every distinct human sender in a
+//! window exactly one row (no cap) while automated senders compress into counted labels. Nothing logs: rows are
+//! message-derived data and stay in the payload.
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,8 +39,7 @@ pub(crate) fn sender_kind(
     }
 }
 
-/// User authority is the STATUS — a promoted row keeps source='model' and still outranks every
-/// model row.
+/// User authority is the STATUS — a promoted row keeps source='model' and still outranks every model row.
 pub(crate) fn effective_sender_classes(
     conn: &Connection,
 ) -> rusqlite::Result<HashMap<i64, String>> {
@@ -434,8 +432,7 @@ mod tests {
         Harness { dir, conn }
     }
 
-    /// A 1-day window excludes every base message; the 14-day default window still sees the
-    /// inbox sender.
+    /// A 1-day window excludes every base message; the 14-day default window still sees the inbox sender.
     const NOW_S: i64 = 1_740_100_000;
 
     #[derive(Default)]
@@ -457,8 +454,7 @@ mod tests {
         }
     }
 
-    /// The imported sent mailbox carries own-address mail; the
-    /// archive mailbox is the rollup's inbox side.
+    /// The imported sent mailbox carries own-address mail; the archive mailbox is the rollup's inbox side.
     fn mailbox_id(conn: &Connection, sent: bool) -> i64 {
         let sql = if sent {
             "SELECT mail_rowid FROM mailboxes WHERE kind = 'sent' LIMIT 1"
@@ -513,8 +509,7 @@ mod tests {
         .unwrap();
     }
 
-    /// Turn an existing fact row into a user word: the status and
-    /// recency stamp a user decision carries.
+    /// Turn an existing fact row into a user word: the status and recency stamp a user decision carries.
     fn set_user_status(conn: &Connection, fact_id: i64, status: FactStatus, now_unix_ms: i64) {
         let changed = conn
             .execute(
@@ -1020,8 +1015,7 @@ mod tests {
     #[test]
     fn own_addresses_never_become_rows() {
         let h = synced("rollup-own-skip");
-        // b@example.test owns the sent mailbox via the imported sent
-        // message.
+        //  b@example.test owns the sent mailbox via the imported sent message.
         seed(
             &h.conn,
             Seed {

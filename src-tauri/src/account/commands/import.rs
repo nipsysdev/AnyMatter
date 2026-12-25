@@ -12,12 +12,10 @@ use crate::account::registry::{
     active_source_row_id, delete_source_row, insert_active, ActiveSourceRow, SourceKind,
 };
 
-/// Backend path validation for mbox imports (the webview check is
-/// advisory only). Accepts a regular `.mbox` file. The registry label
-/// is the file name, exactly what the dialog showed when the user
-/// chose it; the import's own url stem stays the extension-less
-/// id-space form. Everything else answers `import_not_mbox`; the raw
-/// path never crosses the command boundary.
+/// Backend path validation for mbox imports (the webview check is advisory only): accepts a
+/// regular `.mbox` file; the registry label is the file name, the import's url stem stays the
+/// extension-less id-space form; everything else answers `import_not_mbox`, and the raw path
+/// never crosses the command boundary.
 fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
     let chosen_name = wanted
@@ -50,10 +48,8 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     Err(ERR_IMPORT_NOT_MBOX)
 }
 
-/// Tracking for the import's freshness gate, which runs before and
-/// after the write transaction: a false answer after a true one means
-/// the transaction committed and was then superseded — the undo is
-/// the full wipe, not the row rollback.
+/// A false answer after a true one means the transaction committed and was then superseded — the
+/// undo is the full wipe, not the row rollback.
 #[derive(Default)]
 pub(super) struct SourceGateState {
     pub(super) saw_current: bool,
@@ -101,10 +97,8 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
         }
         Err(error) => {
             let code = import_error_code(&error);
-            // A surviving row walls the first-run dialog in on
-            // `source_exists`, so a failed rollback answers its own
-            // code — the import failure must never read as if the row
-            // were gone.
+            // A surviving row walls the first-run dialog in on `source_exists`, so a failed
+            // rollback answers its own code.
             let rollback = if gate.superseded_after_write {
                 rollback_wiped_import(&store, &mut || {
                     crate::jobs::reset(app);
@@ -165,9 +159,7 @@ mod tests {
         );
     }
 
-    /// Mailboxes arrive with `.mbox` in any letter case, so the
-    /// resolution matches the extension without regard to case, and
-    /// the registry label keeps the chosen name as-is.
+    /// Mailboxes arrive with `.mbox` in any letter case; the registry label keeps the chosen name as-is.
     #[test]
     fn mbox_extension_matches_regardless_of_case() {
         let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-case");
@@ -191,9 +183,7 @@ mod tests {
         assert_eq!(label, "Archive.mbox");
     }
 
-    /// A parent directory that denies traversal reads as a read
-    /// failure (`import_read`), not as a format refusal.
-    /// Root sees no denial, so the assertion is skipped there.
+    /// A parent directory that denies traversal reads as a read failure (`import_read`), not a format refusal.
     #[test]
     fn resolver_answers_import_read_for_an_unreadable_path() {
         let dir = crate::store::testutil::scratch("import-resolve-io");
@@ -218,9 +208,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The gate flags only the committed-then-superseded shape: a
-    /// false answer after a true one. A pre-write supersede (false
-    /// first) keeps the registry-row-only rollback.
+    /// The gate flags only the committed-then-superseded shape; a pre-write supersede keeps the
+    /// registry-row-only rollback.
     #[test]
     fn the_gate_marks_only_a_false_after_a_true_as_superseded_after_write() {
         let mut gate = SourceGateState::default();

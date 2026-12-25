@@ -1,10 +1,8 @@
-//! Candidate matters for one claimable conversation: the lineage matter (any member message
-//! already filed), FTS lookalikes, and vector lookalikes, bounded and ordered for the
-//! assign-or-create prompt. Lineage is ground truth and keeps slot 1; FTS and vector entries are
-//! suggestions the model verifies — the vector source is suggestion-only by law: it never files
-//! anything by itself.
-//! PRIVACY: every field except matter ids is message-derived — candidates feed the LLM prompt
-//! and nothing else; this module never logs them, and callers must not.
+//! Candidate matters for one claimable conversation: the lineage matter (any member message already filed), FTS
+//! lookalikes, and vector lookalikes, bounded and ordered for the assign-or-create prompt; lineage is ground
+//! truth and keeps slot 1, FTS and vector entries are suggestions the model verifies — the vector source never
+//! files anything by itself. PRIVACY: every field except matter ids is message-derived — candidates feed the
+//! LLM prompt and nothing else; this module never logs them, and callers must not.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -35,8 +33,7 @@ const MAX_PARTICIPANTS: usize = 5;
 /// a matter's participant set and subjects are stable far below this.
 const MATTER_SCAN_LIMIT: i64 = 500;
 
-/// The member message ids plus the starter's visible fields; the starter is the oldest member
-/// message.
+/// The member message ids plus the starter's visible fields; the starter is the oldest member message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConversationSnapshot {
     pub conversation_id: i64,
@@ -59,8 +56,7 @@ pub struct MatterCandidate {
     pub participants: Vec<String>,
 }
 
-/// Works for every conversation id space: legacy, negative unthreaded singletons, and the import
-/// band.
+/// Works for every conversation id space: legacy, negative unthreaded singletons, and the import band.
 pub fn conversation_snapshot(
     conn: &Connection,
     conversation_id: i64,
@@ -90,13 +86,12 @@ pub fn conversation_snapshot(
     }))
 }
 
-/// Candidate matters for the snapshot's conversation: lineage first, then FTS-derived matters by
-/// hit frequency, newest hit date, and matter id, then vector-derived matters filling remaining
-/// slots; capped at MAX_CANDIDATES.
-/// A matter is eligible only when its derived status is not 'closed': a closed matter should not
-/// accumulate new conversations — the model may still create a fresh one.
-/// The vector source degrades, never fails: no stored embeddings yields no vector candidates,
-/// and a storage error in that source alone is swallowed (fixed log code).
+/// Candidate matters for the snapshot's conversation: lineage first, then FTS-derived matters by hit frequency,
+/// newest hit date, and matter id, then vector-derived matters filling remaining slots; capped at
+/// MAX_CANDIDATES. A matter is eligible only when its derived status is not 'closed' — a closed matter should
+/// not accumulate new conversations; the model may still create a fresh one. The vector source degrades, never
+/// fails: no stored embeddings yields no vector candidates, and a source-only storage error is swallowed (fixed
+/// log code).
 pub fn candidates(
     conn: &Connection,
     snapshot: &ConversationSnapshot,
@@ -201,13 +196,11 @@ fn fts_matters(
         .collect())
 }
 
-/// Vector-derived matters filling what lineage and FTS left open. The conversation's own stored
-/// chunk embeddings are the KNN queries (no query-embedder in the filing path); each query drops
-/// the conversation's own messages and every hit beyond the ask stage's cosine-distance
-/// admission gate.
-/// Suggestion only, ordered by query count, nearest distance, then matter id; matters already
-/// listed never repeat. Degrade, never fail: no stored vectors or a source-only storage error
-/// yields an empty list with a fixed log code.
+/// Vector-derived matters filling what lineage and FTS left open; the conversation's own stored chunk
+/// embeddings are the KNN queries (no query-embedder in the filing path), each dropping the conversation's own
+/// messages and every hit beyond the ask stage's cosine-distance admission gate. Suggestion only, ordered by
+/// query count, nearest distance, then matter id; matters already listed never repeat. Degrade, never fail: no
+/// stored vectors or a source-only storage error yields an empty list with a fixed log code.
 fn vector_matters(
     conn: &Connection,
     snapshot: &ConversationSnapshot,
@@ -228,8 +221,7 @@ fn vector_matters_try(
     already: &HashSet<i64>,
 ) -> rusqlite::Result<Vec<i64>> {
     let own: HashSet<i64> = snapshot.message_ids.iter().copied().collect();
-    // Members are date-ascending with mailbox multiplicity — dedup, then query
-    // newest-member-first.
+    //  Members are date-ascending with mailbox multiplicity — dedup, then query newest-member-first.
     let mut members = snapshot.message_ids.clone();
     members.dedup();
     members.reverse();
@@ -348,11 +340,10 @@ fn build_query(subject: Option<&str>, body: &str) -> String {
         .join(" OR ")
 }
 
-/// Matter id → prompt candidate: the ledger title plus representative subjects and participant
-/// addresses counted over the matter's newest member messages.
-/// Members resolve through the conversation-key law — an unthreaded message matches its matter
-/// under `-ABS(message_id)` — so singleton-filed matters contribute rows too; a plain
-/// `m.conversation_id` join would drop them.
+/// Matter id → prompt candidate: the ledger title plus representative subjects and participant addresses
+/// counted over the matter's newest member messages. Members resolve through the conversation-key law — an
+/// unthreaded message matches its matter under `-ABS(message_id)` — so singleton-filed matters contribute rows
+/// too; a plain `m.conversation_id` join would drop them.
 fn matter_candidate(
     conn: &Connection,
     matter_id: i64,
@@ -951,8 +942,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A NULL-conversation singleton filed under its negative key still contributes
-    /// representative rows.
+    /// A NULL-conversation singleton filed under its negative key still contributes representative rows.
     #[test]
     fn singleton_filed_matters_contribute_representative_rows() {
         let (store, dir) = crafted("cand-singleton");

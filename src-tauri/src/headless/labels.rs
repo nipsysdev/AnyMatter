@@ -1,8 +1,8 @@
-//! The eval labels snapshot: a versioned, all-rows view of the store for the synthetic eval
-//! harness to grade against; plain SQL over one connection, nothing writes or calls the model.
-//! `schema_version` bumps ONLY on breaking shape change — additive fields keep the version.
-//! PRIVACY: this document is the deliberate exception to the never-emit-PII rule — it leaves the
-//! process only inside the eval harness's own tool channel, never logs; errors stay fixed codes.
+//! The eval labels snapshot: a versioned, all-rows view of the store for the synthetic eval harness to grade
+//! against; plain SQL over one connection, nothing writes or calls the model. `schema_version` bumps ONLY on
+//! breaking shape change — additive fields keep the version. PRIVACY: this document is the deliberate exception
+//! to the never-emit-PII rule — it leaves the process only inside the eval harness's own tool channel, never
+//! logs; errors stay fixed codes.
 
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +53,7 @@ pub struct MessageLabel {
     pub body_state: String,
     pub extraction_state: Option<String>,
     pub fail_reason: Option<String>,
-    /// `gesture` is the gesture-kind one; each is None when the message holds no effective row
-    /// of that kind.
+    /// `gesture` is the gesture-kind one; each is None when the message holds no effective row of that kind.
     pub classification: Option<ClassificationLabel>,
     #[serde(default)]
     pub gesture: Option<ClassificationLabel>,
@@ -121,8 +120,7 @@ pub struct MatterOccasionLabel {
     pub occasion_tag_id: i64,
 }
 
-/// The occasion section: the tag vocabulary plus the matter
-/// assignments, both in store order.
+/// The occasion section: the tag vocabulary plus the matter assignments, both in store order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OccasionsDoc {
     pub tags: Vec<OccasionTagLabel>,
@@ -142,8 +140,7 @@ pub struct LabelsDoc {
     pub persons: Vec<PersonLabel>,
     #[serde(default)]
     pub kb_matters: Vec<MatterLabel>,
-    /// Additive occasion section, same rule: current builds always
-    /// emit it; older payloads decode as empty.
+    /// Additive occasion section, same rule: current builds always emit it; older payloads decode as empty.
     #[serde(default)]
     pub occasions: OccasionsDoc,
 }
@@ -643,8 +640,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A terminal extraction surfaces both its state and its
-    /// fail_reason on the message label.
+    /// A terminal extraction surfaces both its state and its fail_reason on the message label.
     #[test]
     fn terminal_extraction_surfaces_state_and_fail_reason() {
         let (store, dir) = labeled_store("labels-fail-reason");

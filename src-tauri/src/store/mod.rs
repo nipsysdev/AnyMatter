@@ -1,7 +1,6 @@
-//! The AnyMatter-owned store: one SQLite database holding the imported archive's FTS index and
-//! classification ledger; opens at startup when a database file exists, on the first import
-//! otherwise — no separate flag file or permission.
-//! PRIVACY: `StoreStatus` carries counts, ids, and error strings only, never message-derived
+//! The AnyMatter-owned store: one SQLite database holding the imported archive's FTS index and classification
+//! ledger; opens at startup when a database file exists, on the first import otherwise — no separate flag file
+//! or permission. PRIVACY: `StoreStatus` carries counts, ids, and error strings only, never message-derived
 //! text.
 
 pub(crate) mod body_sync;
@@ -164,8 +163,7 @@ impl Store {
     }
 }
 
-/// Counts and ids only. Errors degrade to zero, never panic (the
-/// release profile aborts on panic).
+/// Counts and ids only. Errors degrade to zero, never panic (the release profile aborts on panic).
 fn status_of(g: &StoreInner) -> StoreStatus {
     let Some(conn) = g.conn.as_ref() else {
         return StoreStatus {
@@ -201,8 +199,7 @@ fn status_of(g: &StoreInner) -> StoreStatus {
     }
 }
 
-/// Remove the database and its WAL/SHM siblings. Absent files are not
-/// an error.
+/// Remove the database and its WAL/SHM siblings. Absent files are not an error.
 pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut name = std::ffi::OsString::from(db_path.as_os_str());
@@ -216,8 +213,7 @@ pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Wall clock in unix milliseconds. The crate's one now() for store
-/// timestamps.
+/// Wall clock in unix milliseconds. The crate's one now() for store timestamps.
 pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -234,8 +230,7 @@ pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus,
     Ok(state.status())
 }
 
-/// The trusted surfaces for the destructive reset: the app's own
-/// decorated windows.
+/// The trusted surfaces for the destructive reset: the app's own decorated windows.
 pub(crate) fn reset_allowed_from(label: &str) -> bool {
     matches!(label, "main" | "settings")
 }
@@ -285,8 +280,7 @@ pub(crate) mod testutil {
         dir
     }
 
-    /// A store with one inbox mailbox for hand-crafted message rows —
-    /// no fixture, no files.
+    /// A store with one inbox mailbox for hand-crafted message rows — no fixture, no files.
     pub(crate) fn crafted(tag: &str) -> (Store, PathBuf) {
         let dir = scratch(tag);
         let store = Store::new(dir.join("anymatter.db"));
@@ -321,8 +315,7 @@ pub(crate) mod testutil {
             .unwrap();
     }
 
-    /// A successful extraction LLM reply carrying the normal finish
-    /// label — the default shape for fake LLMs.
+    /// A successful extraction LLM reply carrying the normal finish label — the default shape for fake LLMs.
     pub(crate) fn llm_ok(content: &str) -> crate::store::facts::layer1::LlmOk {
         crate::store::facts::layer1::LlmOk {
             content: content.to_string(),

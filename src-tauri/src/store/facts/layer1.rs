@@ -1,11 +1,8 @@
-//! Layer 1 model extraction: one SwiftLM call per message turning the body into a small JSON
-//! fact sheet, parsed through the strict→lenient→repair ladder with one bounded retry,
-//! span-verified against the body (a quoted name the body never states is a fabrication and is
-//! dropped), and mapped to `Fact` rows.
-//! The LLM is injected as a closure — no network touches this module; the worker owns
-//! finish-reason discipline.
-//! PRIVACY: prompts and raw outputs reach only the local model and the store; errors and
-//! telemetry are fixed codes and counts.
+//! Layer 1 model extraction: one SwiftLM call per message turning the body into a small JSON fact sheet, parsed
+//! through the strict→lenient→repair ladder with one bounded retry, span-verified against the body (a quoted
+//! name the body never states is a fabrication and is dropped), and mapped to `Fact` rows. The LLM is injected
+//! as a closure — no network touches this module; the worker owns finish-reason discipline. PRIVACY: prompts
+//! and raw outputs reach only the local model and the store; errors and telemetry are fixed codes and counts.
 
 use std::fmt;
 
@@ -128,8 +125,7 @@ const FEWSHOTS: [FewShotPair; 4] = [
     },
 ];
 
-/// Appended as an extra user message on the retry call. Fixed text —
-/// never message-derived.
+/// Appended as an extra user message on the retry call. Fixed text — never message-derived.
 pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON object matching the schema. Reply again with only the raw JSON object. No markdown fences, no backticks, no commentary.";
 
 /// The message handed to the model: sender address line, first recipient address, subject, an
@@ -147,12 +143,11 @@ pub(crate) struct ExtractionInput {
     pub(crate) attachment_count: u32,
 }
 
-/// The model's fact sheet. Decoding tolerates small open-weight quirks: missing fields default,
-/// `topics` may arrive as one bare string, and a literal "null"/"none" in a nullable slot is an
-/// escape artifact, not a value.
-/// `language`/`sender_class` stay required — empty strings fail validation and drive the retry;
-/// `type`/`gesture` are validated against their closed menus in canonicalization: off-menu drops
-/// to None without failing the rest.
+/// The model's fact sheet; decoding tolerates small open-weight quirks: missing fields default, `topics` may
+/// arrive as one bare string, and a literal "null"/"none" in a nullable slot is an escape artifact, not a
+/// value. `language`/`sender_class` stay required — empty strings fail validation and drive the retry;
+/// `type`/`gesture` are validated against their closed menus in canonicalization: off-menu drops to None
+/// without failing the rest.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct ExtractionOutput {
     #[serde(default)]
@@ -173,8 +168,7 @@ pub(crate) struct ExtractionOutput {
     pub(crate) gesture: Option<String>,
 }
 
-/// String-or-null with the "null"/"none" escape artifact mapped to
-/// absence.
+/// String-or-null with the "null"/"none" escape artifact mapped to absence.
 fn deserialize_nullable_text<'de, D>(d: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -210,8 +204,7 @@ where
     })
 }
 
-/// Fixed-code LLM failure classes; `Display` is a fixed string, never
-/// message-derived text.
+/// Fixed-code LLM failure classes; `Display` is a fixed string, never message-derived text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LlmCallError {
     Retryable,
@@ -307,11 +300,10 @@ fn document(input: &ExtractionInput) -> String {
     doc
 }
 
-/// Two-attempt extraction around an injected LLM closure; the closure receives the retry notice
-/// on the second call.
-/// Finish-reason discipline is the caller's seam: a length-truncated reply must surface as
-/// `Fatal(LlmCallError::Terminal)`, never as ladder input; both attempts failing end in
-/// `ParseTerminal` carrying the last raw output for the audit store.
+/// Two-attempt extraction around an injected LLM closure; the closure receives the retry notice on the second
+/// call. Finish-reason discipline is the caller's seam: a length-truncated reply must surface as
+/// `Fatal(LlmCallError::Terminal)`, never as ladder input; both attempts failing end in `ParseTerminal`
+/// carrying the last raw output for the audit store.
 pub(crate) fn extract_with_retry(
     input: &ExtractionInput,
     llm: &mut dyn FnMut(Option<&str>) -> Result<String, LlmCallError>,
@@ -346,11 +338,10 @@ struct CanonicalizeCounts {
     sender_class_aliases: u32,
 }
 
-/// Ladder parse plus the hard guarantees: sender_class maps through [`SENDER_CLASS_ALIASES`]
-/// (each application counted) and anything outside the four classes makes the whole output
-/// schema-invalid (retry → terminal); scalar fields trimmed, topics clamped, `type`/`gesture`
-/// filtered to closed menus (off-menu drops to None, the rest lands), quoted names
-/// span-verified. `None` = the attempt does not count as an extraction.
+/// Ladder parse plus the hard guarantees: sender_class maps through [`SENDER_CLASS_ALIASES`] (each application
+/// counted) and anything outside the four classes makes the whole output schema-invalid (retry → terminal);
+/// scalar fields trimmed, topics clamped, `type`/`gesture` filtered to closed menus (off-menu drops to None,
+/// the rest lands), quoted names span-verified. `None` = the attempt does not count as an extraction.
 fn parse_and_canonicalize(
     raw: &str,
     input: &ExtractionInput,
@@ -444,11 +435,9 @@ pub(crate) fn completion_to_llm_result(
     completion_to_llm_result_noted(outcome).map(|ok| ok.content)
 }
 
-/// A length-truncated reply is terminal (truncated text is never parser input); any other
-/// failure is retryable.
-/// A successful reply keeps its finish-reason classification — absent and unrecognized labels
-/// still parse, but the caller counts them, because local model servers are known to mislabel
-/// completions.
+/// A length-truncated reply is terminal (truncated text is never parser input); any other failure is retryable.
+/// A successful reply keeps its finish-reason classification — absent and unrecognized labels still parse, but
+/// the caller counts them, because local model servers are known to mislabel completions.
 pub(crate) fn completion_to_llm_result_noted(
     outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
 ) -> Result<LlmOk, LlmCallError> {
@@ -472,13 +461,11 @@ pub(crate) fn completion_to_llm_result_noted(
     }
 }
 
-/// A quoted-name field survives only when it is a short span of the body itself, checked under a
-/// French-aware normalization (NFC, case fold, typographic apostrophes, whitespace collapse) so
-/// accent, case, and apostrophe variants all match.
-/// A name over ten words or absent from the body is a fabrication: nulled and counted; an empty
-/// name is plain absence, nulled without counting. A salutation name must quote the greeting
-/// region and a signature name the sign-off region — a span found elsewhere (account line, the
-/// other party's name, a few-shot leak) is fabrication, not evidence.
+/// A quoted-name field survives only when it is a short span of the body itself under a French-aware
+/// normalization (NFC, case fold, typographic apostrophes, whitespace collapse), so accent, case, and
+/// apostrophe variants all match. A name over ten words or absent from the body is a fabrication: nulled and
+/// counted; an empty name is plain absence. A salutation name must quote the greeting region and a signature
+/// name the sign-off region — a span found elsewhere is fabrication, not evidence.
 fn verify_quoted_name(field: &mut Option<String>, region: &str, fabrication_attempts: &mut u32) {
     if let Some(name) = field.take() {
         let name = name.trim();
@@ -782,8 +769,7 @@ const TYPED_FEWSHOTS: [FewShotPair; 4] = [
     },
 ];
 
-/// Appended as an extra user message on the retry call. Fixed text —
-/// never message-derived.
+/// Appended as an extra user message on the retry call. Fixed text — never message-derived.
 pub(crate) const TYPED_RETRY_NOTICE: &str = "The previous reply was not a valid JSON array matching the schema. Reply again with only the raw JSON array. No markdown fences, no backticks, no commentary.";
 
 /// One candidate the model found: what it is, what it is about, and where in the body it says
@@ -1698,8 +1684,7 @@ mod tests {
         assert!(!product.retried);
     }
 
-    /// The menu keeps meaning: a value with no alias and no menu slot
-    /// still rejects through retry -> terminal.
+    /// The menu keeps meaning: a value with no alias and no menu slot still rejects through retry -> terminal.
     #[test]
     fn unmappable_sender_class_still_rejects() {
         let raw = r#"{"language":"en","sender_class":"banana","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;

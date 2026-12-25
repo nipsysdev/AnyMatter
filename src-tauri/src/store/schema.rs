@@ -11,18 +11,16 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-/// Table wipe classes. DERIVED (job-recomputable): mailboxes, messages, conversations,
-/// conversation_members, contacts, messages_fts, sync_state. Imported rows (origin='import'
-/// mailboxes, import-band conversations) survive every wipe — no source to re-derive. AUTHORED
-/// (only store_reset deletes): user classifications + classification_current pointers, user
-/// facts, meta. MIXED (documented, never wiped): model/rules classifications and model facts —
-/// no re-derivation job exists, so deletion is permanent; per-row prompt_version/model_id
-/// enables selective distrust; any future re-derivation needs a user-wins source guard. Each
-/// layer repeats the law under its own stamp: kb (entities/persons/orgs/matters/… derived;
-/// entity_events, matter_status_events, entity_id_assignments authored — ids are data, hence
-/// FK-free), occasions (user tags/assignments authored; auto rows version-stamped detector
-/// output; authored delete/unassign markers survive). Bodies are per-row versioned
-/// (messages.body_version), no open-time wipe.
+/// Table wipe classes. DERIVED (job-recomputable): mailboxes, messages, conversations, conversation_members,
+/// contacts, messages_fts, sync_state; imported rows (origin='import' mailboxes, import-band conversations)
+/// survive every wipe — no source to re-derive. AUTHORED (only store_reset deletes): user classifications +
+/// classification_current pointers, user facts, meta. MIXED (documented, never wiped): model/rules
+/// classifications and model facts — no re-derivation job exists, so deletion is permanent; per-row
+/// prompt_version/model_id enables selective distrust; any future re-derivation needs a user-wins source guard.
+/// Each layer repeats the law under its own stamp: kb (entities/persons/orgs/matters/… derived; entity_events,
+/// matter_status_events, entity_id_assignments authored — ids are data, hence FK-free), occasions (user
+/// tags/assignments authored; auto rows version-stamped detector output; authored delete/unassign markers
+/// survive). Bodies are per-row versioned (messages.body_version), no open-time wipe.
 pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 
 /// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped
@@ -30,11 +28,10 @@ pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 /// text below, never an in-place upgrade.
 pub(crate) const SCHEMA_VERSION: i64 = 1;
 
-/// The complete current schema, created in one transaction on a fresh file or after a
-/// stamp-mismatch wipe. Facts, filings, extractions and the KB-adjacent tables carry no FK to
-/// the message store on purpose — their rows survive derivation wipes keyed on the stable
-/// messages.message_id. The vec0 virtual table requires the sqlite-vec module registered before
-/// the connection opens.
+/// The complete current schema, created in one transaction on a fresh file or after a stamp-mismatch wipe.
+/// Facts, filings, extractions and the KB-adjacent tables carry no FK to the message store on purpose — their
+/// rows survive derivation wipes keyed on the stable messages.message_id. The vec0 virtual table requires the
+/// sqlite-vec module registered before the connection opens.
 const CREATE_SQL: &str = r#"
 CREATE TABLE sync_state (
   k TEXT PRIMARY KEY,

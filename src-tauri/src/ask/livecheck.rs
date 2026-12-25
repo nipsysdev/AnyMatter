@@ -1,14 +1,10 @@
-//! Golden live regression for ask, pinned to seven checks; dev machine only, LIVE store opened
-//! strictly read-only.
-//! Answers are PII: full text goes to artifacts OUTSIDE the repo; stdout/JSON carry ids,
-//! outcomes, hashes only.
-//! Usage: ANYMATTER_MLX_BASE_URL=… cargo test --lib livecheck_run -- --ignored --nocapture (or
-//! LIVECHECK_SIDECAR_CMD; front-door scenarios also need the watchdog/door-harness binaries on
-//! PATH).
-//! Env: LIVECHECK_STORE (a non-app store derives its out dir beside itself), LIVECHECK_OUT_DIR,
-//! LIVECHECK_SIDECAR_CMD.
-//! Every check runs on every store — no shape skips; the corpus clock pins the sender-list
-//! window from the manifest's observed_as_of; ANYMATTER_FIXED_NOW stays the manual override.
+//! Golden live regression for ask, pinned to seven checks; dev machine only, LIVE store opened strictly
+//! read-only. Answers are PII: full text goes to artifacts OUTSIDE the repo; stdout/JSON carry ids, outcomes,
+//! hashes only. Usage: ANYMATTER_MLX_BASE_URL=… cargo test --lib livecheck_run -- --ignored --nocapture (or
+//! LIVECHECK_SIDECAR_CMD; front-door scenarios also need the watchdog/door-harness binaries on PATH). Env:
+//! LIVECHECK_STORE (a non-app store derives its out dir beside itself), LIVECHECK_OUT_DIR,
+//! LIVECHECK_SIDECAR_CMD. Every check runs on every store — no shape skips; the corpus clock pins the
+//! sender-list window from the manifest's observed_as_of; ANYMATTER_FIXED_NOW stays the manual override.
 
 mod corpus;
 
@@ -72,8 +68,7 @@ fn read_corpus_clock_pin(store: &Path) -> Option<String> {
     (!pin.is_empty()).then(|| pin.to_string())
 }
 
-/// Provided by LIVECHECK_CONTACT (the code ships a synthetic placeholder; the real token is
-/// machine-local).
+/// Provided by LIVECHECK_CONTACT (the code ships a synthetic placeholder; the real token is machine-local).
 fn contact_token() -> String {
     std::env::var("LIVECHECK_CONTACT").unwrap_or_else(|_| "zorbia".to_string())
 }
@@ -254,8 +249,7 @@ fn spawn_managed() -> Option<(String, String)> {
         return None;
     }
     let port: u16 = 60410 + (std::process::id() % 500) as u16;
-    // An aborted earlier run may have leaked a process still holding
-    // the port: reclaim it before spawning.
+    //  An aborted earlier run may have leaked a process still holding the port: reclaim it before spawning.
     sweep_port(port);
     let mut builder = std::process::Command::new(&command[0]);
     builder
@@ -291,8 +285,7 @@ fn spawn_managed() -> Option<(String, String)> {
     }
 }
 
-/// Exact-match argument sweep; the app's own sidecars use their own port range and pidfile
-/// lifecycle.
+/// Exact-match argument sweep; the app's own sidecars use their own port range and pidfile lifecycle.
 fn sweep_port(port: u16) {
     let marker = format!("--port {port}");
     let out = std::process::Command::new("pgrep")
@@ -316,8 +309,7 @@ fn sweep_port(port: u16) {
     }
 }
 
-/// Called at the END of livecheck_run: Drop-based cleanup does not run on every abort path of a
-/// test binary.
+/// Called at the END of livecheck_run: Drop-based cleanup does not run on every abort path of a test binary.
 fn shutdown_managed() {
     SIDECAR.with(|slot| {
         if let Some(mut guard) = slot.borrow_mut().take() {
@@ -584,14 +576,12 @@ fn contact_conversation_facts(conn: &Connection, contact: &str) -> Option<Conver
 /// be shorter than the expected row count.
 const _: () = assert!(executor::CONVERSATION_CAP >= super::HIT_LIMIT as i64);
 
-/// The conversation question pins the LOCKED answer shape, identical on every store: a typed
-/// form with outcome answered; at least one row, all message rows; every row backed by a
-/// distinct member of ONE conversation (the contact's newest); rows ordered oldest→newest; every
-/// row carrying a non-empty sanitized subject and sender display; row count equal to the
-/// conversation's deduped member count capped at the form's row limit; the answer text
-/// referencing the thread's subject.
-/// On a store whose newest conversation is a singleton, the shape reduces to the one-row form
-/// and still passes.
+/// The conversation question pins the LOCKED answer shape, identical on every store: a typed form with outcome
+/// answered; at least one row, all message rows; every row backed by a distinct member of ONE conversation (the
+/// contact's newest); rows ordered oldest→newest; every row carrying a non-empty sanitized subject and sender
+/// display; row count equal to the conversation's deduped member count capped at the form's row limit; the
+/// answer text referencing the thread's subject. On a store whose newest conversation is a singleton, the shape
+/// reduces to the one-row form and still passes.
 fn zorbia_conv_invariants(
     answer: &str,
     form: Option<&AnswerForm>,
@@ -1205,8 +1195,7 @@ fn livecheck_adhoc() {
     }
 }
 
-/// Standalone entry for the who-is backstop rescue alone; stdout carries invariant outcomes
-/// only.
+/// Standalone entry for the who-is backstop rescue alone; stdout carries invariant outcomes only.
 #[test]
 #[ignore = "dev-machine: live store + local model, writes local artifacts"]
 fn livecheck_backstop() {
@@ -1325,8 +1314,7 @@ fn require_frontdoor_watchdog() {
     );
 }
 
-/// Live processes whose full command line matches the pgrep pattern
-/// (pgrep excludes itself).
+/// Live processes whose full command line matches the pgrep pattern (pgrep excludes itself).
 fn matching_processes(pattern: &str) -> usize {
     std::process::Command::new("pgrep")
         .arg("-f")
@@ -1372,8 +1360,7 @@ fn sweep_frontdoor_port(port: u16) {
     };
     for pid in String::from_utf8_lossy(&out.stdout).split_whitespace() {
         if let Ok(pid) = pid.parse::<i32>() {
-            // Never signal ourselves: matches in this band are OUR
-            // leaked harness instances by construction.
+            //  Never signal ourselves: matches in this band are OUR leaked harness instances by construction.
             if pid != std::process::id() as i32 {
                 let _ = std::process::Command::new("kill")
                     .arg(pid.to_string())
@@ -1385,13 +1372,11 @@ fn sweep_frontdoor_port(port: u16) {
     }
 }
 
-/// Front-door lifecycle over the REAL sidecar: cold spawn under the watchdog; in-process
-/// adoption by a second consumer (shared claims, same base URL, no second spawn); spawner
-/// hard-death ('R' + EOF on the lifeline) must NOT reap the shared sidecar while another claim
-/// lives.
-/// Loads the real model (minutes on a cold cache); the watchdog's own reap after the last claim
-/// clears is NOT waited for — cleanup is explicit; the end state is zero swiftlm + zero watchdog
-/// on this door.
+/// Front-door lifecycle over the REAL sidecar: cold spawn under the watchdog; in-process adoption by a second
+/// consumer (shared claims, same base URL, no second spawn); spawner hard-death ('R' + EOF on the lifeline)
+/// must NOT reap the shared sidecar while another claim lives. Loads the real model (minutes on a cold cache);
+/// the watchdog's own reap after the last claim clears is NOT waited for — cleanup is explicit; the end state
+/// is zero swiftlm + zero watchdog on this door.
 #[test]
 #[ignore = "dev-machine: real sidecar spawn via the front door (model load; minutes cold)"]
 fn frontdoor_spawn_wrap_adopt_and_survive() {
@@ -1956,8 +1941,7 @@ fn non_default_store_derives_its_own_out_dir() {
     );
 }
 
-/// Read from the stamp beside the store, trimmed; absent or blank stamps read as None, so wall
-/// clock stands.
+/// Read from the stamp beside the store, trimmed; absent or blank stamps read as None, so wall clock stands.
 #[test]
 fn corpus_clock_pin_reads_the_stamp_beside_the_store() {
     let dir = crate::store::testutil::scratch("livecheck-clock-pin");

@@ -1,14 +1,11 @@
-//! Grounded Q&A over the local mail store: a router LLM call turns the question into a lookup
-//! decision via native function calling, and Rust executes it against the store.
-//! Search, counts, and plain sender-list answers are deterministic typed forms rendered by code;
-//! only tool-less questions (chit-chat) get model prose. A terms-narrowed sender list adds the
-//! verified picking seams.
-//! Router failures are honest: a transport failure answers with an unavailability message; a
-//! reply with no usable tool call gets one corrective retry, then a couldn't-decide message; a
-//! usable decision missing its language tag gets the same single retry, and its failure falls
-//! back to the first decision in English.
-//! PII rule: the question, prompts, and retrieved content stay in process and reach only the
-//! local model, never logs, error strings, or events.
+//! Grounded Q&A over the local mail store: a router LLM call turns the question into a lookup decision via
+//! native function calling, and Rust executes it against the store. Search, counts, and plain sender-list
+//! answers are deterministic typed forms rendered by code; only tool-less questions (chit-chat) get model
+//! prose; a terms-narrowed sender list adds the verified picking seams. Router failures are honest: a transport
+//! failure answers with an unavailability message; no usable tool call gets one corrective retry, then a
+//! couldn't-decide message; a missing language tag gets the same single retry, and its failure falls back to
+//! the first decision in English. PII rule: the question, prompts, and retrieved content stay in process and
+//! reach only the local model, never logs, error strings, or events.
 
 pub(crate) mod context;
 #[cfg(test)]
@@ -72,8 +69,7 @@ const LISTING_HIT_LIMIT: u32 = 16;
 /// Sized for the tool-call envelope (name + arguments JSON), not bare
 /// JSON; a 96-token budget clipped envelopes.
 pub(crate) const ROUTER_MAX_TOKENS: u32 = 192;
-/// Router decode is ~192 tokens plus prefill; anything beyond this is a wedged sidecar, not a
-/// slow one.
+/// Router decode is ~192 tokens plus prefill; anything beyond this is a wedged sidecar, not a slow one.
 pub(crate) const ROUTER_READ_TIMEOUT: Duration = Duration::from_secs(12);
 pub(crate) const RESPONDER_MAX_TOKENS: u32 = 512;
 pub(crate) const MAX_QUESTION_CHARS: usize = 1000;
@@ -82,8 +78,7 @@ const ERR_EMPTY_QUESTION: &str = "empty question";
 const ERR_STORE_INACTIVE: &str = "store inactive";
 const ERR_SEARCH_FAILED: &str = "search failed";
 
-/// The fixed error strings grounded_ask may return, byte-pinned by tests and matched on by
-/// callers.
+/// The fixed error strings grounded_ask may return, byte-pinned by tests and matched on by callers.
 pub(crate) const GROUNDED_ASK_FIXED_ERRORS: [&str; 4] = [
     ERR_LOCAL_MODEL,
     ERR_EMPTY_QUESTION,
@@ -91,8 +86,7 @@ pub(crate) const GROUNDED_ASK_FIXED_ERRORS: [&str; 4] = [
     ERR_SEARCH_FAILED,
 ];
 
-/// Only the GUI ask command passes an abort flag — the headless CLI passes none and can never
-/// see this string.
+/// Only the GUI ask command passes an abort flag — the headless CLI passes none and can never see this string.
 pub(crate) const ERR_ASK_CANCELLED: &str = "ask cancelled";
 
 /// Safety net for waiting out one in-flight background model call: a healthy tick can
@@ -101,10 +95,9 @@ pub(crate) const ERR_ASK_CANCELLED: &str = "ask cancelled";
 /// exit.
 const WAIT_MODEL_FREE_CAP: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// Cooperative cancellation for in-flight asks: the panel registers one flag per request id,
-/// `ask_cancel` arms it, and the ask path honors it at phase boundaries and between stream lines
-/// — the model work stops, not just the rendering.
-/// A cancel arriving before the ask registers plants an armed flag so the race closes; a flag
+/// Cooperative cancellation for in-flight asks: the panel registers one flag per request id, `ask_cancel` arms
+/// it, and the ask path honors it at phase boundaries and between stream lines — the model work stops, not just
+/// the rendering. A cancel arriving before the ask registers plants an armed flag so the race closes; a flag
 /// retires when its ask settles.
 #[derive(Default)]
 pub struct AskAborts(Mutex<HashMap<u64, Arc<AtomicBool>>>);
@@ -196,8 +189,7 @@ pub async fn ask(
     on_event: tauri::ipc::Channel<AskEvent>,
 ) -> Result<String, String> {
     if !state.is_ready() {
-        // A failed spawn and a slow warmup are different truths; the
-        // panel's error copy for each says so.
+        //  A failed spawn and a slow warmup are different truths; the panel's error copy for each says so.
         let failed = state.snapshot().phase == crate::mlx::MlxPhase::Failed;
         return Err(if failed {
             "MLX server failed"
@@ -225,8 +217,7 @@ pub async fn ask(
     tauri::async_runtime::spawn_blocking(move || {
         let server = app.try_state::<crate::mlx::MlxServer>();
         let _user_ask = server.as_ref().map(|s| s.yield_guard());
-        // External-mode asks point at someone else's server and must
-        // take no cross-process ask lock.
+        //  External-mode asks point at someone else's server and must take no cross-process ask lock.
         let ask_door =
             (!matches!(runtime_config(), Runtime::External { .. })).then(FrontDoor::from_env);
         let mut emit = |ev: AskEvent| {
@@ -307,11 +298,10 @@ impl AskEmbedder {
         }
     }
 
-/// The query vector for a term search, or None. The topic is the router's terms joined by spaces
-/// — the same words the keyword arm searches, minus the FTS quoting (quote syntax would pollute
-/// the embedding input); scope-only decisions stay keyword-shaped.
-/// Resolution is read-only: an incomplete model cache degrades to keyword-only — the download
-/// belongs to the backfill thread alone.
+    /// The query vector for a term search, or None: the topic is the router's terms joined by spaces — the same
+    /// words the keyword arm searches, minus the FTS quoting (quote syntax would pollute the embedding input);
+    /// scope-only decisions stay keyword-shaped. Resolution is read-only: an incomplete model cache degrades to
+    /// keyword-only — the download belongs to the backfill thread alone.
     fn query_vector(&mut self, decision: &RouterDecision) -> Option<Vec<f32>> {
         if decision.action != Action::Search || decision.terms.is_empty() {
             return None;
@@ -335,11 +325,10 @@ impl AskEmbedder {
     }
 }
 
-/// The ask path's observation clock: wall time, or the instant pinned by ANYMATTER_FIXED_NOW
-/// (RFC 3339) for deterministic corpus runs — the eval client and the livecheck battery source
-/// it from the corpus manifest's `observed_as_of` by default.
-/// A honoured pin prints one notice per process (the GUI shares this seam, so a stale inherited
-/// pin must be visible); an unparseable value warns with the raw text only and falls back to
+/// The ask path's observation clock: wall time, or the instant pinned by ANYMATTER_FIXED_NOW (RFC 3339) for
+/// deterministic corpus runs — the eval client and the livecheck battery source it from the corpus manifest's
+/// `observed_as_of` by default. A honoured pin prints one notice per process (the GUI shares this seam, so a
+/// stale inherited pin must be visible); an unparseable value warns with the raw text only and falls back to
 /// wall time — a broken pin must never break asking.
 const FIXED_NOW_ENV: &str = "ANYMATTER_FIXED_NOW";
 
@@ -392,8 +381,7 @@ impl FixedNowGuard {
         Self { prior }
     }
 
-    /// Force the wall clock by unsetting the pin, restoring the
-    /// prior value on drop.
+    /// Force the wall clock by unsetting the pin, restoring the prior value on drop.
     fn absent() -> Self {
         let prior = std::env::var_os(FIXED_NOW_ENV);
         std::env::remove_var(FIXED_NOW_ENV);
@@ -432,8 +420,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `YYYY-MM-DD` with real calendar bounds (leap years included) to
-/// days since the epoch.
+/// `YYYY-MM-DD` with real calendar bounds (leap years included) to days since the epoch.
 fn date_to_days(date: &str) -> Option<i64> {
     let mut parts = date.split('-');
     let year = digit_field(parts.next()?.as_bytes(), 4)?;
@@ -516,14 +503,11 @@ fn parse_rfc3339_unix(raw: &str) -> Option<i64> {
     Some(days * 86_400 + seconds_of_day - offset)
 }
 
-/// Shared ask wiring (app command + headless CLI): loopback gate, truncation, store check,
-/// router/retrieval, ask_once.
-/// resource/cache roots locate the embedding model (env → bundled → app-data cache, read-only —
-/// never downloads here).
-/// ask_door is Some only for sidecar asks: the cross-process ask lock pauses background
-/// extraction for the ask's duration.
-/// abort arms cooperative cancellation at phase boundaries (GUI flag; headless None) →
-/// ERR_ASK_CANCELLED. Fixed matchable errors: GROUNDED_ASK_FIXED_ERRORS; anything else is
+/// Shared ask wiring (app command + headless CLI): loopback gate, truncation, store check, router/retrieval,
+/// ask_once. resource/cache roots locate the embedding model (env → bundled → app-data cache, read-only — never
+/// downloads here). ask_door is Some only for sidecar asks: the cross-process ask lock pauses background
+/// extraction for the ask's duration. abort arms cooperative cancellation at phase boundaries (GUI flag;
+/// headless None) → ERR_ASK_CANCELLED. Fixed matchable errors: GROUNDED_ASK_FIXED_ERRORS; anything else is
 /// transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
@@ -562,8 +546,7 @@ pub(crate) fn grounded_ask(
     let mut oneliner = oneliner::MlxOneLinerSelector::new(base_url, model);
     let mut ask_embedder = AskEmbedder::new(resource_root, cache_root);
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
-        // The ONNX embed runs outside the store hold; knn and
-        // hydration run inside it (short-hold contract).
+        //  The ONNX embed runs outside the store hold; knn and hydration run inside it (short-hold contract).
         let query_vector = ask_embedder.query_vector(decision);
         store
             .with_conn(|conn| execute(conn, decision, now_unix, query_vector.as_deref()))
@@ -592,11 +575,10 @@ pub(crate) fn grounded_ask(
     )
 }
 
-/// The ask-side busy wait: the ask lock stops background loops from STARTING new calls, but the
-/// single-slot server may still be computing one that started earlier — wait it out instead of
-/// racing the slot and dying on the router call's read timeout.
-/// Emits the waiting status periodically; honors the abort flag on the wait's own poll cadence;
-/// past the safety-net cap delivers the busy advisory. `None` means the slot was free.
+/// The ask-side busy wait: the ask lock stops background loops from STARTING new calls, but the single-slot
+/// server may still be computing one that started earlier — wait it out instead of racing the slot and dying on
+/// the router call's read timeout. Emits the waiting status periodically; honors the abort flag on the wait's
+/// own poll cadence; past the safety-net cap delivers the busy advisory. `None` means the slot was free.
 #[allow(clippy::manual_is_multiple_of)]
 fn wait_out_busy_model(
     door: &FrontDoor,
@@ -612,8 +594,7 @@ fn wait_out_busy_model(
         phase: AskPhase::SearchingMail,
         text: Some(fixed::phase_waiting_model(Lang::En)),
     });
-    // Re-emit the waiting status every ~10s (50 poll intervals) so a
-    // long wait stays visibly alive.
+    //  Re-emit the waiting status every ~10s (50 poll intervals) so a long wait stays visibly alive.
     let mut polls: u32 = 0;
     let mut on_poll = || {
         polls += 1;
@@ -756,12 +737,10 @@ impl Router for ToolsRouter<'_> {
     ) -> Result<CompletionOutcome, String> {
         let mut messages = vec![serde_json::json!({ "role": "user", "content": prompt })];
         if let Some((failed, instruction)) = corrective_for {
-            // Protocol-correct echo of the failed turn: a prose reply echoes as plain assistant
-            // content; a tool attempt echoes as the assistant turn carrying its tool_calls,
-            // followed by a tool-role message keyed to the call id — the OpenAI conversation
-            // shape a tool call obligates.
-            // The tool-role string matches the instruction class: a call valid minus the
-            // language tag is told exactly that.
+            // Protocol-correct echo of the failed turn: a prose reply echoes as plain assistant content; a tool
+            // attempt echoes as the assistant turn carrying its tool_calls, followed by a tool-role message
+            // keyed to the call id — the OpenAI conversation shape a tool call obligates. The tool-role string
+            // matches the instruction class: a call valid minus the language tag is told exactly that.
             let tool_reply = if instruction == missing_lang_instruction() {
                 crate::ask::router::MISSING_LANG_TOOL_REPLY
             } else {
@@ -801,8 +780,7 @@ impl Router for ToolsRouter<'_> {
     }
 }
 
-/// The routed outcome for one question: a decision with its
-/// provenance, or one of the two honest terminals.
+/// The routed outcome for one question: a decision with its provenance, or one of the two honest terminals.
 pub(crate) enum RouteOutcome {
     Decided {
         decision: RouterDecision,
@@ -821,11 +799,10 @@ fn decide(outcome: &CompletionOutcome) -> Option<RouterDecision> {
     parse_tool_arguments(action, &call.arguments)
 }
 
-/// One router call plus at most one corrective retry: a transport failure never retries —
-/// Unavailable; no usable tool call gets exactly one retry, then Undecided; a usable decision
-/// missing its language tag gets the same single retry.
-/// That retry can only improve it: a retry failing at transport or returning unusable proceeds
-/// with the FIRST decision in English — a missing tag never discards an otherwise-good answer.
+/// One router call plus at most one corrective retry: a transport failure never retries — Unavailable; no
+/// usable tool call gets exactly one retry, then Undecided; a usable decision missing its language tag gets the
+/// same single retry. That retry can only improve it: a retry failing at transport or returning unusable
+/// proceeds with the FIRST decision in English — a missing tag never discards an otherwise-good answer.
 pub(crate) fn route_question(question: &str, router: &mut dyn Router) -> RouteOutcome {
     let prompt = router_prompt(question);
     let truncated =
@@ -897,11 +874,9 @@ pub(crate) struct RouterTrace {
     pub(crate) terms: Vec<String>,
     pub(crate) unread_only: bool,
     pub(crate) conversation: bool,
-    /// model | retried | unavailable | undecided — where the outcome
-    /// came from.
+    /// model | retried | unavailable | undecided — where the outcome came from.
     pub(crate) provenance: &'static str,
-    /// The deterministic who-is guard rewrote the decision: the
-    /// shape is the guard's, not the model's.
+    /// The deterministic who-is guard rewrote the decision: the shape is the guard's, not the model's.
     pub(crate) backstop: bool,
     /// The decision should not be fully trusted: its source reply was truncated mid-decision, or
     /// no decision exists at all.
@@ -1237,15 +1212,13 @@ pub(crate) fn execute(
     }
 }
 
-/// The full ask flow with every effect injected: store access, the router LLM call, the
-/// sender-list selection/one-liner seams, the one remaining responder call, and event emission.
-/// Search, counts, and plain sender-list decisions answer as typed forms rendered by code — no
-/// narration call; only the tool-less answer_directly path and the narrowed sender-list
-/// verification produce model calls.
-/// Routing is honest: a transport failure answers with the unavailability message, never
-/// retried; no usable tool call gets ONE corrective retry, then the couldn't-decide message; a
-/// missing language tag gets the same single retry, and a failed retry proceeds with the FIRST
-/// decision in English.
+/// The full ask flow with every effect injected: store access, the router LLM call, the sender-list
+/// selection/one-liner seams, the one remaining responder call, and event emission. Search, counts, and plain
+/// sender-list decisions answer as typed forms rendered by code — no narration call; only the tool-less
+/// answer_directly path and the narrowed sender-list verification produce model calls. Routing is honest: a
+/// transport failure answers with the unavailability message, never retried; no usable tool call gets ONE
+/// corrective retry, then the couldn't-decide message; a missing language tag gets the same single retry, and a
+/// failed retry proceeds with the FIRST decision in English.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_once(
     question: &str,
@@ -1258,8 +1231,7 @@ pub(crate) fn ask_once(
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
 ) -> Result<String, String> {
-    // The routed language arrives only with a decision; until then
-    // the standing sentence is English.
+    //  The routed language arrives only with a decision; until then the standing sentence is English.
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
         text: Some(fixed::phase_searching(Lang::En)),
@@ -1474,11 +1446,10 @@ fn bare_form(outcome: Outcome, lang: Lang) -> AnswerForm {
     }
 }
 
-/// Deliver the sender-list answer for a decided `list_senders` call: without terms the answer is
-/// deterministic — a people-count lead, every person row, the automated-mail sentence, zero
-/// model calls; with terms the picker selects and the one-liner verifies.
-/// The two honest picker terminals answer with their fixed sentences and never fake rows;
-/// `window_days` is the window actually used.
+/// Deliver the sender-list answer for a decided `list_senders` call: without terms the answer is deterministic
+/// — a people-count lead, every person row, the automated-mail sentence, zero model calls; with terms the
+/// picker selects and the one-liner verifies. The two honest picker terminals answer with their fixed sentences
+/// and never fake rows; `window_days` is the window actually used.
 #[allow(clippy::too_many_arguments)]
 fn sender_list_outcome(
     rollup: senders::rollup::SenderRollup,
@@ -1607,8 +1578,7 @@ fn sender_list_outcome(
     }
 }
 
-/// Stamp the narrowed path's verification counts onto the trace;
-/// every other path leaves them absent.
+/// Stamp the narrowed path's verification counts onto the trace; every other path leaves them absent.
 fn record_sender_verification(
     trace: &mut Option<RouterTrace>,
     picked: u32,
@@ -1691,8 +1661,7 @@ fn sender_display(hit: &SearchHit, directory: &identity::Directory) -> String {
         .unwrap_or_default()
 }
 
-/// The router's sender takes precedence over to; reference words ("me", "us", "you") name no
-/// one.
+/// The router's sender takes precedence over to; reference words ("me", "us", "you") name no one.
 fn person_named(decision: &RouterDecision) -> Option<&str> {
     let reference_words = [
         "me", "myself", "my", "mine", "us", "our", "ours", "you", "your", "yourself", "i", "we",
@@ -2055,8 +2024,7 @@ mod tests {
         );
     }
 
-    /// The facts answer fills the typed slot by code and never calls the responder: the value is
-    /// stored data.
+    /// The facts answer fills the typed slot by code and never calls the responder: the value is stored data.
     #[test]
     fn facts_question_fills_the_value_without_responder() {
         let mut responder = unused_responder();
@@ -2219,8 +2187,7 @@ mod tests {
         assert_eq!(form.value, Some(FormValue::text("due November 15")));
     }
 
-    /// A newer user-rejected row never changes the served value, but the note says a newer value
-    /// was dismissed.
+    /// A newer user-rejected row never changes the served value, but the note says a newer value was dismissed.
     #[test]
     fn newer_rejection_annotates_the_fact_note() {
         let mut responder = unused_responder();
@@ -2479,8 +2446,7 @@ mod tests {
         assert_eq!(trace.provenance, ROUTE_UNDECIDED);
     }
 
-    /// Script exhaustion surfaces as a readable error naming the call
-    /// class, instead of a remove(0) panic.
+    /// Script exhaustion surfaces as a readable error naming the call class, instead of a remove(0) panic.
     #[test]
     fn fake_router_exhaustion_names_the_wanted_call() {
         let mut router = FakeRouter::new(vec![Ok(tool_reply("count_mail", r#"{"since_days":7}"#))]);
@@ -2833,8 +2799,7 @@ mod tests {
         );
     }
 
-    /// The listing cap is sixteen sender-diverse slots, not the eight
-    /// of a scoped search.
+    /// The listing cap is sixteen sender-diverse slots, not the eight of a scoped search.
     #[test]
     fn listing_rows_cap_at_sixteen() {
         let hits: Vec<SearchHit> = (0..20)
@@ -2862,8 +2827,7 @@ mod tests {
         );
     }
 
-    /// A conversation over the cap keeps its newest tail — the LAST
-    /// eight hits, still presented oldest-first.
+    /// A conversation over the cap keeps its newest tail — the LAST eight hits, still presented oldest-first.
     #[test]
     fn conversation_rows_keep_the_newest_tail_chronological() {
         let hits: Vec<SearchHit> = (0..20)
@@ -3190,8 +3154,7 @@ mod tests {
         assert!(scopes.senders.is_empty());
         assert_eq!(scopes.recipients, contact);
 
-        // The user's own address as sender is legitimate ("what did I
-        // send from my alt address") and stays.
+        //  The user's own address as sender is legitimate ("what did I send from my alt address") and stays.
         let mut scopes = executor::ContactScopes {
             senders: vec!["me@x.test".to_string()],
             recipients: Vec::new(),
@@ -3199,8 +3162,7 @@ mod tests {
         swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
         assert_eq!(scopes.senders, vec!["me@x.test".to_string()]);
 
-        // Outside the sent mailbox, a contact as sender is "mail from
-        // them" and is untouched.
+        //  Outside the sent mailbox, a contact as sender is "mail from them" and is untouched.
         let mut scopes = executor::ContactScopes {
             senders: contact.clone(),
             recipients: Vec::new(),
@@ -3383,8 +3345,7 @@ mod tests {
         assert_eq!(scopes.senders, vec!["info@zorbia.example".to_string()]);
         assert!(scopes.recipients.is_empty());
 
-        // Standalone, an own sender scope stays ("from my alt
-        // address"). With no recipient, nothing drops.
+        //  Standalone, an own sender scope stays ("from my alt address"). With no recipient, nothing drops.
         let mut scopes = executor::ContactScopes {
             senders: vec!["Lex Person".to_string()],
             recipients: Vec::new(),
@@ -3430,8 +3391,7 @@ mod tests {
         assert!(form.rows.is_empty());
     }
 
-    /// The same refusal in French: the router's lang hint picks the
-    /// fixed sentence's language.
+    /// The same refusal in French: the router's lang hint picks the fixed sentence's language.
     #[test]
     fn zero_hits_person_refusal_renders_in_the_questions_language() {
         let mut responder = unused_responder();
@@ -4057,14 +4017,12 @@ mod tests {
             parse_rfc3339_unix("2024-02-29T00:00:00Z"),
             Some(1_709_164_800)
         );
-        // The calendar ceiling: no i64-day overflow on the last
-        // representable four-digit year.
+        //  The calendar ceiling: no i64-day overflow on the last representable four-digit year.
         assert_eq!(
             parse_rfc3339_unix("9999-12-31T23:59:59Z"),
             Some(253_402_300_799)
         );
-        // The largest zone offset denotes the same instant as its UTC
-        // spelling.
+        //  The largest zone offset denotes the same instant as its UTC spelling.
         assert_eq!(
             parse_rfc3339_unix("2026-03-13T14:00:00+14:00"),
             parse_rfc3339_unix("2026-03-13T00:00:00Z")
@@ -4110,8 +4068,7 @@ mod tests {
         std::env::set_var(FIXED_NOW_ENV, "2026-03-13T00:00:00Z");
         assert_eq!(ask_now_unix(), 1_773_360_000);
 
-        // Trailing shell whitespace must not silently degrade a pin
-        // to wall clock.
+        //  Trailing shell whitespace must not silently degrade a pin to wall clock.
         std::env::set_var(FIXED_NOW_ENV, "  2026-03-13T00:00:00Z \n");
         assert_eq!(ask_now_unix(), 1_773_360_000);
 
@@ -4250,8 +4207,7 @@ mod tests {
         assert_eq!(first.subject.as_deref(), Some("note"));
         assert_eq!(first.message_count, Some(1));
         assert_eq!(first.date_unix_s, Some(now - 10));
-        // The lead sentence rides plain_text so the GUI's form surface states the people count
-        // and window.
+        //  The lead sentence rides plain_text so the GUI's form surface states the people count and window.
         let automated_line = "Plus automated mail: noreply@machines.example \u{d7}3.";
         assert_eq!(
             form.plain_text.as_deref(),
@@ -4317,8 +4273,7 @@ mod tests {
             result.ends_with("Plus de messages automatiques : noreply@machines.example \u{d7}3.")
         );
 
-        // An explicit since_days from the question states its own
-        // window in the lead, not the 14-day default.
+        //  An explicit since_days from the question states its own window in the lead, not the 14-day default.
         let mut form = None;
         let result = ask_once(
             "who emailed me this week?",
@@ -4807,8 +4762,7 @@ mod tests {
         assert_eq!(trace.filtered, Some(0));
     }
 
-    /// A NONE selection answers the honest empty outcome with the picker's drop count carried on
-    /// the form.
+    /// A NONE selection answers the honest empty outcome with the picker's drop count carried on the form.
     #[test]
     fn narrowed_sender_list_with_a_none_selection_answers_no_match() {
         let rollup = senders::rollup::SenderRollup {
@@ -4853,8 +4807,7 @@ mod tests {
         assert_eq!(trace.filtered, Some(0));
     }
 
-    /// Every picked row judged irrelevant is still the honest empty answer, never a fabricated
-    /// row.
+    /// Every picked row judged irrelevant is still the honest empty answer, never a fabricated row.
     #[test]
     fn narrowed_sender_list_with_all_irrelevant_answers_no_match() {
         let rollup = senders::rollup::SenderRollup {
@@ -5098,8 +5051,7 @@ mod tests {
         assert!(form.rows.is_empty());
     }
 
-    /// The emit boundary refuses an invalid typed value on both consumers; a valid value passes
-    /// untouched.
+    /// The emit boundary refuses an invalid typed value on both consumers; a valid value passes untouched.
     #[test]
     fn deliver_form_drops_an_invalid_typed_value() {
         use form::{FormValue, ValueKind};

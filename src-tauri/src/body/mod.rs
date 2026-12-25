@@ -1,38 +1,26 @@
-//! Extract and clean message bodies from raw RFC 5322 message bytes.
-//!
-//! Pipeline: MIME parse → a genuine `text/plain` part when present →
-//! else DOM-cut `body_html(0)`, converted with html2text → strip
-//! quoted replies and signatures. The plain branch must run first.
-//! `body_text` fabricates text from HTML. `body_html` fabricates HTML
-//! from plain.
-//!
-//! Privacy contract: text handled here is message-derived. It lands
-//! in the store DB only, never in logs, errors, or events. Log
-//! counts, phases, and row ids exclusively.
+//! Extract and clean message bodies from raw RFC 5322 bytes: MIME parse → a genuine `text/plain` part when
+//! present → else DOM-cut `body_html(0)` converted with html2text → strip quoted replies and signatures; the
+//! plain branch must run first; `body_text` fabricates text from HTML, `body_html` fabricates HTML from plain.
+//! PRIVACY: text handled here is message-derived — it lands in the store DB only, never in logs, errors, or
+//! events.
 
 pub(crate) mod domcut;
 pub(crate) mod reply;
 
 use mail_parser::{ContentType, Message, MessageParser, MimeHeaders};
 
-/// Stored bodies are capped: beyond this the tail is noise for search,
-/// grounding, and extraction alike.
+/// Stored bodies are capped: beyond this the tail is noise for search, grounding, and extraction alike.
 const MAX_BODY_CHARS: usize = 100_000;
 
-/// html2text renders recursively; hostile nesting deeper than this
-/// would overflow the stack (which no catch_unwind survives). Deeply
-/// nested mail falls back to mail-parser's flat converter instead.
+/// html2text renders recursively; hostile nesting deeper than this would overflow the stack
+/// (which no catch_unwind survives) — deeply nested mail falls back to mail-parser's flat
+/// converter.
 const MAX_DOM_DEPTH: usize = 512;
 
-/// Extract and clean a body from raw RFC 5322 message bytes.
-/// The import path's single body derivation.
-///
-/// None = no usable body: unparseable MIME, or blank body. Callers
-/// record a terminal "unavailable" state, never an error.
-///
-/// SAFETY: html2text 0.17.1 has input-driven slicing panics from
-/// multibyte characters at wrap boundaries. A poison message unwinds
-/// to None here instead of killing the import.
+/// The import path's single body derivation. None = no usable body: unparseable MIME, or blank
+/// body — callers record a terminal "unavailable" state, never an error.
+/// SAFETY: html2text 0.17.1 has input-driven slicing panics from multibyte characters at wrap
+/// boundaries; a poison message unwinds to None here instead of killing the import.
 pub(crate) fn clean_message_bytes(raw: &[u8]) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let message = MessageParser::default().parse(raw)?;
@@ -51,11 +39,8 @@ fn truncate_chars(text: String) -> String {
     }
 }
 
-/// Text of the first `text/plain` part carrying non-whitespace
-/// content. Parts marked as attachments are skipped — a `notes.txt`
-/// attached to an HTML mail is not the body. A missing Content-Type
-/// header defaults to text/plain (RFC 2045), which mail-parser honors
-/// when classifying bare RFC5322 bodies as text.
+/// Parts marked as attachments are skipped — a `notes.txt` attached to an HTML mail is not the
+/// body. A missing Content-Type header defaults to text/plain (RFC 2045).
 fn first_plain_text(message: &Message) -> Option<String> {
     message
         .parts
@@ -83,12 +68,10 @@ fn is_plain_text(content_type: Option<&ContentType>) -> bool {
     }
 }
 
-/// HTML branch: cut client quote structures in the DOM, then convert
-/// the surviving markup to text. Hostile nesting beyond
-/// [`MAX_DOM_DEPTH`] uses mail-parser's flat converter (naive but
-/// non-recursive) rather than risk html2text's stack. A conversion
-/// failure yields empty text, which the final blank check turns into
-/// None.
+/// Cut client quote structures in the DOM, then convert the surviving markup to text; hostile
+/// nesting beyond [`MAX_DOM_DEPTH`] uses mail-parser's flat converter rather than risk
+/// html2text's stack. A conversion failure yields empty text, which the final blank check turns
+/// into None.
 fn html_body_text(message: &Message) -> Option<String> {
     let html = message.body_html(0)?;
     let kept = domcut::cut(&html).html;

@@ -435,8 +435,7 @@ fn oracle_self_test_failure_fails_the_command() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A manifest predating the email_mentions table must be refused
-/// loudly, with a pointer to re-rendering it.
+/// A manifest predating the email_mentions table must be refused loudly, with a pointer to re-rendering it.
 #[test]
 fn manifest_without_email_mentions_is_rejected_loudly() {
     let dir = scratch_dir("no-mentions");

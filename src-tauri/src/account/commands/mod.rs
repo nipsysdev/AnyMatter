@@ -1,6 +1,5 @@
-//! Blocking bodies for the account commands: each takes the store
-//! lock and touches the disk, so every body runs on the blocking
-//! pool via `spawn_blocking`; a join failure means the body panicked.
+//! Blocking bodies: each takes the store lock and touches the disk, so every body runs on the
+//! blocking pool via `spawn_blocking`; a join failure means the body panicked.
 
 mod clear;
 mod import;

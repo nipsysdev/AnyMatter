@@ -1,25 +1,22 @@
-//! Human-vs-automated header sniff: a pure scheduling hint for lane ordering, seven ordered
-//! rules, first match wins. A missing header is absent and its rule falls through; the verdict
-//! is never persisted and never a classification record.
-//! Store side: [`SniffHeaders`] is the capture shape mbox import writes once into
-//! `message_sniff_headers` at parse, and [`load`] reads it back for the scheduler. Values are
-//! store-only (PII class of `messages.sender`), never logs.
+//! Human-vs-automated header sniff: a pure scheduling hint for lane ordering, seven ordered rules, first match
+//! wins; a missing header is absent and its rule falls through; the verdict is never persisted and never a
+//! classification record. Store side: [`SniffHeaders`] is the capture shape mbox import writes once into
+//! `message_sniff_headers` at parse, and [`load`] reads it back for the scheduler; values are store-only (PII
+//! class of `messages.sender`), never logs.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// Sniff inputs for one message: raw header values, case-insensitive; empty/whitespace = absent;
-/// None/false means the header was unavailable and every rule keyed on it falls through.
-/// mbox rows capture all fields at parse; rows without a sniff row fall back to the sender
-/// localpart — rules 1–5 and Return-Path stay dark (accepted recall gap: a missed automated mail
-/// only gets human priority).
+/// Sniff inputs for one message: raw header values, case-insensitive; empty/whitespace = absent; None/false
+/// means the header was unavailable and every rule keyed on it falls through. mbox rows capture all fields at
+/// parse; rows without a sniff row fall back to the sender localpart — rules 1–5 and Return-Path stay dark
+/// (accepted recall gap: a missed automated mail only gets human priority).
 #[derive(Debug, Clone, Default)]
 pub struct MailHeaders<'a> {
     /// `Auto-Submitted` value (RFC 3834), e.g. `auto-generated`.
     pub auto_submitted: Option<&'a str>,
     /// `List-Id` value (RFC 2919). Presence alone is the signal.
     pub list_id: Option<&'a str>,
-    /// `List-Unsubscribe` value (RFC 2369/8058). Presence alone is
-    /// the signal.
+    /// `List-Unsubscribe` value (RFC 2369/8058). Presence alone is the signal.
     pub list_unsubscribe: Option<&'a str>,
     /// `Precedence` value. Only `bulk`, `junk`, `list` count.
     pub precedence: Option<&'a str>,
@@ -37,8 +34,7 @@ pub struct MailHeaders<'a> {
     pub from_local: Option<&'a str>,
 }
 
-/// True when the message sniffs machine-sent. Pure; the first
-/// matching rule wins, else human.
+/// True when the message sniffs machine-sent. Pure; the first matching rule wins, else human.
 pub fn is_automated(h: &MailHeaders) -> bool {
     if let Some(v) = value(h.auto_submitted) {
         // RFC 3834: an explicit "no" means human-sent — fall through.
@@ -76,8 +72,7 @@ pub fn is_automated(h: &MailHeaders) -> bool {
     false
 }
 
-/// Trimmed, non-empty header value; empty or whitespace-only is
-/// absent.
+/// Trimmed, non-empty header value; empty or whitespace-only is absent.
 fn value(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim).filter(|v| !v.is_empty())
 }
@@ -177,8 +172,7 @@ impl SniffHeaders {
         out
     }
 
-    /// Borrow view for the sniff itself: [`is_automated`] consumes
-    /// this.
+    /// Borrow view for the sniff itself: [`is_automated`] consumes this.
     pub fn headers(&self) -> MailHeaders<'_> {
         MailHeaders {
             auto_submitted: self.auto_submitted.as_deref(),
@@ -209,8 +203,7 @@ impl SniffHeaders {
             && self.from_local.is_none()
     }
 
-    /// Write-once insert (`INSERT OR IGNORE`): capture happens at ingestion and is never
-    /// updated.
+    /// Write-once insert (`INSERT OR IGNORE`): capture happens at ingestion and is never updated.
     pub fn write_once(&self, conn: &Connection, message_id: i64) -> rusqlite::Result<usize> {
         let flags = x_auto_flags(self.x_autoreply, self.x_autorespond, self.x_loop);
         conn.execute(
@@ -642,8 +635,7 @@ mod tests {
         assert!(sniff.is_absent());
     }
 
-    /// The loader prefers the sniff row over the sender column — even
-    /// when they disagree.
+    /// The loader prefers the sniff row over the sender column — even when they disagree.
     #[test]
     fn load_prefers_the_table_row() {
         let (store, dir) = crate::store::testutil::crafted("sniff-prefers-row");
@@ -673,8 +665,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// No sniff row → the pre-v20 world: only the sender localpart is
-    /// derivable, lowercased.
+    /// No sniff row → the pre-v20 world: only the sender localpart is derivable, lowercased.
     #[test]
     fn load_falls_back_to_sender_localpart() {
         let (store, dir) = crate::store::testutil::crafted("sniff-fallback");
@@ -700,8 +691,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Write-once: a second capture for the same message leaves the
-    /// original row untouched.
+    /// Write-once: a second capture for the same message leaves the original row untouched.
     #[test]
     fn write_once_never_updates() {
         let (store, dir) = crate::store::testutil::crafted("sniff-write-once");

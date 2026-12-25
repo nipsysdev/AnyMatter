@@ -1,10 +1,8 @@
-//! Headless drains: background thread looping extraction_tick until idle, then filing_tick until
-//! idle, then one layer-0 pass (small corpora still land deterministic facts). LLMs injected as
-//! closures (tests use fakes; CLI wires network adapters).
-//! Per-claim streak logic plus a coarser TRANSPORT_STREAK_LIMIT per phase so a dead endpoint
-//! cannot stamp the whole archive terminal.
-//! PRIVACY: logs stay counts-and-codes; pipeline_status may name the last completed
-//! sender/subject and matter subjects — only when a local driver pulls it.
+//! Headless drains: background thread looping extraction_tick until idle, then filing_tick until idle, then one
+//! layer-0 pass (small corpora still land deterministic facts); LLMs injected as closures (tests use fakes; CLI
+//! wires network adapters). Per-claim streak logic plus a coarser TRANSPORT_STREAK_LIMIT per phase so a dead
+//! endpoint cannot stamp the whole archive terminal. PRIVACY: logs stay counts-and-codes; pipeline_status may
+//! name the last completed sender/subject and matter subjects — only when a local driver pulls it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -44,8 +42,7 @@ const ASK_PRIORITY_SKIP_PAUSE: Duration = Duration::from_millis(200);
 /// How long the filing drain rests when a tick idles but claimable work remains — the drain must
 /// not declare itself done while its own counts show pending.
 const FILING_DEFER_PAUSE: Duration = Duration::from_millis(500);
-/// How long a graceful stop waits for an in-flight tick before
-/// detaching the worker.
+/// How long a graceful stop waits for an in-flight tick before detaching the worker.
 const JOIN_GRACE: Duration = Duration::from_secs(5);
 /// One line per interval also bounds what a downstream 64KiB stderr ring buffer must absorb.
 const PROGRESS_LINE_INTERVAL: Duration = Duration::from_secs(5);
@@ -54,11 +51,9 @@ const FILING_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 /// Completed items before an ETA is shown: the rate over the first
 /// few items is noise, and a wrong ETA is worse than none.
 const ETA_WARMUP_DONE: u64 = 5;
-/// How many of the last completed email's facts the status payload
-/// keeps — the newest 16, oldest to newest.
+/// How many of the last completed email's facts the status payload keeps — the newest 16, oldest to newest.
 pub(crate) const EMAIL_FACTS_CAP: usize = 16;
-/// How many subjects filed into the last matter the status payload
-/// keeps — the newest 30, oldest to newest.
+/// How many subjects filed into the last matter the status payload keeps — the newest 30, oldest to newest.
 pub(crate) const MATTER_EMAILS_CAP: usize = 30;
 
 pub(crate) type PipelineLlm =
@@ -66,8 +61,7 @@ pub(crate) type PipelineLlm =
 pub(crate) type PipelineFilingLlm =
     dyn FnMut(&FilingRequest) -> Result<String, LlmCallError> + Send + 'static;
 
-/// Filing drain counts, derived from `message_filings` plus the live
-/// claimable set — no separate accumulators.
+/// Filing drain counts, derived from `message_filings` plus the live claimable set — no separate accumulators.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineFilingState {
@@ -97,8 +91,7 @@ pub struct PipelineTypedFactsState {
     pub retryable: u64,
 }
 
-/// The drain phase currently running, as surfaced in
-/// [`PipelineState::phase`] and the progress lines.
+/// The drain phase currently running, as surfaced in [`PipelineState::phase`] and the progress lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PipelinePhase {
@@ -133,16 +126,14 @@ pub struct PipelineProgress {
     pub eta_ms: Option<u64>,
 }
 
-/// Present only while both fields are known; replaced each time the next email's facts are
-/// written.
+/// Present only while both fields are known; replaced each time the next email's facts are written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PipelineLastEmail {
     pub sender: String,
     pub subject: String,
 }
 
-/// One extracted fact as the status payload shows it — the four core
-/// strings of a model fact row.
+/// One extracted fact as the status payload shows it — the four core strings of a model fact row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PipelineFact {
     pub kind: String,
@@ -179,8 +170,7 @@ pub struct PipelineState {
     /// JSON from builds before the batch decodes with null.
     #[serde(default)]
     pub phase: Option<PipelinePhase>,
-    /// Denominators read lazily at line/snapshot time — never per tick; null when no phase is
-    /// active.
+    /// Denominators read lazily at line/snapshot time — never per tick; null when no phase is active.
     #[serde(default)]
     pub progress: Option<PipelineProgress>,
     /// The last email whose extraction completed, replaced at each write completion.
@@ -194,8 +184,7 @@ pub struct PipelineState {
     /// saturating. JSON from builds before the stage decodes with 0.
     #[serde(default)]
     pub facts_total: u64,
-    /// The matter name resolved from the last Filed outcome whose matter still resolves,
-    /// replaced per filing.
+    /// The matter name resolved from the last Filed outcome whose matter still resolves, replaced per filing.
     #[serde(default)]
     pub last_matter: Option<String>,
     /// The subjects filed into the last matter, cleared when the next filing lands in a
@@ -212,11 +201,9 @@ pub struct PipelineState {
 /// when a progress line or snapshot is due — never per tick.
 #[derive(Clone)]
 enum PhaseRemaining {
-    /// Claimable body-ready messages; done is the drain's per-run
-    /// settled counter.
+    /// Claimable body-ready messages; done is the drain's per-run settled counter.
     ExtractionClaimable,
-    /// Done is the decided-rows delta over the phase-start baseline, remaining the live
-    /// claimable set.
+    /// Done is the decided-rows delta over the phase-start baseline, remaining the live claimable set.
     Filing { baseline_decided: u64 },
     /// Embedding bookkeeping: done is the processed delta over the
     /// phase-start baseline, remaining the live claimable rows.
@@ -251,8 +238,7 @@ impl PhaseRun {
         }
     }
 
-    /// Close the open window into `excluded`; a no-op when none is
-    /// open.
+    /// Close the open window into `excluded`; a no-op when none is open.
     fn resumed(&mut self) {
         if let Some(started) = self.pause_started.take() {
             self.excluded += started.elapsed();
@@ -285,8 +271,7 @@ impl PhaseRun {
         ))
     }
 
-    /// A failed count read is None so callers report no progress rather than a fabricated
-    /// denominator.
+    /// A failed count read is None so callers report no progress rather than a fabricated denominator.
     fn counts(&self, store: &Store) -> Option<(u64, u64)> {
         match &self.remaining {
             PhaseRemaining::ExtractionClaimable => {
@@ -377,8 +362,7 @@ fn rate_text(rate: f64) -> String {
     format!("{rate:.1}/sec")
 }
 
-/// Elapsed clock digits, floor-to-second; mirrored in anymatter_eval/src/client/runner.rs — edit
-/// both together.
+/// Elapsed clock digits, floor-to-second; mirrored in anymatter_eval/src/client/runner.rs — edit both together.
 fn clock_elapsed(ms: u64) -> String {
     let secs = ms / 1000;
     if secs < 60 {
@@ -390,8 +374,7 @@ fn clock_elapsed(ms: u64) -> String {
     }
 }
 
-/// The exact stderr line for one progress sample. Pure so tests can
-/// assert the text without capturing stderr.
+/// The exact stderr line for one progress sample. Pure so tests can assert the text without capturing stderr.
 fn progress_line_text(run: &PhaseRun, progress: &PipelineProgress) -> String {
     if let Some(eta_ms) = progress.eta_ms {
         format!(
@@ -449,8 +432,7 @@ impl PhaseReporter {
         }
     }
 
-    /// Enter a phase: the shared run starts reporting again and the
-    /// line throttle resets.
+    /// Enter a phase: the shared run starts reporting again and the line throttle resets.
     fn begin(&mut self, phase: PipelinePhase, remaining: PhaseRemaining) {
         *self.run.lock().unwrap() = Some(PhaseRun {
             phase,
@@ -464,8 +446,7 @@ impl PhaseReporter {
         self.last_stall_line = None;
     }
 
-    /// One settled extraction item: bump the per-run counter and
-    /// maybe print.
+    /// One settled extraction item: bump the per-run counter and maybe print.
     fn settled(&mut self, store: &Store) {
         self.record(store, 1);
     }
@@ -476,14 +457,12 @@ impl PhaseReporter {
         self.record(store, 0);
     }
 
-    /// Snapshots stop reporting progress; runs at every phase boundary and on every drain exit
-    /// path.
+    /// Snapshots stop reporting progress; runs at every phase boundary and on every drain exit path.
     fn end(&mut self) {
         *self.run.lock().unwrap() = None;
     }
 
-    /// Open a pause window so the phase's rate and ETA hold steady instead of decaying with the
-    /// wall clock.
+    /// Open a pause window so the phase's rate and ETA hold steady instead of decaying with the wall clock.
     fn paused(&mut self) {
         if let Some(run) = self.run.lock().unwrap().as_mut() {
             run.paused();
@@ -507,8 +486,7 @@ impl PhaseReporter {
         if !due {
             return;
         }
-        // A failed denominator read skips the line entirely — no
-        // fabricated "N/0" totals.
+        //  A failed denominator read skips the line entirely — no fabricated "N/0" totals.
         if let Some(progress) = run.progress(store) {
             (self.sink)(&progress_line_text(run, &progress));
         }
@@ -624,8 +602,7 @@ impl PipelineRunner {
         )
     }
 
-    /// On timeout the worker is deliberately left detached — the CLI is exiting, and process
-    /// teardown kills it.
+    /// On timeout the worker is deliberately left detached — the CLI is exiting, and process teardown kills it.
     pub fn stop_and_join(&self) {
         self.stop_and_join_within(JOIN_GRACE);
     }
@@ -661,12 +638,11 @@ impl PipelineRunner {
     }
 }
 
-/// The drain's tick listener: mirrors the completed work into the shared state as it happens.
-/// The claim is buffered so the write completion can name the email it belongs to — the header
-/// only ever names a completed email, never the one still in flight — and each write replaces
-/// the lens wholesale.
-/// A claim missing its sender or subject replaces the buffer with nothing, so a write can never
-/// stamp the previous email's identity beside another email's facts.
+/// The drain's tick listener: mirrors the completed work into the shared state as it happens. The claim is
+/// buffered so the write completion can name the email it belongs to — the header only ever names a completed
+/// email, never the one still in flight — and each write replaces the lens wholesale; a claim missing its
+/// sender or subject replaces the buffer with nothing, so a write can never stamp the previous email's identity
+/// beside another email's facts.
 struct LiveFacts<'a> {
     state: &'a Mutex<PipelineState>,
     claimed: Option<PipelineLastEmail>,
@@ -747,8 +723,7 @@ fn drain(
                 match BusyClaim::try_claim(door) {
                     Some(claim) => Some(claim),
                     None => {
-                        // Another background call holds the model —
-                        // retry shortly.
+                        //  Another background call holds the model — retry shortly.
                         thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
                         continue 'extraction;
                     }
@@ -971,8 +946,7 @@ fn drain_typed_facts(
             }
         }
     }
-    // Counts only — safe under the PII rule; a drain that claimed nothing prints no telemetry
-    // line.
+    //  Counts only — safe under the PII rule; a drain that claimed nothing prints no telemetry line.
     if telemetry != TypedFactsTelemetry::default() {
         eprintln!(
             "[anymatter:cli] typed facts telemetry ({})",
@@ -1026,8 +1000,7 @@ fn drain_filing(
             match BusyClaim::try_claim(door) {
                 Some(claim) => Some(claim),
                 None => {
-                    // Another background call holds the model — retry
-                    // shortly.
+                    //  Another background call holds the model — retry shortly.
                     thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
                     continue;
                 }
@@ -1117,8 +1090,7 @@ fn drain_filing(
                     "[anymatter:cli] filing drained (filed={} tags_only={} pending={} failed={})",
                     filing.filed, filing.tags_only, filing.pending, filing.failed
                 );
-                // Embeddings resolution and the layer-0 pass run phase-less until the embeddings
-                // phase begins.
+                //  Embeddings resolution and the layer-0 pass run phase-less until the embeddings phase begins.
                 report.end();
                 let embeddings_ok = drain_embeddings(store, state, stop, embedder, report);
                 if !embeddings_ok {
@@ -1131,8 +1103,7 @@ fn drain_filing(
                 return true;
             }
         }
-        // Any non-defer tick ended the wedge: the next defer starts
-        // its clock fresh.
+        //  Any non-defer tick ended the wedge: the next defer starts its clock fresh.
         idle_since = None;
         refresh_filing_counts(store, state);
         if transport_streak >= TRANSPORT_STREAK_LIMIT {
@@ -1157,11 +1128,10 @@ fn refresh_filing_counts(store: &Store, state: &Arc<Mutex<PipelineState>>) {
     }
 }
 
-/// Phase three, the embeddings drain: pure CPU, no LLM endpoint; no ask-priority branch (the
-/// embedder never touches the front-door lock). No staged model records skipped_no_model and
-/// still counts as success; failed embeds write nothing and stay claimable, so Idle only ends
-/// the phase once the claimable set is drained; a persistently failing embedder or dims mismatch
-/// stops the drain with a fixed code.
+/// Phase three, the embeddings drain: pure CPU, no LLM endpoint; no ask-priority branch (the embedder never
+/// touches the front-door lock). No staged model records skipped_no_model and still counts as success; failed
+/// embeds write nothing and stay claimable, so Idle only ends the phase once the claimable set is drained; a
+/// persistently failing embedder or dims mismatch stops the drain with a fixed code.
 fn drain_embeddings(
     store: &Store,
     state: &Arc<Mutex<PipelineState>>,
@@ -1239,8 +1209,7 @@ fn drain_embeddings(
             }
         }
     }
-    // The final bookkeeping, the layer-0 pass, and the idle landing run phase-less while running
-    // stays true.
+    //  The final bookkeeping, the layer-0 pass, and the idle landing run phase-less while running stays true.
     report.end();
     let embedded = embedding_state_counts(store, &model_hash)
         .map(|counts| counts.embedded)
@@ -1531,8 +1500,7 @@ mod tests {
                     if !*seen_in_fake.lock().unwrap() {
                         *seen_in_fake.lock().unwrap() = true;
                         let _ = sweep_seen_tx.send(());
-                        // Hold the sweep open until the main thread has
-                        // asserted on the status.
+                        //  Hold the sweep open until the main thread has asserted on the status.
                         let _ = release_rx.recv();
                     }
                     Ok(llm_ok("[]"))
@@ -1637,8 +1605,7 @@ mod tests {
             .unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        // The lens must hold exactly one email's rows — one shared subject, the two message_meta
-        // rows.
+        //  The lens must hold exactly one email's rows — one shared subject, the two message_meta rows.
         let subjects = state
             .email_facts
             .iter()
@@ -1994,8 +1961,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// First snapshot where the drain reports the given phase with the
-    /// given per-run done count.
+    /// First snapshot where the drain reports the given phase with the given per-run done count.
     fn poll_progress(runner: &PipelineRunner, phase: PipelinePhase, done: u64) -> PipelineState {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -2251,8 +2217,7 @@ mod tests {
             .unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        // Each message is its own singleton conversation: two filing calls, two filed rows,
-        // nothing pending.
+        //  Each message is its own singleton conversation: two filing calls, two filed rows, nothing pending.
         assert_eq!(state.filing.filed, 2);
         assert_eq!(state.filing.pending, 0);
         assert_eq!(state.filing.failed, 0);
@@ -2421,8 +2386,7 @@ mod tests {
     fn human_duration_left_covers_the_boundaries() {
         assert_eq!(human_duration_left(59_000), "~59sec left");
         assert_eq!(human_duration_left(60_000), "~60sec left");
-        // The seconds→minutes threshold: 99s stays seconds, 100s
-        // rounds up to two minutes.
+        //  The seconds→minutes threshold: 99s stays seconds, 100s rounds up to two minutes.
         assert_eq!(human_duration_left(99_000), "~99sec left");
         assert_eq!(human_duration_left(100_000), "~2min left");
         assert_eq!(human_duration_left(150_000), "~3min left");
@@ -2439,8 +2403,7 @@ mod tests {
         assert_eq!(human_duration_left(86_399_500), "~1day left");
     }
 
-    /// Slow phases switch to per-minute — a slow drain rendering as
-    /// "0.2/sec" hides the only signal it has.
+    /// Slow phases switch to per-minute — a slow drain rendering as "0.2/sec" hides the only signal it has.
     #[test]
     fn rate_text_switches_to_per_minute_below_one_per_second() {
         assert_eq!(rate_text(0.0), "0.0/sec");
@@ -2546,8 +2509,7 @@ mod tests {
         assert_eq!(wall_only.rate_per_sec, 0.5);
         assert_eq!(wall_only.eta_ms, Some(180_000));
 
-        // Resume folds the window into `excluded`; the rate returns to an unpaused run's
-        // numbers.
+        //  Resume folds the window into `excluded`; the rate returns to an unpaused run's numbers.
         run.resumed();
         assert!(run.excluded >= Duration::from_secs(10));
         run.started = Instant::now() - Duration::from_secs(30);
@@ -2789,8 +2751,7 @@ mod tests {
         assert!(first.contains("pending_total=1"), "{first}");
         assert!(first.contains("conversation=-101"), "{first}");
         assert!(first.contains("idle=0:00"), "{first}");
-        // Ticks keep repeating every FILING_DEFER_PAUSE; the 2s
-        // throttle must swallow them all.
+        //  Ticks keep repeating every FILING_DEFER_PAUSE; the 2s throttle must swallow them all.
         thread::sleep(Duration::from_millis(1_200));
         assert_eq!(
             lines.lock().unwrap().len(),
@@ -2896,8 +2857,7 @@ mod tests {
     fn healthy_filing_drain_never_prints_a_stall_line() {
         let (store, dir) = crafted_arc("pipeline-filing-stall-healthy");
         ready_row(&store, 1, 101, "Hello,\n\nOne.");
-        // Extraction settled before filing claims, matching the real
-        // drain order.
+        //  Extraction settled before filing claims, matching the real drain order.
         store
             .with_conn(|conn| {
                 conn.execute(
@@ -2957,8 +2917,7 @@ mod tests {
             101,
             "Hello,\n\nA body extraction has not decided.",
         );
-        // Extraction settled before filing claims, matching the real
-        // drain order.
+        //  Extraction settled before filing claims, matching the real drain order.
         store
             .with_conn(|conn| {
                 conn.execute(

@@ -1,10 +1,8 @@
-//! Embedding backfill: claim body-ready messages whose chunks are missing/stale (embedding
-//! version, body version, model hash), embed outside the lock, write in one transaction.
-//! Staleness is per message, so bumps/swaps just make rows claimable — no wipe; newer-build
-//! stamps untouched.
-//! A failed embed writes nothing (stays claimable); owning loops park at
-//! EMBEDDING_FAILURE_STREAK_LIMIT — a restart with a healthy embedder re-claims the same rows.
-//! PRIVACY: counts and cursor id only.
+//! Embedding backfill: claim body-ready messages whose chunks are missing/stale (embedding version, body
+//! version, model hash), embed outside the lock, write in one transaction. Staleness is per message, so
+//! bumps/swaps just make rows claimable — no wipe; newer-build stamps untouched. A failed embed writes nothing
+//! (stays claimable); owning loops park at EMBEDDING_FAILURE_STREAK_LIMIT — a restart with a healthy embedder
+//! re-claims the same rows. PRIVACY: counts and cursor id only.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -312,8 +310,7 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Passage splitting and inference happen here, outside the store lock; duplicate message_ids
-/// embed once.
+/// Passage splitting and inference happen here, outside the store lock; duplicate message_ids embed once.
 fn process_batch(
     claimed: Vec<ClaimedRow>,
     embedder: &mut dyn Embedder,
@@ -450,8 +447,7 @@ mod tests {
         Rehashed(FakeEmbedder::new(), hash)
     }
 
-    /// A body-ready, body-versioned message row with caller-chosen
-    /// subject, body, and conversation.
+    /// A body-ready, body-versioned message row with caller-chosen subject, body, and conversation.
     fn embed_row(
         store: &Store,
         rowid: i64,
@@ -500,8 +496,7 @@ mod tests {
     /// Enough ticks for any batch split plus the rotation ticks.
     fn drain(store: &Store, embedder: &mut dyn Embedder) {
         for _ in 0..25 {
-            // An Err here fails the test: the sweep must never error
-            // on a healthy store.
+            //  An Err here fails the test: the sweep must never error on a healthy store.
             embedding_backfill_tick(store, embedder, 10_000).unwrap();
         }
     }
@@ -847,8 +842,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A model change re-embeds everything at the new hash and the
-    /// layer stamp follows.
+    /// A model change re-embeds everything at the new hash and the layer stamp follows.
     #[test]
     fn model_hash_change_reembeds_and_restamps() {
         let (store, dir) = crafted("embed-hash-change");
@@ -870,8 +864,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A stored stamp naming other dims parks the sweep without
-    /// touching a single row: loud, not destructive.
+    /// A stored stamp naming other dims parks the sweep without touching a single row: loud, not destructive.
     #[test]
     fn dims_mismatch_parks_without_writing() {
         let (store, dir) = crafted("embed-dims-mismatch");
@@ -975,8 +968,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The cursor rests at the last claim's floor on idle ticks; a message arriving later is
-    /// still claimed.
+    /// The cursor rests at the last claim's floor on idle ticks; a message arriving later is still claimed.
     #[test]
     fn late_arriving_message_is_swept() {
         let (store, dir) = crafted("embed-late");

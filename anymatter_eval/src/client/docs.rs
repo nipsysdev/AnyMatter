@@ -10,8 +10,7 @@ pub struct Versions {
     pub extraction_version: u64,
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
-    /// Stamp of the typed-facts sweep; payloads from CLI builds
-    /// before the field decode with 0.
+    /// Stamp of the typed-facts sweep; payloads from CLI builds before the field decode with 0.
     pub typed_facts: u64,
 }
 
@@ -32,8 +31,7 @@ pub struct ModelHealth {
     pub warming: bool,
 }
 
-/// HealthDoc has no `ready` field: readiness is
-/// `configured && !warming && healthy`.
+/// HealthDoc has no `ready` field: readiness is `configured && !warming && healthy`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HealthDoc {
@@ -66,8 +64,7 @@ pub struct StartedDoc {
     pub started: bool,
 }
 
-/// Resolved/unknown counts plus the unresolved Message-IDs (a harness mismatch to surface, not a
-/// failure).
+/// Resolved/unknown counts plus the unresolved Message-IDs (a harness mismatch to surface, not a failure).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SeedDoc {
@@ -106,8 +103,7 @@ pub struct PipelineProgressDoc {
     pub done: u64,
     pub total: u64,
     pub rate_per_sec: f64,
-    /// Wall-clock milliseconds since the phase began, pauses included — only the rate uses
-    /// active time.
+    /// Wall-clock milliseconds since the phase began, pauses included — only the rate uses active time.
     #[serde(default)]
     pub elapsed_ms: u64,
     /// Null until the CLI's warm-up window passes.
@@ -123,8 +119,7 @@ pub struct LastEmailDoc {
     pub subject: String,
 }
 
-/// One row of the live fact tail: the facts the pipeline has landed,
-/// oldest to newest.
+/// One row of the live fact tail: the facts the pipeline has landed, oldest to newest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FactTailDoc {
@@ -195,8 +190,7 @@ pub struct MessageLabel {
     pub extraction_state: Option<String>,
     pub fail_reason: Option<String>,
     pub classification: Option<ClassificationLabel>,
-    /// Additive gesture-kind label; payloads from CLI builds before
-    /// the field decode with None.
+    /// Additive gesture-kind label; payloads from CLI builds before the field decode with None.
     pub gesture: Option<ClassificationLabel>,
 }
 
@@ -297,8 +291,7 @@ pub struct LabelsDoc {
 #[serde(default, rename_all = "camelCase")]
 pub struct AskFormDoc {
     pub outcome: String,
-    /// The routed language tag ("en"/"fr") the answer rendered in —
-    /// additive; older forms decode without it.
+    /// The routed language tag ("en"/"fr") the answer rendered in — additive; older forms decode without it.
     pub lang: Option<String>,
     pub rows: Vec<AskFormRowDoc>,
     pub counts: Option<AskFormCountsDoc>,
@@ -310,8 +303,7 @@ pub struct AskFormDoc {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AskFormValueDoc {
-    /// "date" | "number" | "text"; exactly the matching payload is
-    /// present on a valid envelope.
+    /// "date" | "number" | "text"; exactly the matching payload is present on a valid envelope.
     pub kind: Option<String>,
     pub date: Option<String>,
     pub number: Option<f64>,
@@ -393,8 +385,7 @@ mod tests {
         .unwrap();
         assert!(doc.ready());
         assert_eq!(doc.store.messages, 149);
-        // configured stays true throughout warming — only ready() is
-        // the correct readiness signal.
+        //  configured stays true throughout warming — only ready() is the correct readiness signal.
         let warming: HealthDoc = serde_json::from_str(
             r#"{"schema_version":1,"store":{"active":true,"messages":0},
                 "model":{"configured":true,"healthy":false,"warming":true},
@@ -845,8 +836,7 @@ mod tests {
         assert_eq!(rows[1].sender_display, None);
     }
 
-    /// The mirror drops both (scoring reads senderDisplay only) but must keep decoding rows that
-    /// carry them.
+    /// The mirror drops both (scoring reads senderDisplay only) but must keep decoding rows that carry them.
     #[test]
     fn ask_form_rows_decode_and_drop_message_count_and_group() {
         let envelope: AskEnvelope = serde_json::from_str(

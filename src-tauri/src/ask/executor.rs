@@ -25,8 +25,7 @@ pub(crate) struct ContactScopes {
 /// The address column or the verbatim display-name column — a sender is whoever either one
 /// names, and neither alone covers named organizations.
 const SENDER_COLUMNS: &str = "{sender sender_name}";
-/// Prompt-budget cap for conversation-shaped retrieval: the newest
-/// conversation's tail, presented oldest-first.
+/// Prompt-budget cap for conversation-shaped retrieval: the newest conversation's tail, presented oldest-first.
 pub(crate) const CONVERSATION_CAP: i64 = 20;
 
 /// True when the decision has no terms and no contact scope: the
@@ -180,8 +179,7 @@ pub(crate) fn counts(
     })
 }
 
-/// Terms as quoted FTS phrases with internal quotes doubled, so
-/// router output can never inject FTS syntax.
+/// Terms as quoted FTS phrases with internal quotes doubled, so router output can never inject FTS syntax.
 fn quoted_terms(terms: &[String]) -> String {
     terms
         .iter()
@@ -256,8 +254,7 @@ fn like_pattern(value: &str) -> String {
     )
 }
 
-/// Every value checks every listed column, all OR-joined (`prefix` lets callers target an
-/// aliased column).
+/// Every value checks every listed column, all OR-joined (`prefix` lets callers target an aliased column).
 fn push_or_like(
     sql: &mut String,
     values: &mut Vec<Value>,
@@ -471,11 +468,10 @@ fn push_message_id_in(sql: &mut String, values: &mut Vec<Value>, ids: &[i64]) {
     values.extend(ids.iter().copied().map(Value::Integer));
 }
 
-/// The decision is pure filters, so relevance ordering is impossible — recency stands in, scoped
-/// to the hinted mailbox. NULL/0.0 placeholders keep one row mapper for both paths; the body
-/// excerpt is real so filter-only questions can still ground in content. Listing questions
-/// diversify by sender afterward, so the fetch is deep enough that distinct senders across the
-/// whole window compete for the card slots.
+/// The decision is pure filters, so relevance ordering is impossible — recency stands in, scoped to the hinted
+/// mailbox; NULL/0.0 placeholders keep one row mapper for both paths, and the body excerpt is real so
+/// filter-only questions can still ground in content. Listing questions diversify by sender afterward, so the
+/// fetch is deep enough that distinct senders across the whole window compete for the card slots.
 fn recent_rows(
     conn: &Connection,
     cutoff: Option<i64>,
@@ -688,8 +684,7 @@ mod tests {
         }
     }
 
-    /// Test scopes bypass the directory: raw router values pass
-    /// through verbatim, mirroring unresolved names.
+    /// Test scopes bypass the directory: raw router values pass through verbatim, mirroring unresolved names.
     fn scopes(decision: &RouterDecision) -> ContactScopes {
         ContactScopes {
             senders: decision

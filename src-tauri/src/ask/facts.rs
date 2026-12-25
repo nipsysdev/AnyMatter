@@ -1,9 +1,8 @@
-//! Fact-layer lookup for ask: resolve the subject at the finest matched grain (who →
-//! conversation → matter), then pick the newest servable row of the kind.
-//! A grain stands down on ambiguity — never guesses; nothing found is an honest miss.
-//! POINT-IN-TIME: Current serves live statuses, user words above model rows (the store's
-//! precedence law already decided that; no second ranking here); Previous serves superseded
-//! rows, newest validity first.
+//! Fact-layer lookup for ask: resolve the subject at the finest matched grain (who → conversation → matter),
+//! then pick the newest servable row of the kind; a grain stands down on ambiguity — never guesses; nothing
+//! found is an honest miss. POINT-IN-TIME: Current serves live statuses, user words above model rows (the
+//! store's precedence law already decided that; no second ranking here); Previous serves superseded rows,
+//! newest validity first.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use unicode_normalization::UnicodeNormalization;
@@ -30,12 +29,10 @@ fn sql_status_list(statuses: &[&str]) -> String {
         .join(",")
 }
 
-/// Which grain produced the answer. On a miss the field is inert
-/// (the last grain tried).
+/// Which grain produced the answer. On a miss the field is inert (the last grain tried).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grain {
-    /// The who grain: a person or an organization entity resolved
-    /// the subject.
+    /// The who grain: a person or an organization entity resolved the subject.
     Person,
     Conversation,
     Matter,
@@ -61,11 +58,10 @@ pub(crate) struct FactsLookup {
     pub(crate) newer_rejected: bool,
 }
 
-/// Under Current a grain whose anchor exists but holds no servable row falls through to the
-/// next; the first grain that yields a row wins.
-/// Under Previous a matched anchor with no superseded row stops the search — the subject
-/// resolved, there is simply no history to serve — so a coarser grain's retired rows never
-/// answer for a subject the question did not name.
+/// Under Current a grain whose anchor exists but holds no servable row falls through to the next; the first
+/// grain that yields a row wins. Under Previous a matched anchor with no superseded row stops the search — the
+/// subject resolved, there is simply no history to serve — so a coarser grain's retired rows never answer for a
+/// subject the question did not name.
 pub(crate) fn lookup_facts(
     conn: &Connection,
     kind: &str,
@@ -205,8 +201,7 @@ fn pick(
     .optional()
 }
 
-/// Newer by the same ordering the pick used; rejections never serve, but the note tells the
-/// truth about them.
+/// Newer by the same ordering the pick used; rejections never serve, but the note tells the truth about them.
 fn newer_rejected_at(
     conn: &Connection,
     kind: &str,
@@ -277,11 +272,10 @@ fn conversation_source(
         .unwrap_or((None, None)))
 }
 
-/// WHO grain: the subject resolves to exactly one person or organization entity, then the FTS
-/// fallback. The ladder is accent/case-folded name exact, then prefix, over the person display
-/// names and name aliases plus the organization display names; both books are bounded, so the
-/// fold runs in Rust (SQLite's lower() is ASCII-only, the app is bilingual).
-/// More than one equally-ranked distinct entity is a no-match at this grain.
+/// WHO grain: the subject resolves to exactly one person or organization entity, then the FTS fallback. The
+/// ladder is accent/case-folded name exact, then prefix, over the person display names and name aliases plus
+/// the organization display names; both books are bounded, so the fold runs in Rust (SQLite's lower() is
+/// ASCII-only, the app is bilingual). More than one equally-ranked distinct entity is a no-match at this grain.
 fn who_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let needle = fold(subject);
     let mut stmt = conn.prepare(
@@ -355,16 +349,13 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
-/// Rows beyond the window may tie the top rank, so a window that ran out mid-tie is ambiguity,
-/// not a winner.
+/// Rows beyond the window may tie the top rank, so a window that ran out mid-tie is ambiguity, not a winner.
 const FTS_FALLBACK_WINDOW: i64 = 32;
 
-/// The FTS fallback: the subject phrase over the sender columns, top row's sender resolved
-/// through the alias book. Only persons hold address aliases, so this rung never lands on an
-/// organization.
-/// A tie is ambiguity only when it is unobservable — a top-rank group fully observed whose every
-/// resolved row maps to the same entity answers; only a window that ran out while the tail still
-/// ties leaves the group unknown.
+/// The FTS fallback: the subject phrase over the sender columns, top row's sender resolved through the alias
+/// book; only persons hold address aliases, so this rung never lands on an organization. A tie is ambiguity
+/// only when it is unobservable — a top-rank group fully observed whose every resolved row maps to the same
+/// entity answers; only a window that ran out while the tail still ties leaves the group unknown.
 fn who_entity_by_fts(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let phrase = format!(
         "{{sender sender_name}} : \"{}\"",
@@ -458,12 +449,11 @@ fn conversation_anchor(
         .optional()
 }
 
-/// MATTER grain: a ladder of exact → prefix → contains → name-inside-needle over the matter
-/// names, every rung accent/case-folded in Rust. One match wins the rung; several matches at
-/// exact or prefix stand down; contains and the inside rung win only a single match.
-/// The inside rung matches the corpus shape where the question names the matter PLUS the key
-/// word ("halcyon rebrand balance" for the Halcyon rebrand matter): the folded matter name
-/// appears inside the folded needle.
+/// MATTER grain: a ladder of exact → prefix → contains → name-inside-needle over the matter names, every rung
+/// accent/case-folded in Rust; one match wins the rung, several matches at exact or prefix stand down, contains
+/// and the inside rung win only a single match. The inside rung matches the corpus shape where the question
+/// names the matter PLUS the key word ("halcyon rebrand balance" for the Halcyon rebrand matter): the folded
+/// matter name appears inside the folded needle.
 fn matter_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let needle = fold(subject);
     let mut stmt = conn.prepare("SELECT entity_id, name FROM matters")?;

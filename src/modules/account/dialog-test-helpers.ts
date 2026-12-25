@@ -59,11 +59,9 @@ export function dropFile(paths: string[], position: { x: number; y: number }) {
 
 export function setupDialogTest() {
   beforeEach(() => {
-    // Reset before the test installs its own mock, never after it: RTL's
-    // global cleanup unmounts at the end of the NEXT hook cycle, and an
-    // unmount whose unlisten lands on a cleared mock rejects unhandled
-    // (the rejection is created inside the API's combined unlisten, out
-    // of reach of any local catch).
+    // Reset before the test installs its own mock, never after it: RTL's global cleanup unmounts
+    // at the end of the NEXT hook cycle, and an unmount whose unlisten lands on a cleared mock
+    // rejects unhandled.
     clearMocks();
     vi.useFakeTimers();
     $accountStatus.set(null);

@@ -143,8 +143,7 @@ describe("escape hatch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start over" }));
     await flush();
 
-    // A source stands behind Start over, so the wipe waits behind the
-    // same confirmation the switcher shows.
+    //  A source stands behind Start over, so the wipe waits behind the same confirmation the switcher shows.
     expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
     expect(screen.getByText(/Everything AnyMatter holds goes/)).toBeDefined();
 

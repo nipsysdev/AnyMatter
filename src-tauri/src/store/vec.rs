@@ -24,8 +24,7 @@ extern "C" {
     ) -> c_int;
 }
 
-/// Make every connection this process opens from now on resolve the
-/// vec0 module. Idempotent.
+/// Make every connection this process opens from now on resolve the vec0 module. Idempotent.
 pub(crate) fn ensure_vec0_registered() {
     static REGISTERED: Once = Once::new();
     REGISTERED.call_once(|| {
@@ -46,8 +45,7 @@ pub(crate) struct EmbeddingsStamp {
     pub(crate) dims: usize,
 }
 
-/// Stored stamps are hand-editable text: a missing or unparseable row reads as None so the sweep
-/// re-stamps it.
+/// Stored stamps are hand-editable text: a missing or unparseable row reads as None so the sweep re-stamps it.
 pub(crate) fn embeddings_meta_get(conn: &Connection) -> rusqlite::Result<Option<EmbeddingsStamp>> {
     let stored: Option<String> = conn
         .query_row(
@@ -162,8 +160,7 @@ pub(crate) fn upsert_embeddings_for_message_tx(
 #[derive(Debug)]
 pub(crate) struct KnnHit {
     pub(crate) message_id: i64,
-    /// Tests pin chunk-level ordering; ask-stage fusion collapses
-    /// chunks and reads only the distance.
+    /// Tests pin chunk-level ordering; ask-stage fusion collapses chunks and reads only the distance.
     #[allow(dead_code)]
     pub(crate) chunk_index: i64,
     pub(crate) distance: f32,
@@ -219,8 +216,7 @@ pub(crate) fn message_chunk_vectors(
     rows.collect()
 }
 
-/// vec0 takes float vectors as little-endian f32 bytes; a wrong-length
-/// blob (dims mismatch) rejects at insert.
+/// vec0 takes float vectors as little-endian f32 bytes; a wrong-length blob (dims mismatch) rejects at insert.
 fn vector_blob(vector: &[f32]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(vector.len() * 4);
     for f in vector {

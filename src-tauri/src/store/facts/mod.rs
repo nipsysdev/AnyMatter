@@ -1,11 +1,9 @@
-//! Facts store: (kind, subject, predicate, value) rows with provenance, keyed on the stable mail
-//! message_id, no FK into the message store; only a full store reset deletes.
-//! PRECEDENCE LAW: user decisions are final — a model write never supersedes a user row; the
-//! effective view resolves user words above model rows. Supersede scopes are narrow
-//! (message-level retires only rows citing that message; aggregate layers retire only their own
-//! model_id's rows); superseded rows stay as audit trail.
-//! PRIVACY: `value` and evidence spans never reach logs, errors, or events; `fail_reason` is a
-//! fixed code string.
+//! Facts store: (kind, subject, predicate, value) rows with provenance, keyed on the stable mail message_id, no
+//! FK into the message store; only a full store reset deletes. PRECEDENCE LAW: user decisions are final — a
+//! model write never supersedes a user row; the effective view resolves user words above model rows; supersede
+//! scopes are narrow (message-level retires only rows citing that message; aggregate layers retire only their
+//! own model_id's rows); superseded rows stay as audit trail. PRIVACY: `value` and evidence spans never reach
+//! logs, errors, or events; `fail_reason` is a fixed code string.
 
 use std::fmt;
 use std::str::FromStr;
@@ -20,8 +18,7 @@ pub(crate) mod layer0;
 pub(crate) mod layer1;
 pub(crate) mod typed;
 
-/// Statuses a user decision may land on; the rest belong to the
-/// extraction pipeline.
+/// Statuses a user decision may land on; the rest belong to the extraction pipeline.
 const USER_STATUSES: &str = "'user_confirmed','user_rejected','user_override'";
 /// Statuses a model row may hold while still displacement-eligible.
 const MODEL_LIVE_STATUSES: &str = "'candidate','auto_accepted'";
@@ -167,8 +164,7 @@ pub(crate) struct FactOutcome {
     pub(crate) temporal_status: String,
 }
 
-/// One full fact row by id — the read-back shape for write paths
-/// that must return exactly what landed.
+/// One full fact row by id — the read-back shape for write paths that must return exactly what landed.
 pub(crate) fn fact_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<FactOutcome>> {
     conn.query_row(
         "SELECT id, kind, subject, predicate, value, status, source, model_id,
@@ -181,11 +177,10 @@ pub(crate) fn fact_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<
     .optional()
 }
 
-/// Land one message's model facts in a single transaction.
-/// Supersede scope: live model rows whose evidence cites THIS message or whose message_id stamp
-/// names it; mention-shaped facts from other messages coexist; source_message_id=None disables
-/// the stamp leg; user-touched rows never modified. The tick lands facts and cursor atomically —
-/// a crash between the two can neither skip nor double-process a message.
+/// Land one message's model facts in a single transaction. Supersede scope: live model rows whose evidence
+/// cites THIS message or whose message_id stamp names it; mention-shaped facts from other messages coexist;
+/// source_message_id=None disables the stamp leg; user-touched rows never modified. The tick lands facts and
+/// cursor atomically — a crash between the two can neither skip nor double-process a message.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_model_facts_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -604,8 +599,7 @@ mod tests {
         rows.collect()
     }
 
-    /// The effective view narrowed to one subject, composed from the
-    /// kind-wide production read.
+    /// The effective view narrowed to one subject, composed from the kind-wide production read.
     fn effective_for_subject(
         conn: &Connection,
         kind: &str,
@@ -617,8 +611,7 @@ mod tests {
             .collect())
     }
 
-    /// Turn an existing row into a user word: exactly the status and
-    /// recency stamp a user decision carries.
+    /// Turn an existing row into a user word: exactly the status and recency stamp a user decision carries.
     fn set_user_status(conn: &Connection, fact_id: i64, status: FactStatus, now_unix_ms: u64) {
         let changed = conn
             .execute(
@@ -629,8 +622,7 @@ mod tests {
         assert_eq!(changed, 1);
     }
 
-    /// A user-authored row as it exists in the store: source='user',
-    /// no model, no extraction version.
+    /// A user-authored row as it exists in the store: source='user', no model, no extraction version.
     fn insert_user_fact(conn: &Connection, fact: &Fact, status: FactStatus, now_unix_ms: u64) {
         conn.execute(
             "INSERT INTO facts
@@ -734,8 +726,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Two messages writing the same key coexist; a re-extraction retires only its own message's
-    /// rows.
+    /// Two messages writing the same key coexist; a re-extraction retires only its own message's rows.
     #[test]
     fn per_message_supersede_two_messages_coexist() {
         let (conn, dir) = opened("per-message-supersede");
@@ -799,8 +790,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Empty-evidence facts retire via the `message_id` stamp, so a version bump leaves no live
-    /// ghosts.
+    /// Empty-evidence facts retire via the `message_id` stamp, so a version bump leaves no live ghosts.
     #[test]
     fn re_extraction_retires_empty_evidence_rows_via_message_id_stamp() {
         let (conn, dir) = opened("stamp-supersede");
@@ -1273,8 +1263,7 @@ mod tests {
             ]
         );
 
-        // A user rejection hides one address; a user word on another
-        // replaces its model personas.
+        //  A user rejection hides one address; a user word on another replaces its model personas.
         set_user_status(
             &conn,
             sole_id(&conn, "Ghost"),
@@ -1467,8 +1456,7 @@ mod tests {
             )
         );
 
-        // Upserts an earlier successful extraction: the terminal stamp
-        // wins, preserving created_at.
+        //  Upserts an earlier successful extraction: the terminal stamp wins, preserving created_at.
         record_model_facts(
             &conn,
             1002,

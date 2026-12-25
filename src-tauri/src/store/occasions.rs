@@ -1,16 +1,13 @@
-//! Occasion tags name recurring yearly SERIES across matters; only the detector or the user
-//! mints.
-//! DETECTOR LAW: matters group by year-stripped normalized stem; qualify at ≥2 matters spanning
-//! ≥2 years with consecutive gaps 300–430 days (strictly yearly — bursts and biennial reject);
-//! pass is deterministic (fixed ORDER BY, clock feeds only minted created_at).
-//! IDENTITY LAW: a series' identity is its member matters — a group attaches by MEMBERSHIP at
-//! quorum (≥2 matching members or strict majority; most matches, lowest id on ties); name only
-//! as fallback (exact normalized, else fold-ratio ≥ 0.92), so renames never break a series.
-//! SUPPRESSION LAW: deleting authors a suppression on the normalized name — unless a
-//! fold-similar tag survives (cleanup, not rejection); suppressed stems block the mint and name
-//! paths, never membership; assign/re-create clears.
-//! RECONCILE: one transaction lands the full desired auto set, pruning stale assignments.
-//! PRIVACY: logs carry counts only — never matter names (message-derived).
+//! Occasion tags name recurring yearly SERIES across matters; only the detector or the user mints. DETECTOR
+//! LAW: matters group by year-stripped normalized stem; qualify at ≥2 matters spanning ≥2 years with
+//! consecutive gaps 300–430 days (strictly yearly); pass is deterministic (fixed ORDER BY, clock feeds only
+//! minted created_at). IDENTITY LAW: a series' identity is its member matters — a group attaches by MEMBERSHIP
+//! at quorum (≥2 matching members or strict majority; most matches, lowest id on ties), name only as fallback
+//! (exact normalized, else fold-ratio ≥ 0.92), so renames never break a series. SUPPRESSION LAW: deleting
+//! authors a suppression on the normalized name — unless a fold-similar tag survives (cleanup, not rejection);
+//! suppressed stems block the mint and name paths, never membership; assign/re-create clears. RECONCILE: one
+//! transaction lands the full desired auto set, pruning stale assignments. PRIVACY: logs carry counts only —
+//! never matter names (message-derived).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,17 +17,14 @@ use unicode_normalization::UnicodeNormalization;
 /// The stamp law in `store/rebuild` owns the lifecycle.
 pub(crate) const OCCASION_DERIVATION_VERSION: u64 = 1;
 
-/// Consecutive-date gap window (days) a series must hold everywhere
-/// to count as yearly: ~10–14 months, strict.
+/// Consecutive-date gap window (days) a series must hold everywhere to count as yearly: ~10–14 months, strict.
 const MIN_YEAR_GAP_DAYS: i64 = 300;
 const MAX_YEAR_GAP_DAYS: i64 = 430;
 
-/// Levenshtein ratio at which an existing tag counts as the same
-/// series as a freshly detected one.
+/// Levenshtein ratio at which an existing tag counts as the same series as a freshly detected one.
 const NEAR_DUP_RATIO: f64 = 0.92;
 
-/// Softer ratio the suggestion surface uses: close matches are
-/// offered as alternatives, never as blockers.
+/// Softer ratio the suggestion surface uses: close matches are offered as alternatives, never as blockers.
 const SUGGESTION_RATIO: f64 = 0.80;
 
 /// Cap on a stored tag name's normalized form: the Levenshtein ratio is O(n·m), so an unbounded
@@ -57,13 +51,11 @@ pub(crate) struct OccasionCounts {
     pub(crate) pruned: u64,
 }
 
-/// The normalization twin every tag name carries. Pipeline order is load-bearing: NFKD decompose
-/// + strip combining marks (accents go), NFKC recompose (compatibility twins collapse), a small
-/// casefold set for the twins lowercasing misses (ſ→s, ß→ss), lowercase, strip marks once more
-/// (lowercasing re-emits them, e.g. İ), then every non-alphanumeric char → space, whitespace
-/// runs collapse, trim.
-/// Plurals stay distinct in the stored twin — the plural fold is a comparison device in
-/// [`near_similarity`], never part of the key.
+/// The normalization twin every tag name carries; pipeline order is load-bearing: NFKD decompose + strip
+/// combining marks (accents go), NFKC recompose (compatibility twins collapse), a small casefold set for the
+/// twins lowercasing misses (ſ→s, ß→ss), lowercase, strip marks once more (lowercasing re-emits them, e.g. İ),
+/// then every non-alphanumeric char → space, whitespace runs collapse, trim. Plurals stay distinct in the
+/// stored twin — the plural fold is a comparison device in [`near_similarity`], never part of the key.
 pub(crate) fn normalize_tag_name(input: &str) -> String {
     let stripped: String = input
         .chars()
@@ -124,8 +116,7 @@ fn plural_fold(normalized: &str) -> String {
     }
 }
 
-/// `word` minus one trailing char from `tails`, kept only while the
-/// remainder holds ≥ 3 chars.
+/// `word` minus one trailing char from `tails`, kept only while the remainder holds ≥ 3 chars.
 fn strip_final_char<'a>(word: &'a str, tails: &str) -> &'a str {
     word.strip_suffix(|c: char| tails.contains(c))
         .filter(|stem| stem.chars().count() >= 3)
@@ -175,14 +166,12 @@ fn strip_year_tokens(name: &str) -> String {
     out
 }
 
-/// The year-stripped, normalized stem a matter's name groups and
-/// member-matches by.
+/// The year-stripped, normalized stem a matter's name groups and member-matches by.
 fn name_stem(name: &str) -> String {
     normalize_tag_name(&strip_year_tokens(name))
 }
 
-/// Classic two-row DP over chars; the vocabulary is small and the
-/// ratio needs an exact distance.
+/// Classic two-row DP over chars; the vocabulary is small and the ratio needs an exact distance.
 fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -205,8 +194,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
-/// Calendar year of a unix-seconds timestamp (proleptic Gregorian,
-/// civil-from-days).
+/// Calendar year of a unix-seconds timestamp (proleptic Gregorian, civil-from-days).
 fn calendar_year(secs: i64) -> i64 {
     let days = secs.div_euclid(SECONDS_PER_DAY);
     let z = days + 719_468;
@@ -334,8 +322,7 @@ fn resolve_tag(
     Ok((id, true))
 }
 
-/// Suppressed normalized names — authored delete markers the
-/// detector must honor.
+/// Suppressed normalized names — authored delete markers the detector must honor.
 fn suppressed_names(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     let mut stmt = conn.prepare("SELECT normalized_name FROM occasion_suppressions")?;
     let rows = stmt.query_map([], |r| r.get(0))?;
@@ -382,11 +369,10 @@ fn member_stems_by_tag(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, Vec<
     Ok(out)
 }
 
-/// The membership winner for a qualifying stem: the tag whose member stems claim it most (equal,
-/// or fold-similar at the attach bar), ties to the lowest tag id — but a tag claims only at
-/// QUORUM: ≥2 matching members, or a strict majority of its total members (a sole-member tag
-/// whose member matches IS the series; one stray match in a big tag falls through to the name
-/// path).
+/// The membership winner for a qualifying stem: the tag whose member stems claim it most (equal, or
+/// fold-similar at the attach bar), ties to the lowest tag id — but a tag claims only at QUORUM: ≥2 matching
+/// members, or a strict majority of its total members (a sole-member tag whose member matches IS the series;
+/// one stray match in a big tag falls through to the name path).
 fn member_match_tag(members: &BTreeMap<i64, Vec<String>>, stem: &str) -> Option<i64> {
     let mut best: Option<(usize, i64)> = None;
     for (tag_id, stems) in members {
@@ -447,11 +433,10 @@ fn reconcile_auto_attachments(
     Ok((attached, pruned))
 }
 
-/// Detect yearly series over matters and reconcile the full desired auto set in one transaction;
-/// pure function of the store's rows plus `now_ms` (feeds only minted created_at); idempotent.
-/// A qualifying group resolves by MEMBERSHIP first at quorum; a suppressed normalized name
-/// blocks only the mint and name paths, never membership; a stem over the name cap skips its
-/// group — truncation would lie.
+/// Detect yearly series over matters and reconcile the full desired auto set in one transaction; pure function
+/// of the store's rows plus `now_ms` (feeds only minted created_at); idempotent. A qualifying group resolves by
+/// MEMBERSHIP first at quorum; a suppressed normalized name blocks only the mint and name paths, never
+/// membership; a stem over the name cap skips its group — truncation would lie.
 pub(crate) fn detect_occasions(conn: &Connection, now_ms: u64) -> rusqlite::Result<OccasionCounts> {
     let tx = conn.unchecked_transaction()?;
     let mut groups: BTreeMap<String, Vec<MatterCandidate>> = BTreeMap::new();
@@ -605,11 +590,10 @@ pub(crate) fn create_occasion_tag(
     Ok(id)
 }
 
-/// Rename a tag: name and normalized twin update together (a twin clash or over-cap name
-/// refuses), and the user investment flips origin to 'user' for the tag and every assignment, so
-/// the prune never strips them.
-/// The rename suppresses the name it abandons (the detector must stop claiming it) and clears a
-/// suppression on the name it takes — symmetric with create.
+/// Rename a tag: name and normalized twin update together (a twin clash or over-cap name refuses), and the user
+/// investment flips origin to 'user' for the tag and every assignment, so the prune never strips them. The
+/// rename suppresses the name it abandons and clears a suppression on the name it takes — symmetric with
+/// create.
 pub(crate) fn rename_occasion_tag(
     conn: &Connection,
     id: i64,
@@ -681,13 +665,11 @@ pub(crate) fn rename_occasion_tag(
     tx.commit()
 }
 
-/// Delete a tag and every assignment, authoring a suppression on its normalized name so the
-/// detector never re-mints it — unless another tag's name is equal or fold-similar (ratio ≥
-/// 0.92): the series keeps a home in the survivor, and deleting a near-duplicate is cleanup, not
-/// rejection.
-/// With no survivor the suppression covers the deleted tag's whole fold family — deleting both
-/// twins must not resurrect one on the next detect. Idempotent (OR REPLACE); re-creating or
-/// renaming onto the name clears it.
+/// Delete a tag and every assignment, authoring a suppression on its normalized name so the detector never
+/// re-mints it — unless another tag's name is equal or fold-similar (ratio ≥ 0.92): the series keeps a home in
+/// the survivor, and deleting a near-duplicate is cleanup, not rejection. With no survivor the suppression
+/// covers the deleted tag's whole fold family — deleting both twins must not resurrect one on the next detect.
+/// Idempotent (OR REPLACE); re-creating or renaming onto the name clears it.
 pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     let normalized: Option<String> = tx
@@ -729,11 +711,10 @@ pub(crate) fn delete_occasion_tag(conn: &Connection, id: i64, now_ms: u64) -> ru
     Ok(())
 }
 
-/// The names a no-survivor delete suppresses: the deleted name, its plural-fold twin, and every
-/// stored name at the attach bar (live tags and tombstones alike — tombstones re-assert
-/// idempotently).
-/// The fold twin is the member no scan can find: an earlier delete whose near-twin survived
-/// wrote no suppression, so suppressing it closes the delete-both-twins resurrect hole.
+/// The names a no-survivor delete suppresses: the deleted name, its plural-fold twin, and every stored name at
+/// the attach bar (live tags and tombstones alike — tombstones re-assert idempotently). The fold twin is the
+/// member no scan can find: an earlier delete whose near-twin survived wrote no suppression, so suppressing it
+/// closes the delete-both-twins resurrect hole.
 fn suppression_family(conn: &Connection, deleted: &str) -> rusqlite::Result<BTreeSet<String>> {
     let mut family = BTreeSet::from([deleted.to_string(), plural_fold(deleted)]);
     for sql in [
@@ -844,8 +825,7 @@ mod tests {
     use crate::store::testutil::scratch;
 
     const DAY: i64 = 86_400;
-    /// 2024-06-01 — mid-year anchors keep +365d in the next calendar
-    /// year even across leap boundaries.
+    /// 2024-06-01 — mid-year anchors keep +365d in the next calendar year even across leap boundaries.
     const MID_2024: i64 = 1_704_067_200 + 152 * DAY;
 
     fn occasion_conn(tag: &str) -> (Connection, std::path::PathBuf) {
@@ -2040,8 +2020,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Rename back A->B->A: one tag throughout, attachments intact and user-source, A
-    /// un-suppressed.
+    /// Rename back A->B->A: one tag throughout, attachments intact and user-source, A un-suppressed.
     #[test]
     fn rename_back_keeps_one_tag_and_unsuppresses_the_name() {
         let (conn, dir) = occasion_conn("rename-back");
@@ -2353,8 +2332,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Assign validates the matter id: an unknown matter refuses with
-    /// a fixed string and writes nothing.
+    /// Assign validates the matter id: an unknown matter refuses with a fixed string and writes nothing.
     #[test]
     fn assign_validates_the_matter() {
         let (conn, dir) = occasion_conn("assign-matter");
@@ -2374,8 +2352,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Two tags tying at the same ratio: the first in normalized-name order wins,
-    /// deterministically.
+    /// Two tags tying at the same ratio: the first in normalized-name order wins, deterministically.
     #[test]
     fn near_dup_tie_resolves_to_the_first_candidate() {
         let (conn, dir) = occasion_conn("tie-first");
@@ -2415,8 +2392,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Detector determinism guards: the civil-year math and the gap
-    /// window edges.
+    /// Detector determinism guards: the civil-year math and the gap window edges.
     #[test]
     fn calendar_year_and_gap_edges() {
         assert_eq!(calendar_year(0), 1970);
@@ -2430,8 +2406,7 @@ mod tests {
             (431, false),
         ] {
             let (conn, dir) = occasion_conn("gap-edge");
-            // Anchor at Dec 2 so the second matter changes year while keeping the gap under
-            // test.
+            //  Anchor at Dec 2 so the second matter changes year while keeping the gap under test.
             let anchor = 1_704_067_200 + 336 * DAY;
             seed_matter(&conn, 9301, "Series 2024", anchor);
             seed_matter(&conn, 9302, "Series 2025", anchor + gap * DAY);

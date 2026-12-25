@@ -1,10 +1,8 @@
-//! mbox import: mboxrd file → store rows, indistinguishable downstream. Threading computed
-//! in-app at import time; a batch mid matching an existing import message joins its
-//! conversation; several cited conversations merge.
-//! Import mail_rowids/message_ids are strictly negative (never collide with or swept by
-//! positive-range sweeps); conversation ids live in a reserved high band; ids ≤ 0 mean
-//! unthreaded.
-//! PRIVACY: counts and fixed codes only.
+//! mbox import: mboxrd file → store rows, indistinguishable downstream; threading computed in-app at import
+//! time; a batch mid matching an existing import message joins its conversation, several cited conversations
+//! merge. Import mail_rowids/message_ids are strictly negative (never collide with or swept by positive-range
+//! sweeps); conversation ids live in a reserved high band; ids ≤ 0 mean unthreaded. PRIVACY: counts and fixed
+//! codes only.
 
 mod mboxrd;
 mod parse;
@@ -97,10 +95,9 @@ pub fn import_mbox(
     import_mbox_with_progress(store, mbox_path, kind, &mut |_, _| {}, &mut || true)
 }
 
-/// `import_mbox` with per-message progress; `done` advances inside the single write transaction
-/// and a callback must not touch the store.
-/// `source_still_current` is re-checked immediately before and after the write transaction — an
-/// out-of-band wipe that landed while the bytes were parsed must not commit into the post-wipe
+/// `import_mbox` with per-message progress; `done` advances inside the single write transaction and a callback
+/// must not touch the store. `source_still_current` is re-checked immediately before and after the write
+/// transaction — an out-of-band wipe that landed while the bytes were parsed must not commit into the post-wipe
 /// store; the import answers `Superseded`.
 pub fn import_mbox_with_progress(
     store: &Store,
@@ -134,8 +131,7 @@ pub fn import_mbox_with_progress(
     import_mbox_bytes_with_progress(store, &bytes, &stem, kind, progress, source_still_current)
 }
 
-/// The in-memory variant: test-fixture entry point (the production
-/// path reads the file through `import_mbox`).
+/// The in-memory variant: test-fixture entry point (the production path reads the file through `import_mbox`).
 #[cfg(test)]
 pub(crate) fn import_mbox_bytes(
     store: &Store,
@@ -236,8 +232,7 @@ fn store_err(e: rusqlite::Error) -> ImportError {
     ImportError::Store
 }
 
-/// The id block one import allocates up front; every row id written
-/// by the import derives from these four.
+/// The id block one import allocates up front; every row id written by the import derives from these four.
 struct ImportIds {
     mailbox_rowid: i64,
     first_mail_rowid: i64,
@@ -250,12 +245,10 @@ impl ImportIds {
         let next_id = |sql: &str| -> Result<i64, ImportError> {
             tx.query_row(sql, [], |r| r.get(0)).map_err(store_err)
         };
-        // SAFETY: import mail_rowids/message_ids are strictly negative and descend — the store's
-        // watermark and range sweeps operate on positive ranges, so these allocations can never
-        // collide with or be swept by them.
-        // Conversation ids are the opposite case: consumers treat id <= 0 as "unthreaded", so
-        // imports allocate ascending from IMPORT_CONVERSATION_BAND_BASE, above every other
-        // conversation id the store can hold.
+        // SAFETY: import mail_rowids/message_ids are strictly negative and descend — the store's watermark and
+        // range sweeps operate on positive ranges, so these allocations can never collide with or be swept by
+        // them. Conversation ids are the opposite case: consumers treat id <= 0 as "unthreaded", so imports
+        // allocate ascending from IMPORT_CONVERSATION_BAND_BASE, above every other conversation id.
         let mailbox_rowid = next_id(
             "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM mailboxes",
         )?;
@@ -285,12 +278,11 @@ struct ExistingConversations {
     split_merges: Vec<(i64, i64)>,
 }
 
-/// Map every batch mid already in the store to its conversation; surface legacy splits as
-/// (absorbed, survivor) merge pairs pointing every mid at its split's surviving conversation.
-/// Import-origin rows only, only conversations inside the reserved band; legacy conversations
-/// are never joined or merged.
-/// One scan beats per-mid lookups (no index serves rfc_message_id); stored ids are normalized
-/// with the same `normalize_mid`, so an angle-bracketed or padded form still joins.
+/// Map every batch mid already in the store to its conversation; surface legacy splits as (absorbed, survivor)
+/// merge pairs pointing every mid at its split's surviving conversation. Import-origin rows only, only
+/// conversations inside the reserved band; legacy conversations are never joined or merged. One scan beats
+/// per-mid lookups (no index serves rfc_message_id); stored ids are normalized with the same `normalize_mid`,
+/// so an angle-bracketed or padded form still joins.
 fn existing_import_conversations(
     tx: &Transaction,
     mids: &[String],
@@ -531,8 +523,7 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
                 Some(ref text) => (Some(text.as_str()), "ready"),
                 None => (None, "unavailable"),
             };
-            // date_received mirrors date_sent — an mbox carries no
-            // separate arrival time.
+            //  date_received mirrors date_sent — an mbox carries no separate arrival time.
             let date = row.date_sent;
             insert_message
                 .execute(params![
@@ -649,8 +640,7 @@ fn sanitize_stem(name: &str) -> String {
 /// copy — drift there must mirror these bytes deliberately.
 #[cfg(test)]
 pub(crate) mod testdata {
-    /// Root+reply thread plus one unthreaded newsletter; the root
-    /// carries Cc and multiple To recipients.
+    /// Root+reply thread plus one unthreaded newsletter; the root carries Cc and multiple To recipients.
     pub(crate) fn parity_mbox() -> Vec<u8> {
         "From ann@example.test Thu Feb 20 14:04:05 2025\n\
          From: Ann One <ann@example.test>\n\
@@ -1246,8 +1236,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A batch citing two existing conversations merges them; all members re-point to the
-    /// smaller id.
+    /// A batch citing two existing conversations merges them; all members re-point to the smaller id.
     #[test]
     fn cross_import_batch_merges_two_existing_conversations() {
         let (store, dir) = store_with("cross-merge");
@@ -1930,8 +1919,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The type floor rides the import transaction; the OTP verdict comes from subject and body
-    /// alone.
+    /// The type floor rides the import transaction; the OTP verdict comes from subject and body alone.
     #[test]
     fn import_stamps_type_floor() {
         let (store, dir) = store_with("typefloor");

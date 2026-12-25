@@ -1,8 +1,7 @@
-//! Machine-readable read-only subcommands for the future GUI: JSON on stdout, human errors on
-//! stderr, exit 0/1/2 (2 = usage). Every output doc carries `schema_version` and follows the
-//! additive `#[serde(default)]` discipline of the run record.
-//! The docs carry codes, counts, aggregates, and synthetic-fixture display data only — never
-//! real message-derived content; expected answers join in the `report --questions-detail` read
+//! Machine-readable read-only subcommands for the future GUI: JSON on stdout, human errors on stderr, exit
+//! 0/1/2 (2 = usage); every output doc carries `schema_version` and follows the additive `#[serde(default)]`
+//! discipline of the run record. The docs carry codes, counts, aggregates, and synthetic-fixture display data
+//! only — never real message-derived content; expected answers join in the `report --questions-detail` read
 //! path alone and never reach the run record or `.report.txt`.
 
 pub mod compare;
@@ -121,8 +120,7 @@ pub fn require_run_id(arg: &str, runs: &[RunRef]) -> Result<RunRef, JsonCmdError
     }
 }
 
-/// The `.report.txt` path beside a record (same rule as the scorer's
-/// default report path).
+/// The `.report.txt` path beside a record (same rule as the scorer's default report path).
 pub fn report_path_of(record_path: &Path) -> PathBuf {
     let mut path = record_path.to_path_buf();
     path.set_extension("report.txt");
@@ -147,8 +145,7 @@ pub(crate) mod fixture {
 
     pub const SCENARIO: &str = "jsonfix";
     pub const WORLD_HASH: &str = "jfix0123456789ab";
-    /// No observed answer in the fixture records ever says 7, so leak assertions can pin on the
-    /// expected value.
+    /// No observed answer in the fixture records ever says 7, so leak assertions can pin on the expected value.
     pub const EXPECTED_COUNT: i64 = 7;
 
     pub fn eval_root_with_scenario(tag: &str) -> PathBuf {
@@ -324,8 +321,7 @@ pub(crate) mod fixture {
         }
     }
 
-    /// `count_total` controls the count query's observed form; `world_hash` lets
-    /// vintage-mismatch fixtures lie.
+    /// `count_total` controls the count query's observed form; `world_hash` lets vintage-mismatch fixtures lie.
     pub fn scoreable_record(
         manifest: &Path,
         created: &str,

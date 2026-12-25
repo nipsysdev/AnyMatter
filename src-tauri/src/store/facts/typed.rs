@@ -1,13 +1,10 @@
-//! Typed-facts pass: one model call per body-ready message finds all four fact kinds; values are
-//! CODE-typed (date grammar, amount parser) and land through record_verified_fact_tx — the
-//! evidence gate and supersede scopes are never bypassed; unparseable values and evidence misses
-//! count and store nothing (precision over recall).
-//! Claiming: rotating cursor, per-message typed_facts_version stamp (bumps need no wipe); a
-//! terminal model failure stamps too, so a poison message cannot re-claim forever; retryable
-//! failures stamp nothing — a streak counter trips a transport terminal after
-//! TYPED_MAX_RETRYABLE.
-//! Subject = the sender through the alias book; senderless messages are unclaimable. PRIVACY:
-//! codes and counts only.
+//! Typed-facts pass: one model call per body-ready message finds all four fact kinds; values are CODE-typed
+//! (date grammar, amount parser) and land through record_verified_fact_tx — the evidence gate and supersede
+//! scopes are never bypassed; unparseable values and evidence misses count and store nothing (precision over
+//! recall). Claiming: rotating cursor, per-message typed_facts_version stamp (bumps need no wipe); a terminal
+//! model failure stamps too, so a poison message cannot re-claim forever; retryable failures stamp nothing — a
+//! streak counter trips a transport terminal after TYPED_MAX_RETRYABLE. Subject = the sender through the alias
+//! book; senderless messages are unclaimable. PRIVACY: codes and counts only.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -46,8 +43,7 @@ pub(crate) enum TypedTickOutcome {
     Idle,
 }
 
-/// Counts-only typed-pass telemetry; `line()` output is fixed labels
-/// and integers only (the PII rule).
+/// Counts-only typed-pass telemetry; `line()` output is fixed labels and integers only (the PII rule).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TypedFactsTelemetry {
     pub(crate) candidates: u64,
@@ -108,11 +104,10 @@ struct ClaimedMessage {
     date_unix_ms: i64,
 }
 
-/// One candidate fully typed: entity-scoped supersession keys on (subject entity, kind,
-/// predicate), and the composed predicate carries both model labels, so a reply reusing them
-/// supersedes the earlier fact.
-/// A deadline also lands its verbatim date, so the supersede moves a real validity boundary, not
-/// a NULL one; promise/status values are the whitespace-normalized `value_text`.
+/// One candidate fully typed: entity-scoped supersession keys on (subject entity, kind, predicate), and the
+/// composed predicate carries both model labels, so a reply reusing them supersedes the earlier fact. A
+/// deadline also lands its verbatim date, so the supersede moves a real validity boundary, not a NULL one;
+/// promise/status values are the whitespace-normalized `value_text`.
 struct TypedPlan {
     kind: String,
     predicate: String,
@@ -202,8 +197,7 @@ pub(crate) fn typed_facts_tick(
             handle_retryable(store, message_id, mail_rowid, telemetry)
         }
         TypedExtractionResult::Fatal(LlmCallError::Terminal) => {
-            // finish_reason=length, detected by the network adapter; the truncated text is never
-            // parser input.
+            //  finish_reason=length, detected by the network adapter; the truncated text is never parser input.
             write_terminal(store, message_id, mail_rowid)?;
             telemetry.terminal_length += 1;
             Ok(TypedTickOutcome::TerminalLength)
@@ -422,12 +416,11 @@ fn normalize_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The invented-value gate: the model's value phrase must occur in its own span —
-/// whitespace-normalized on both sides, case-insensitive — with flanks that neither continue an
-/// alphanumeric word nor slice into a larger numeral.
-/// Digits joined through the numeral separators (thousands comma, decimal dot, straight and
-/// typographic apostrophe) form one numeral run, so "840.00" refuses inside "$1,840.00" while
-/// "980" never reads out of "4980" and a standalone token passes.
+/// The invented-value gate: the model's value phrase must occur in its own span — whitespace-normalized on both
+/// sides, case-insensitive — with flanks that neither continue an alphanumeric word nor slice into a larger
+/// numeral. Digits joined through the numeral separators (thousands comma, decimal dot, straight and
+/// typographic apostrophe) form one numeral run, so "840.00" refuses inside "$1,840.00" while "980" never reads
+/// out of "4980" and a standalone token passes.
 fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
     let span = normalize_ws(span).to_lowercase();
     let value = normalize_ws(value_text).to_lowercase();
@@ -582,8 +575,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
     const PROMISE: &str = r#"{"kind":"promise","subject":"annual-report","predicate":"delivery","span":"The annual-report draft will be delivered by 8 May 2026.","value_text":"8 May 2026"}"#;
     const DEADLINE_JSON: &str = "[{\"kind\":\"deadline\",\"subject\":\"annual-report\",\"predicate\":\"delivery-date\",\"span\":\"The annual-report draft will be delivered by 8 May 2026.\",\"value_text\":\"8 May 2026\"}]";
 
-    /// A body-ready row whose sender the KB book holds, so the tick
-    /// can claim it and land entity-scoped facts.
+    /// A body-ready row whose sender the KB book holds, so the tick can claim it and land entity-scoped facts.
     fn booked_row(store: &Store, rowid: i64, message_id: i64, body: &str) {
         ready_row(store, rowid, message_id, body);
         store
@@ -804,8 +796,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A value cut out of a larger numeral refuses even though the digits occur; a standalone
-    /// token passes.
+    /// A value cut out of a larger numeral refuses even though the digits occur; a standalone token passes.
     #[test]
     fn value_embedded_in_a_larger_numeral_refuses() {
         let (store, dir) = crafted("typed-value-boundary");
@@ -852,8 +843,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             "The outstanding balance is $1,840.00.",
             "1,840.00"
         ));
-        // The CHF apostrophe seam behaves the same, straight and
-        // typographic.
+        //  The CHF apostrophe seam behaves the same, straight and typographic.
         assert!(!value_occurs_in_span("CHF 2'300 total", "300"));
         assert!(value_occurs_in_span("CHF 2'300 total", "2'300"));
         assert!(!value_occurs_in_span("CHF 2\u{2019}300 total", "300"));
@@ -925,8 +915,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A yearless deadline value refuses at typing — nothing stored,
-    /// the rest of the array still lands.
+    /// A yearless deadline value refuses at typing — nothing stored, the rest of the array still lands.
     #[test]
     fn unparseable_deadline_value_refuses_as_parse() {
         let (store, dir) = crafted("typed-parse-refusal");
@@ -1008,8 +997,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         let earlier = r#"[{"kind":"deadline","subject":"draft","predicate":"delivery-date","span":"The draft will be delivered by 30 April 2026.","value_text":"30 April 2026"}]"#;
         let later = r#"[{"kind":"deadline","subject":"draft","predicate":"delivery-date","span":"the draft moves to 8 May 2026.","value_text":"8 May 2026"}]"#;
 
-        // The earlier message settles first: pin the cursor below its
-        // rowid (claims walk newest-first).
+        //  The earlier message settles first: pin the cursor below its rowid (claims walk newest-first).
         set_cursor(&store, 2);
         let mut llm = |_: &ExtractionInput, _: Option<&str>| Ok(llm_ok(earlier));
         let (outcome, _) = tick_with(&store, &mut llm);

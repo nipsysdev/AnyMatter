@@ -181,12 +181,10 @@ export function useAddAccountFlow(
     setSwapTarget(null);
   }, []);
 
-  // The subscription lives with the flow, not with the progress
-  // step. The backend emits the pre-count progress(0, total)
-  // immediately after the import invoke. A subscription created in
-  // the progress step's own effect loses that first event ("0 of 0"
-  // stays on screen). Non-importing payloads are ignored. Only the
-  // importing shape carries counters.
+  // The subscription lives with the flow, not with the progress step: the backend emits the
+  // pre-count progress(0, total) immediately after the import invoke, and a subscription created
+  // in the progress step's own effect loses that first event ("0 of 0" stays on screen). Only
+  // the importing shape carries counters.
   const handleAccountProgress = useCallback(
     (progress: AccountProgressEvent) => {
       if (progress.phase !== "importing") return;
@@ -241,13 +239,10 @@ export function useAddAccountFlow(
       });
   }, [step]);
 
-  // The escape hatch from any walled-in state: source_exists (and a
-  // rollback that failed mid-import) leave an active source behind, so
-  // only a wipe returns the dialog to a usable import step. The status
-  // is refreshed first: a source that is already gone goes straight
-  // back without a second wipe. A source that remains arms the same
-  // wipe confirmation the switcher shows before clearing — the clear
-  // takes everything, so it never runs on a single click.
+  // The escape hatch from any walled-in state: source_exists (and a failed rollback) leave an
+  // active source behind, so only a wipe returns the dialog to a usable import step. The status
+  // is refreshed first; a remaining source arms the same wipe confirmation the switcher shows —
+  // the clear never runs on a single click.
   const startOver = useCallback(() => {
     if (step.name !== "error") return;
     void fetchAccountStatus()

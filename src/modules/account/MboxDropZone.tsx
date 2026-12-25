@@ -11,9 +11,8 @@ export const NOT_MBOX_MESSAGE =
 
 export const MULTIPLE_FILES_MESSAGE = "Choose one file at a time.";
 
-// The webview's native drag-drop is enabled (Tauri default), so file
-// drops arrive as onDragDropEvent paths — HTML5 drop events never fire
-// for files while it is on.
+// The webview's native drag-drop is enabled (Tauri default), so file drops arrive as
+// onDragDropEvent paths — HTML5 drop events never fire for files while it is on.
 export default function MboxDropZone({
   onFile,
 }: {
@@ -24,21 +23,15 @@ export default function MboxDropZone({
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const acceptInFlight = useRef(false);
 
-  // The reset keeps the guard tied to one accept: if the zone is ever
-  // kept mounted across an error recovery, a stuck guard would
-  // silently ignore every later drop.
+  //  The reset keeps the guard tied to one accept: a stuck guard would silently ignore every later drop.
   useEffect(() => {
     return () => {
       acceptInFlight.current = false;
     };
   }, []);
 
-  // The drag-drop event is webview-scoped: its position is physical
-  // pixels relative to the webview's top-left corner (Tauri
-  // DragDropEvent), while getBoundingClientRect is CSS pixels from the
-  // same corner, so the payload is divided by the device scale factor
-  // before the hit-test. Without it the zone highlights and accepts
-  // drops anywhere in the window.
+  // DragDropEvent position is physical pixels vs CSS pixels — the device-scale division before
+  // the hit-test is why the zone does not highlight drops anywhere in the window.
   function isInsideZone(position: PhysicalPosition): boolean {
     const element = zoneRef.current;
     if (element === null) return false;

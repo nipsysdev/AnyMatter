@@ -1,12 +1,11 @@
-//! Ledger replay: authored entity_events in id order as pure row moves — idempotent, tolerant of
-//! ids the projection no longer allocates, clock-free (timestamps from the event's at_unix_ms).
-//! Payload shapes (writer contract): merge — aliases/sightings/members/open action items follow
-//! the winner; split — resurrect_entity_id + addresses (+ optional conversations override),
-//! drops pre-split user_override pins on both sides; unlink — alias_ids/addresses scoped to the
-//! entity; override — display_name; retype — person↔shared_mailbox only (org direction refused
-//! at write, no-op on replay); org_pin — consumed by the org mint after replay;
-//! matter_create/update/file/unfile; retire — writer refuses while OPEN action items reference
-//! the entity (replay stays permissive for historical ledgers).
+//! Ledger replay: authored entity_events in id order as pure row moves — idempotent, tolerant of ids the
+//! projection no longer allocates, clock-free (timestamps from the event's at_unix_ms). Payload shapes (writer
+//! contract): merge — aliases/sightings/members/open action items follow the winner; split —
+//! resurrect_entity_id + addresses (+ optional conversations override), drops pre-split user_override pins on
+//! both sides; unlink — alias_ids/addresses scoped to the entity; override — display_name; retype —
+//! person↔shared_mailbox only (org direction refused at write, no-op on replay); org_pin — consumed by the org
+//! mint after replay; matter_create/update/file/unfile; retire — writer refuses while OPEN action items
+//! reference the entity (replay stays permissive for historical ledgers).
 
 use std::collections::{HashMap, HashSet};
 
@@ -186,8 +185,7 @@ fn delete_entity_rows(tx: &Transaction<'_>, entity_id: i64) -> rusqlite::Result<
     Ok(())
 }
 
-/// The derived sighting-move set for a split — one pass, tokenizing recipients exactly as
-/// sightings do.
+/// The derived sighting-move set for a split — one pass, tokenizing recipients exactly as sightings do.
 fn conversations_touching(tx: &Transaction<'_>, addresses: &[&str]) -> rusqlite::Result<Vec<i64>> {
     let moved: HashSet<String> = addresses
         .iter()
@@ -439,11 +437,10 @@ fn apply_override(
     Ok(())
 }
 
-/// Retype through a `retype` event applying the same row moves replay builds, so the immediate
-/// write and the next rebuild land identical rows.
-/// Only person↔shared_mailbox exists: the organization direction is refused because the domain
-/// mint owns org rows, and an org row retyped into existence would collide with the mint's later
-/// org on the same domain.
+/// Retype through a `retype` event applying the same row moves replay builds, so the immediate write and the
+/// next rebuild land identical rows. Only person↔shared_mailbox exists: the organization direction is refused
+/// because the domain mint owns org rows, and an org row retyped into existence would collide with the mint's
+/// later org on the same domain.
 #[allow(dead_code)]
 pub(crate) fn retype_entity(
     conn: &Connection,
@@ -533,11 +530,9 @@ pub(crate) fn retire_entity(
     tx.commit()
 }
 
-/// Swap an entity's type and rebuild its detail rows; person↔shared_mailbox moves the canonical
-/// address, and a shared mailbox becoming a person mints the sightings its addresses never got
-/// at seed time.
-/// A historical payload naming 'organization' is a no-op: events are immutable, but the mint
-/// owns org rows.
+/// Swap an entity's type and rebuild its detail rows; person↔shared_mailbox moves the canonical address, and a
+/// shared mailbox becoming a person mints the sightings its addresses never got at seed time. A historical
+/// payload naming 'organization' is a no-op: events are immutable, but the mint owns org rows.
 fn apply_retype(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,

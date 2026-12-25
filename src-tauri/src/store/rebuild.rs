@@ -1,12 +1,10 @@
-//! Derivation versioning: kb, typefloor, occasions stamp wholesale in meta under one law — a
-//! missing stamp seeds v1 but wipes when data is present (unknown provenance); older/unparseable
-//! wipes; newer is a downgrade served as-is (no ping-pong wipes).
-//! Bodies are per-row (messages.body_version): stale rows stay claimable, no open-time wipe;
-//! bumps sweep incrementally, wipe bookkeeping recorded so the notice fires.
-//! Authored, never wiped: correction ledgers, entity_id_assignments, action_items.
-//! Occasions reconcile runs after KB + typefloor (matters must exist first); an auto tag a user
-//! assignment references flips to 'user' instead of deleting.
-//! PRIVACY: logs carry scope/layer/versions only.
+//! Derivation versioning: kb, typefloor, occasions stamp wholesale in meta under one law — a missing stamp
+//! seeds v1 but wipes when data is present (unknown provenance); older/unparseable wipes; newer is a downgrade
+//! served as-is (no ping-pong wipes). Bodies are per-row (messages.body_version): stale rows stay claimable, no
+//! open-time wipe; bumps sweep incrementally, wipe bookkeeping recorded so the notice fires. Authored, never
+//! wiped: correction ledgers, entity_id_assignments, action_items. Occasions reconcile runs after KB +
+//! typefloor (matters must exist first); an auto tag a user assignment references flips to 'user' instead of
+//! deleting. PRIVACY: logs carry scope/layer/versions only.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -25,8 +23,7 @@ const META_WIPE_LAST_SCOPE: &str = "wipe.last_scope";
 const WIPE_SCOPE_BODIES: &str = "bodies";
 const WIPE_SCOPE_KB: &str = "kb";
 
-/// Version of the KB projection as a set; the projection engine
-/// owns the rows, this stamp owns their lifecycle.
+/// Version of the KB projection as a set; the projection engine owns the rows, this stamp owns their lifecycle.
 pub(crate) const KB_DERIVATION_VERSION: u64 = 1;
 
 /// Open-time reconcile over the live derivation layers: bodies bookkeeping, then the KB,
@@ -105,8 +102,7 @@ fn reconcile_typefloor_stamp(conn: &Connection, _now_ms: u64) -> Result<(), Sync
     }
 }
 
-/// The sweep's one log line, at the reconcile call site: counts
-/// only, never content (privacy law).
+/// The sweep's one log line, at the reconcile call site: counts only, never content (privacy law).
 fn sweep_typefloor_logged(conn: &Connection) -> Result<(), SyncError> {
     let count = sweep_typefloor(conn)?;
     eprintln!("[anymatter:store] type floor swept (count={count})");
@@ -163,12 +159,11 @@ fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncE
     }
 }
 
-/// Stamp `derivation.occasions` FIRST, in its own committed transaction, ahead of a detect the
-/// caller is about to run: the stamp cannot join the detector's single transaction, and stamping
-/// first closes the crash window — a crash before the detect's commit leaves a stamped store,
-/// never derived rows a later open would wipe as unknown provenance.
-/// A newer stamp stays untouched (downgrade law); an older or garbage stamp re-seeds here, never
-/// wipes — `reconcile_occasions_stamp` owns the wipe.
+/// Stamp `derivation.occasions` FIRST, in its own committed transaction, ahead of a detect the caller is about
+/// to run: the stamp cannot join the detector's single transaction, and stamping first closes the crash window
+/// — a crash before the detect's commit leaves a stamped store, never derived rows a later open would wipe as
+/// unknown provenance. A newer stamp stays untouched (downgrade law); an older or garbage stamp re-seeds here,
+/// never wipes — `reconcile_occasions_stamp` owns the wipe.
 pub(crate) fn stamp_occasions(conn: &Connection) -> Result<(), SyncError> {
     let stored = meta_get(conn, META_OCCASIONS_STAMP)?;
     if !is_downgrade(stored.as_deref(), OCCASION_DERIVATION_VERSION) {
@@ -207,8 +202,7 @@ fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError
     Ok(())
 }
 
-/// Matters re-materialize from `entity_events` alone, so ledger rows gate the heal exactly like
-/// message rows.
+/// Matters re-materialize from `entity_events` alone, so ledger rows gate the heal exactly like message rows.
 fn ledger_has_events(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM entity_events)", [], |r| {
         r.get(0)
@@ -218,11 +212,9 @@ fn ledger_has_events(conn: &Connection) -> Result<bool, SyncError> {
 /// What a stored stamp tells this build to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StampAction {
-    /// Missing on a build at version 1 (or with no data): write the
-    /// stamp, keep the rows.
+    /// Missing on a build at version 1 (or with no data): write the stamp, keep the rows.
     Seed,
-    /// Older than this build, unparseable, or missing with data of
-    /// unknown provenance: wipe and rewrite.
+    /// Older than this build, unparseable, or missing with data of unknown provenance: wipe and rewrite.
     Wipe,
     /// Current — or newer, which is a downgrade: serve as-is.
     Keep,
@@ -259,8 +251,7 @@ fn kb_has_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM entities)", [], |r| r.get(0))
 }
 
-/// Stored stamps are hand-editable text; a bloated meta row must not
-/// flood the log.
+/// Stored stamps are hand-editable text; a bloated meta row must not flood the log.
 fn display_version(stored: Option<&str>) -> String {
     match stored {
         Some(v) => v.chars().take(32).collect(),
@@ -489,8 +480,7 @@ mod tests {
             (None, 1, false, Seed),
             (None, 1, true, Seed),
             (None, 2, false, Seed),
-            // Missing stamp with data at a later version: the data's
-            // provenance is unknown.
+            //  Missing stamp with data at a later version: the data's provenance is unknown.
             (None, 2, true, Wipe),
             (Some("1"), 1, true, Keep),
             (Some("2"), 2, false, Keep),
@@ -503,8 +493,7 @@ mod tests {
             (Some("garbage"), 1, true, Wipe),
             (Some(""), 2, false, Wipe),
             (Some("1.5"), 1, true, Wipe),
-            // Whitespace padding trims to a valid stamp; only garbage
-            // wipes.
+            //  Whitespace padding trims to a valid stamp; only garbage wipes.
             (Some(" 1"), 1, false, Keep),
             (Some(" 1 "), 1, true, Keep),
         ];
@@ -644,8 +633,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A newer kb stamp is a downgrade: the projection is served
-    /// as-is, no wipe, no bookkeeping.
+    /// A newer kb stamp is a downgrade: the projection is served as-is, no wipe, no bookkeeping.
     #[test]
     fn newer_kb_stamp_serves_projection_as_is() {
         let (conn, dir) = seeded_conn("newer-kb-stamp");
@@ -729,8 +717,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The heal gate counts the correction ledger: an empty projection over a ledger still
-    /// rebuilds at open.
+    /// The heal gate counts the correction ledger: an empty projection over a ledger still rebuilds at open.
     #[test]
     fn ledger_only_store_heals_empty_projection_on_open() {
         let (conn, dir) = seeded_conn("heal-ledger-only");

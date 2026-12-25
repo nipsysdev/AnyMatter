@@ -1,7 +1,6 @@
-/// Stable error codes for command rejections; the frontend matches
-/// the string to branch its flow (e.g. wipe before re-choosing) and
-/// owns all user-facing copy. The detailed failure text goes to
-/// stderr only — never through the command boundary.
+/// Stable error codes for command rejections; the frontend matches the string to branch its flow
+/// and owns all user-facing copy — the detailed failure text goes to stderr only, never through
+/// the command boundary.
 pub(crate) const ERR_SOURCE_EXISTS: &str = "source_exists";
 pub(crate) const ERR_STORE_UNAVAILABLE: &str = "store_unavailable";
 pub(crate) const ERR_SOURCE_STORE: &str = "source_store";
@@ -73,10 +72,9 @@ mod tests {
         assert_eq!(sorted.len(), codes.len(), "one code per rejection");
     }
 
-    /// Rust↔TS drift guard: every stable code the backend can answer
-    /// must appear literally in the frontend's ACCOUNT_ERROR_CODES
-    /// mirror — a code added here without its mirror fails this test
-    /// the day the two sides drift.
+    /// Rust↔TS drift guard: every stable code must appear literally in the frontend's
+    /// ACCOUNT_ERROR_CODES mirror — a code added without its mirror fails this test the day the
+    /// two sides drift.
     #[test]
     fn every_stable_code_appears_in_the_frontend_error_mirror() {
         const FRONTEND_ACCOUNT_IPC: &str = include_str!("../../../src/modules/account/ipc.ts");

@@ -1,10 +1,8 @@
-//! Layer-1 extraction tick: claim ONE body-ready message (rotating mail_rowid cursor), run the
-//! LLM outside the store lock, land facts + cursor advance in one transaction (2s interval
-//! spreads local-model requests).
-//! Decisions keyed on message_id at EXTRACTION_VERSION; older/missing rows claimable; duplicate
-//! mailbox rows excluded by the same predicate.
-//! Layer 0 rides this tick every LAYER0_INTERVAL_TICKS; its counter survives restarts in
-//! sync_state. PRIVACY: codes and counts only.
+//! Layer-1 extraction tick: claim ONE body-ready message (rotating mail_rowid cursor), run the LLM outside the
+//! store lock, land facts + cursor advance in one transaction (2s interval spreads local-model requests).
+//! Decisions keyed on message_id at EXTRACTION_VERSION; older/missing rows claimable; duplicate mailbox rows
+//! excluded by the same predicate. Layer 0 rides this tick every LAYER0_INTERVAL_TICKS; its counter survives
+//! restarts in sync_state. PRIVACY: codes and counts only.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -251,8 +249,7 @@ fn reset_retry_streak(conn: &Connection) -> Result<(), SyncError> {
     state_set(conn, RETRY_STREAK_COUNT_KEY, 0)
 }
 
-/// The language judgments layer 0 mines under: the built-in FR/EN
-/// composite kit, fixed for this build.
+/// The language judgments layer 0 mines under: the built-in FR/EN composite kit, fixed for this build.
 static BUILTIN_LANGUAGE_KIT: LazyLock<MultiKit> = LazyLock::new(MultiKit::fr_en);
 
 /// Layer-0 cadence plus the cheap claimable-exists probe — both inside
@@ -297,8 +294,7 @@ fn bump_state_counter(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     Ok(next)
 }
 
-// clippy's suggested is_multiple_of is absent from this toolchain's
-// std, so the plain remap stays.
+//  clippy's suggested is_multiple_of is absent from this toolchain's std, so the plain remap stays.
 #[allow(clippy::manual_is_multiple_of)]
 fn layer0_due(ticks: i64, interval: i64) -> bool {
     interval > 0 && ticks > 0 && ticks % interval == 0
@@ -401,14 +397,13 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Land the model's classification words, the facts, and the cursor advance. The ledger API owns
-/// its transactions, so the classification words land ahead of the facts transaction: a crash in
-/// between leaves the message claimable and the next extraction overwrites the model-sourced
-/// pointer — model-after-model is a legal displacement.
-/// The type write always lands a pointer (the coverage law: the validated model type, else the
-/// personal catch-all); the gesture write additionally requires an EXPLICIT personal verdict
-/// agreeing with the effective type pointer, and a personal verdict claiming no gesture retires
-/// a stale model gesture pointer.
+/// Land the model's classification words, the facts, and the cursor advance. The ledger API owns its
+/// transactions, so the classification words land ahead of the facts transaction: a crash in between leaves the
+/// message claimable and the next extraction overwrites the model-sourced pointer — model-after-model is a
+/// legal displacement. The type write always lands a pointer (the coverage law: the validated model type, else
+/// the personal catch-all); the gesture write additionally requires an EXPLICIT personal verdict agreeing with
+/// the effective type pointer, and a personal verdict claiming no gesture retires a stale model gesture
+/// pointer.
 #[allow(clippy::too_many_arguments)]
 fn write_extracted(
     store: &Store,
@@ -739,8 +734,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// state, version, fail_reason, raw_output of a message's
-    /// extraction row.
+    /// state, version, fail_reason, raw_output of a message's extraction row.
     fn extraction_row(
         store: &Store,
         message_id: i64,
@@ -963,8 +957,7 @@ mod tests {
         let (outcome, _) = tick_with(&store, &mut |_, _| Err(LlmCallError::Retryable));
         assert_eq!(outcome, TickOutcome::Retryable);
 
-        // The claim walks newest-first, so hand-pick B by moving the
-        // cursor below A's rowid.
+        //  The claim walks newest-first, so hand-pick B by moving the cursor below A's rowid.
         store
             .with_conn(|conn| state_set(conn, EXTRACTION_CURSOR_KEY, 2))
             .unwrap()
@@ -998,8 +991,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The claimed To-address comes from to_names (envelope order); the recipients token is only
-    /// the fallback.
+    /// The claimed To-address comes from to_names (envelope order); the recipients token is only the fallback.
     #[test]
     fn claim_uses_first_to_address_over_recipients_concat() {
         let (store, dir) = crafted("extract-to-names");
@@ -1200,8 +1192,7 @@ mod tests {
     #[test]
     fn layer0_runs_when_due_and_lands_facts() {
         let (store, dir) = crafted("extract-layer0");
-        // Two sightings of one sender name: layer0 promotes contact
-        // names only across distinct messages.
+        //  Two sightings of one sender name: layer0 promotes contact names only across distinct messages.
         ready_row(&store, 1, 101, "Hello,\n\nA body.");
         ready_row(&store, 2, 102, "Hello,\n\nAnother body.");
         store
@@ -1252,8 +1243,7 @@ mod tests {
         assert_eq!(progress_of(&store), None, "empty store stays Idle");
         ready_row(&store, 1, 101, "One.");
         assert_eq!(progress_of(&store), Some((JobPhase::Running, 0, 1)));
-        // A decision for a message that is not body-ready never counts
-        // against the ready-message domain.
+        //  A decision for a message that is not body-ready never counts against the ready-message domain.
         decide(&store, 999, "extracted", EXTRACTION_VERSION as i64);
         assert_eq!(
             progress_of(&store),
@@ -1263,8 +1253,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The drain's live denominator: claimable counts ready messages with no current-version
-    /// decision.
+    /// The drain's live denominator: claimable counts ready messages with no current-version decision.
     #[test]
     fn claimable_count_tracks_ready_undecided_messages() {
         let (store, dir) = crafted("extract-claimable-count");
@@ -1273,8 +1262,7 @@ mod tests {
         ready_row(&store, 2, 102, "Two.");
         ready_row(&store, 3, 103, "Three.");
         assert_eq!(extraction_claimable_count(&store), Some(3));
-        // An older-version decision stays claimable; a current-version
-        // terminal decision does not.
+        //  An older-version decision stays claimable; a current-version terminal decision does not.
         decide(&store, 101, "extracted", EXTRACTION_VERSION as i64 - 1);
         assert_eq!(extraction_claimable_count(&store), Some(3));
         decide(&store, 102, "terminal_failed", EXTRACTION_VERSION as i64);
@@ -1434,8 +1422,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The coverage law: no model type still lands exactly one personal model-sourced pointer,
-    /// no gesture.
+    /// The coverage law: no model type still lands exactly one personal model-sourced pointer, no gesture.
     #[test]
     fn missing_type_defaults_to_personal_pointer() {
         let (store, dir) = crafted("extract-classify-default");
@@ -1483,8 +1470,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A non-personal model type never writes a gesture, even with a rules pointer already in
-    /// place.
+    /// A non-personal model type never writes a gesture, even with a rules pointer already in place.
     #[test]
     fn non_personal_model_type_never_writes_gesture() {
         let (store, dir) = crafted("extract-classify-nonpersonal");
@@ -1569,8 +1555,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A type revision out of the personal band retires the old model gesture pointer; history
-    /// keeps every row.
+    /// A type revision out of the personal band retires the old model gesture pointer; history keeps every row.
     #[test]
     fn type_revision_clears_stale_model_gesture_pointer() {
         let (store, dir) = crafted("extract-classify-gesture-stale-clear");
@@ -1745,8 +1730,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A personal re-extraction claiming no gesture deletes the stale model pointer; history
-    /// stays append-only.
+    /// A personal re-extraction claiming no gesture deletes the stale model pointer; history stays append-only.
     #[test]
     fn personal_re_extraction_without_gesture_clears_stale_model_gesture() {
         let (store, dir) = crafted("extract-classify-gesture-null-clear");
@@ -1777,8 +1761,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The no-claim clear never touches a user-sourced gesture
-    /// pointer.
+    /// The no-claim clear never touches a user-sourced gesture pointer.
     #[test]
     fn personal_re_extraction_without_gesture_spares_user_gesture() {
         let (store, dir) = crafted("extract-classify-gesture-null-user");
