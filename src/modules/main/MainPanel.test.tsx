@@ -9,7 +9,7 @@ import {
   initAccount,
   STATUS_RETRY_DELAYS_MS,
 } from "../account/store";
-import { mboxAccount, noSourceAccount } from "../account/fixtures";
+import { mboxAccount, noSourceAccount } from "../account/account-test-fixtures";
 import { flush } from "../account/dialog-test-helpers";
 import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";

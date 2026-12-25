@@ -3,7 +3,7 @@ import { act, screen } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { $accountStatus, $accountStatusFailed } from "./store";
-import { mboxAccount, noSourceAccount } from "./fixtures";
+import { mboxAccount, noSourceAccount } from "./account-test-fixtures";
 import { $jobs } from "../jobs/store";
 import { $mlxStatus } from "../mlx/store";
 

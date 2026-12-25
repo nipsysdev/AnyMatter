@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { selectHandleState } from "./SourceHandle";
-import { mboxAccount, noSourceAccount } from "../account/fixtures";
+import { mboxAccount, noSourceAccount } from "../account/account-test-fixtures";
 import { failedStatus, readyStatus, startingStatus } from "../mlx/fixtures";
 import { storeStatus } from "../store/fixtures";
 import { jobsStatus } from "../jobs/fixtures";

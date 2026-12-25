@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
-import { $jobs, findJob } from "../jobs/store";
 import { percent } from "@/lib/format";
 import { unlistenSafely } from "@/lib/unlisten";
 import {
@@ -28,7 +27,7 @@ import {
   type AccountProgressEvent,
   type AccountSource,
 } from "./ipc";
-import { ACCOUNT_CLOSE_CONDITION, closeConditionMet } from "./closeCondition";
+import { closeConditionMet } from "./closeCondition";
 
 export const CONNECTED_SCREEN_MS = 1200;
 
@@ -117,7 +116,6 @@ export function useAddAccountFlow(
   const [importDone, setImportDone] = useState(false);
   const importInFlight = useRef(false);
   const account = useStore($accountStatus);
-  const jobs = useStore($jobs);
   const currentSource = account?.source ?? null;
   const closable = mode === "switcher";
 
@@ -212,14 +210,9 @@ export function useAddAccountFlow(
 
   // The connected screen is derived, not a step: closeConditionMet turns
   // true from the store updates that arrive while the step is still
-  // "progress", and holding the dialog open is a one-line switch away —
-  // see ACCOUNT_CLOSE_CONDITION.
+  // "progress".
   const closeReady =
-    step.name === "progress" &&
-    closeConditionMet(ACCOUNT_CLOSE_CONDITION, {
-      importDone,
-      embedding: findJob(jobs, "embedding_backfill"),
-    });
+    step.name === "progress" && closeConditionMet({ importDone });
 
   useEffect(() => {
     if (!closeReady) return;

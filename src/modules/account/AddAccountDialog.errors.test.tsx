@@ -12,7 +12,7 @@ import {
   stubDropZoneRect,
 } from "./dialog-test-helpers";
 import { $accountStatusFailed } from "./store";
-import { mboxAccount } from "./fixtures";
+import { mboxAccount } from "./account-test-fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 
 setupDialogTest();

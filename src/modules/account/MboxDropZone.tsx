@@ -6,9 +6,6 @@ import { unlistenSafely } from "@/lib/unlisten";
 
 const MBOX_EXTENSION = /\.mbox$/i;
 
-// The backend accepts a regular .mbox file, so any path ending in
-// .mbox is accepted here.
-
 export const NOT_MBOX_MESSAGE =
   "That's not a .mbox file. Choose a file whose name ends in .mbox.";
 

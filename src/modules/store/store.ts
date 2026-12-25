@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { COMMANDS } from "../ipc";
 
-export type DerivationWipeScope = "full" | "bodies";
+export type DerivationWipeScope = "bodies" | "kb";
 
 export type StoreStatus = {
   active: boolean;
@@ -37,7 +37,7 @@ function pullStoreStatus(): void {
     });
 }
 
-// The store has no change event (unlike mlx/ingest/jobs), so status
+// The store has no change event, so status
 // is pulled, never pushed: once at startup, and again on each window
 // focus — the main window's webview lives for the whole app session, so
 // focus is the only signal that it was shown again. A pull while another
