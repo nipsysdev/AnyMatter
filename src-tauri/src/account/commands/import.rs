@@ -101,9 +101,10 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
         }
         Err(error) => {
             let code = import_error_code(&error);
-            // The original import code only answers when the rollback
-            // took the row with it: a surviving row walls the first-run
-            // dialog in on `source_exists`, so it gets its own code.
+            // A surviving row walls the first-run dialog in on
+            // `source_exists`, so a failed rollback answers its own
+            // code — the import failure must never read as if the row
+            // were gone.
             let rollback = if gate.superseded_after_write {
                 rollback_wiped_import(&store, &mut || {
                     crate::jobs::reset(app);

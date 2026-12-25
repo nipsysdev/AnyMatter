@@ -856,15 +856,15 @@ CREATE INDEX idx_facts_kind_conversation ON facts(kind, conversation_id);
     ),
     M::up(
         r#"
--- The account registry: at most one active source (Apple Mail or one
--- mbox import); the dialog blocks until exactly one exists. Message
--- counts are read live from messages, never stored. active is a
+-- The account registry: at most one active mbox import; the dialog
+-- blocks until exactly one exists. Message counts are read live from
+-- messages, never stored. active is a
 -- 0/1 marker; the partial unique index is the db-level backstop to
 -- the write path's check. The registry lives in this database, so a
 -- store reset clears it — intended.
 CREATE TABLE sources (
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('apple','mbox')),
+  kind TEXT NOT NULL CHECK (kind IN ('mbox')),
   label TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at_unix_ms INTEGER NOT NULL
@@ -1097,13 +1097,13 @@ mod tests {
         assert_eq!(mailboxes, 1);
         conn.execute(
             "INSERT INTO sources (kind, label, active, created_at_unix_ms)
-             VALUES ('apple', 'Apple Mail', 1, 1)",
+             VALUES ('mbox', 'Archive.mbox', 1, 1)",
             [],
         )
         .unwrap();
         let second_active = conn.execute(
             "INSERT INTO sources (kind, label, active, created_at_unix_ms)
-             VALUES ('mbox', 'Archive', 1, 2)",
+             VALUES ('mbox', 'Letters.mbox', 1, 2)",
             [],
         );
         assert!(second_active.is_err());

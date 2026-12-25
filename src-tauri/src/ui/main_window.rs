@@ -35,10 +35,7 @@ pub(crate) fn reopen(app: &tauri::AppHandle) {
 pub(crate) fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { .. } = event {
         if window.label() == "main" {
-            // Closing the main window quits the app; the settings
-            // window (if open) dies with the process.
             crate::quit_now(window.app_handle());
         }
-        // Every other window closes normally.
     }
 }

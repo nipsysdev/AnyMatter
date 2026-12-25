@@ -14,12 +14,7 @@ pub(super) fn rollback_wiped_import(
     store: &Store,
     reset_side_effects: &mut dyn FnMut(),
 ) -> Result<(), &'static str> {
-    if store.reset(crate::store::now_unix_ms()).is_err() {
-        // Store::reset's error text can embed the db path; the log
-        // carries the code only.
-        eprintln!("[anymatter:account] superseded import reset failed (code=store_reset_failed)");
-        return Err(ERR_STORE_RESET_FAILED);
-    }
+    reset_store(store)?;
     reset_side_effects();
     Ok(())
 }

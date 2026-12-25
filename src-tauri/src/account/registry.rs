@@ -136,7 +136,7 @@ pub(crate) fn insert_active(
 /// id. A failed or store-closed first attempt gets one reopen-and-
 /// retry; when even that leaves the row behind the dedicated
 /// `rollback_failed` code answers — the command must never report the
-/// original import failure as if the row were gone.
+/// import failure as if the row were gone.
 pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<(), &'static str> {
     use super::errors::ERR_ROLLBACK_FAILED;
     let delete = || -> Option<rusqlite::Result<usize>> {

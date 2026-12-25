@@ -73,7 +73,7 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// Percent-encode a filesystem path for a SQLite URI: keep
 /// unreserved characters (and `/`), encode everything else as `%XX`
-/// UTF-8 bytes, e.g. the space in `Envelope Index`.
+/// UTF-8 bytes, e.g. the space in `Archive Export.mbox`.
 fn percent_encode_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for byte in path.as_bytes() {
