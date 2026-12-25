@@ -1,40 +1,12 @@
-//! Pure cold-start scheduler for the filing pipeline: pick the next
-//! conversation to file from a snapshot of the claimable set.
-//!
-//! Ordering is lane, then class, then date, then id:
-//! - lane: a conversation whose newest message is newer than the
-//!   persisted anchor is live and outranks every catch-up bucket;
-//!   buckets are 90 days wide, newest bucket first (bucket 0 is
-//!   `[anchor-90d, anchor]` and keeps anchor-90d itself; bucket
-//!   k >= 1 is `(anchor-(k+1)*90d, anchor-k*90d]`, so deeper bucket
-//!   edges belong to their own bucket).
-//! - class: human conversations before automated within a lane. The
-//!   class arrives precomputed (the automated.rs sniff — any human
-//!   member message makes the conversation human); this module never
-//!   classifies.
-//! - date: newest conversation (by newest message date) first.
-//! - id: conversation id ascending breaks date ties. Import-band
-//!   conversations (ids >= 2^62) are numerically far above legacy
-//!   ids, so legacy conversations — unthreaded singletons (ids
-//!   <= 0) included — win ties; deterministic and accepted.
-//!
-//! On top of the static order sits one interleave: picks repeat the
-//! pattern H H H H A. The A slot takes the longest-waiting automated
-//! conversation across ALL lanes — waiting is counted in scheduler
-//! decisions since the conversation became claimable, never by clock
-//! (law 9) — so aging can lift old automated mail past newer humans
-//! and newer automated mail. Wait ties fall back to the static
-//! automated order. When the slot's class is empty, it falls through
-//! to the other class's static head.
-//!
-//! The scheduler is a pure function of its inputs: same cards +
-//! anchor + state in, same pick and same advanced state out, forever.
-//! The wait counters are decision history and cannot be derived from
-//! a DB snapshot, so the caller persists `SchedulerState` between
-//! decisions and hands it back unchanged.
-//!
-//! PRIVACY: nothing here touches message-derived text — ids, dates,
-//! and booleans only.
+//! Pure cold-start scheduler. Order: lane (live beats catch-up; 90-day buckets, newest first),
+//! class (human before automated — precomputed by the automated sniff, never re-classified
+//! here), date (newest first), id ascending (legacy and unthreaded ids win ties over import-band
+//! ids — deterministic, accepted).
+//! One interleave: picks repeat H H H H A, the A slot taking the longest-waiting automated
+//! conversation across ALL lanes, wait counted in scheduler decisions, never clock.
+//! Pure function: same inputs → same pick + advanced state; wait counters cannot be derived from
+//! a snapshot, so the caller persists SchedulerState.
+//! PRIVACY: ids, dates, booleans only.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -61,22 +33,17 @@ pub struct ConversationCard {
 /// between decisions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SchedulerState {
-    /// Picks made (calls that took a conversation — including defers,
-    /// which claim and return without deciding). Pick index
-    /// `picks % 5 == 4` is the A slot.
+    /// Picks made (including defers, which claim and return without deciding); `picks % 5 == 4`
+    /// is the A slot.
     pub picks: u64,
-    /// Decisions each claimable conversation has waited out without
-    /// being picked. Pruned to the current claimable set on every
-    /// call, so the persisted state stays bounded.
+    /// Wait counters, pruned to the current claimable set on every call, so the persisted state
+    /// stays bounded.
     pub waits: BTreeMap<i64, u64>,
 }
 
-/// The next conversation to file, or `None` when nothing is claimable.
-///
-/// One call is one scheduler decision. On `Some`, `picks` advances by
-/// one, every claimable conversation except the pick ages by one, the
-/// pick's own counter resets, and ids no longer in the claimable set
-/// fall away. On `None` the state is only pruned.
+/// One call is one scheduler decision. On `Some`, `picks` advances by one, every claimable
+/// conversation except the pick ages by one, and ids outside the claimable set fall away; on
+/// `None` the state is only pruned.
 pub fn next_conversation(
     cards: &[ConversationCard],
     anchor_ms: i64,
@@ -109,11 +76,9 @@ pub fn next_conversation(
     Some(pick_id)
 }
 
-/// Live lane `(0, 0)` or catch-up bucket `(1, k)`; smaller ranks
-/// first. Per the spec's brackets: bucket 0 is `[anchor-90d, anchor]`
-/// and keeps its closed left edge, while every deeper bucket owns its
-/// closed right edge — the only double-claimed seam (anchor-90d)
-/// resolves to bucket 0.
+/// Live lane `(0, 0)` or catch-up bucket `(1, k)`; bucket 0 keeps its closed left edge, every
+/// deeper bucket owns its closed right edge — the double-claimed seam (anchor-90d) resolves to
+/// bucket 0.
 fn lane_rank(newest_date_ms: i64, anchor_ms: i64) -> (i64, i64) {
     if newest_date_ms > anchor_ms {
         (0, 0)
@@ -181,9 +146,8 @@ mod tests {
         }
     }
 
-    /// Drain like the filing tick does: every pick leaves the
-    /// claimable set on the next snapshot. Bounded so a broken
-    /// scheduler fails instead of hanging.
+    /// Every pick leaves the claimable set on the next snapshot; bounded so a broken scheduler
+    /// fails instead of hanging.
     fn drain(
         cards: &mut [ConversationCard],
         anchor_ms: i64,
@@ -317,11 +281,9 @@ mod tests {
         ];
         let mut state = SchedulerState::default();
         let picked = drain(&mut cards, ANCHOR, &mut state);
-        // Four humans (live first, then bucket 0 by date), then the A
-        // slot takes an automated conversation even though a fifth
-        // human remains — the live automated wins the all-equal wait
-        // tie by lane; the last human and both bucket automateds
-        // follow by fall-through order.
+        // The A slot takes an automated conversation even though a fifth human remains — the
+        // live automated wins the all-equal wait tie by lane; the rest follow by fall-through
+        // order.
         assert_eq!(picked, vec![1, 2, 3, 4, 11, 5, 12, 13]);
         assert_eq!(state.picks, 8);
         assert!(state.waits.is_empty(), "a drained set prunes every wait");
@@ -337,9 +299,7 @@ mod tests {
             card(31, ANCHOR + 50, false),
             card(32, ANCHOR - 2 * WINDOW_MS - 5, false),
         ];
-        // Mid-flight: pick index 4 is the A slot; the bucket-2
-        // automated has waited out four decisions, the live newcomer
-        // just became claimable.
+        // Pick index 4 is the A slot; the bucket-2 automated has waited out four decisions.
         let mut state = SchedulerState {
             picks: 4,
             waits: BTreeMap::from([(32, 4)]),
@@ -380,9 +340,8 @@ mod tests {
             (1..=6).map(|i| card(i, ANCHOR - i, false)).collect();
         let mut state = SchedulerState::default();
         let picked = drain(&mut cards, ANCHOR, &mut state);
-        // H slots fall through to the static automated head; the A
-        // slot at index 4 sees an all-equal wait tie and keeps the
-        // static order too.
+        // H slots fall through to the static automated head; the A slot keeps the static order
+        // on an all-equal wait tie.
         assert_eq!(picked, vec![1, 2, 3, 4, 5, 6]);
     }
 

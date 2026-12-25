@@ -1,35 +1,17 @@
-//! Human-vs-automated header sniff: a pure scheduling hint for the
-//! filing pipeline's lane ordering (human conversations before
-//! automated ones). Seven ordered rules, first match wins. A missing
-//! header is absent and its rule falls through. The verdict is never
-//! persisted and never a classification record. The classification
-//! layer owns that decision independently of this hint.
-//!
-//! Store side of the same stage: [`SniffHeaders`] is the capture
-//! shape mbox import writes once into `message_sniff_headers` (v20)
-//! at parse, and [`load`] reads it back for the scheduler. Values
-//! are store-only (PII class of `messages.sender`), never logs.
+//! Human-vs-automated header sniff: a pure scheduling hint for lane ordering, seven ordered
+//! rules, first match wins. A missing header is absent and its rule falls through; the verdict
+//! is never persisted and never a classification record.
+//! Store side: [`SniffHeaders`] is the capture shape mbox import writes once into
+//! `message_sniff_headers` at parse, and [`load`] reads it back for the scheduler. Values are
+//! store-only (PII class of `messages.sender`), never logs.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// Header inputs for one message's human/automated sniff.
-///
-/// Field values are raw header values (or address localparts).
-/// Header lookup is the caller's job, case-insensitive by nature.
-/// Value comparison here is case-insensitive, and an empty or
-/// whitespace-only value counts as absent. `None`/`false` means the
-/// header is not available. Every rule keyed on it falls through.
-///
-/// Sniff-row availability (message_sniff_headers capture):
-///
-/// * mbox-imported rows: `import/parse.rs` scans the full RFC 5322
-///   bytes at parse and writes every field once at row construction.
-/// * Rows with no sniff row (rows written before sniff capture
-///   existed, capture failures) fall back to the `messages.sender`
-///   localpart at [`load`] time. Rules 1-5 and the Return-Path arm
-///   stay dark
-///   for them. That recall gap is accepted: a missed automated mail
-///   merely gets human scheduling priority.
+/// Sniff inputs for one message: raw header values, case-insensitive; empty/whitespace = absent;
+/// None/false means the header was unavailable and every rule keyed on it falls through.
+/// mbox rows capture all fields at parse; rows without a sniff row fall back to the sender
+/// localpart — rules 1–5 and Return-Path stay dark (accepted recall gap: a missed automated mail
+/// only gets human priority).
 #[derive(Debug, Clone, Default)]
 pub struct MailHeaders<'a> {
     /// `Auto-Submitted` value (RFC 3834), e.g. `auto-generated`.
@@ -109,9 +91,7 @@ fn is_multipart_report(content_type: &str) -> bool {
     })
 }
 
-/// `mailer-daemon`, `postmaster`, or a `no` + optional single char +
-/// `reply` localpart (the `^no.?reply@` shape anchored at both ends),
-/// case-insensitive.
+/// `mailer-daemon`, `postmaster`, or the `^no.?reply@` localpart shape, case-insensitive.
 fn is_machine_localpart(local: &str) -> bool {
     if local.eq_ignore_ascii_case("mailer-daemon") || local.eq_ignore_ascii_case("postmaster") {
         return true;
@@ -120,14 +100,10 @@ fn is_machine_localpart(local: &str) -> bool {
     lower == "noreply" || (lower.len() == 8 && lower.starts_with("no") && lower.ends_with("reply"))
 }
 
-/// The sniff inputs for one message as owned strings — the shape both
-/// ingestion origins capture from raw RFC 5322 bytes
-/// ([`SniffHeaders::from_raw_message`]) and [`load`] hands back from
-/// the store. Header presence follows the sniff's own law: a value
-/// that is empty or whitespace-only after trim is absent (`None`).
-/// Localparts are lowercased at capture. Values live in the store
-/// only — same PII class as `messages.sender` — and never enter
-/// logs.
+/// The sniff inputs for one message as owned strings — the shape both ingestion origins capture
+/// from raw RFC 5322 bytes and [`load`] hands back from the store. Empty or whitespace-only
+/// values are absent (`None`); localparts are lowercased at capture.
+/// Values live in the store only — same PII class as `messages.sender` — and never enter logs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SniffHeaders {
     pub auto_submitted: Option<String>,
@@ -145,13 +121,9 @@ pub struct SniffHeaders {
 }
 
 impl SniffHeaders {
-    /// Scan the top header block of raw RFC 5322 message bytes (the
-    /// same shape `import` gets from mboxrd). One pass over the
-    /// header block, no MIME parse.
-    /// Continuation lines fold into the value with a single space.
-    /// The first non-empty occurrence of a header wins.
-    /// A malformed line (no colon) ends the block. The body is never
-    /// touched. Non-UTF-8 input yields an all-absent capture.
+    /// Scan the top header block of raw RFC 5322 message bytes: one pass, no MIME parse;
+    /// continuation lines fold with a single space; the first non-empty occurrence wins; a
+    /// malformed line (no colon) ends the block; the body is never touched.
     pub fn from_raw_message(raw: &[u8]) -> Self {
         let mut out = Self::default();
         let text = std::str::from_utf8(raw).unwrap_or("");
@@ -237,10 +209,8 @@ impl SniffHeaders {
             && self.from_local.is_none()
     }
 
-    /// Write-once insert into `message_sniff_headers`: an existing
-    /// row is left untouched (`INSERT OR IGNORE`). Capture happens
-    /// at ingestion and is never updated, so a later re-derivation of
-    /// the same message cannot rewrite history.
+    /// Write-once insert (`INSERT OR IGNORE`): capture happens at ingestion and is never
+    /// updated.
     pub fn write_once(&self, conn: &Connection, message_id: i64) -> rusqlite::Result<usize> {
         let flags = x_auto_flags(self.x_autoreply, self.x_autorespond, self.x_loop);
         conn.execute(
@@ -263,12 +233,9 @@ impl SniffHeaders {
     }
 }
 
-/// Load the sniff inputs for one message (stable
-/// `messages.message_id`, never `mail_rowid`). Prefers the
-/// `message_sniff_headers` row. When no row exists (rows written
-/// before sniff capture existed, capture failures), falls back to the
-/// From localpart of `messages.sender`. A store error degrades to
-/// all-absent. A scheduling hint never fails a caller.
+/// Load the sniff inputs for one message (stable message_id): prefers the
+/// `message_sniff_headers` row, falls back to the From localpart, and a store error degrades to
+/// all-absent — a scheduling hint never fails a caller.
 pub fn load(conn: &Connection, message_id: i64) -> SniffHeaders {
     let row = conn
         .query_row(
@@ -355,10 +322,8 @@ fn present(value: &str) -> bool {
     !value.trim().is_empty()
 }
 
-/// Localpart of the first address in a header value, lowercased:
-/// angle-bracket form (`Name <local@dom>`, `Return-Path: <local@dom>`)
-/// first, else the first bare token before the `@`. No `@`, no
-/// localpart — the field stays absent.
+/// Localpart of the first address in a header value, lowercased: angle-bracket form first, else
+/// the first bare token before the `@`; no `@`, no localpart.
 fn localpart(value: &str) -> Option<String> {
     let first = value.split(',').next().unwrap_or(value);
     let addr = if let Some(open) = first.find('<') {
