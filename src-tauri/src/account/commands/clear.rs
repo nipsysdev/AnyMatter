@@ -14,7 +14,7 @@ pub(super) fn rollback_wiped_import(
     store: &Store,
     reset_side_effects: &mut dyn FnMut(),
 ) -> Result<(), &'static str> {
-    reset_store(store)?;
+    reset_store(store, "superseded import rollback")?;
     reset_side_effects();
     Ok(())
 }
@@ -22,9 +22,9 @@ pub(super) fn rollback_wiped_import(
 /// The clear's full store reset: the registry lives in the db, so it
 /// clears with everything else. The error text can embed the db path;
 /// the log carries the code only.
-fn reset_store(store: &Store) -> Result<(), &'static str> {
+fn reset_store(store: &Store, context: &str) -> Result<(), &'static str> {
     if store.reset(crate::store::now_unix_ms()).is_err() {
-        eprintln!("[anymatter:account] store reset failed (code=store_reset_failed)");
+        eprintln!("[anymatter:account] {context} store reset failed (code=store_reset_failed)");
         return Err(ERR_STORE_RESET_FAILED);
     }
     Ok(())
@@ -34,7 +34,7 @@ fn reset_store(store: &Store) -> Result<(), &'static str> {
 /// files and the snapshot touches disk.
 fn clear_body(app: &AppHandle) -> Result<AccountStatus, String> {
     let store = app.state::<Store>();
-    reset_store(&store).map_err(|code| code.to_string())?;
+    reset_store(&store, "account clear").map_err(|code| code.to_string())?;
     crate::jobs::reset(app);
     eprintln!("[anymatter:account] source cleared");
     Ok(account_status_snapshot(app))
@@ -84,7 +84,7 @@ mod tests {
         let mut permissions = std::fs::metadata(&dir).unwrap().permissions();
         permissions.set_mode(0o500);
         std::fs::set_permissions(&dir, permissions).unwrap();
-        let outcome = reset_store(&store);
+        let outcome = reset_store(&store, "account clear");
         let mut restore = std::fs::metadata(&dir).unwrap().permissions();
         restore.set_mode(0o755);
         std::fs::set_permissions(&dir, restore).unwrap();

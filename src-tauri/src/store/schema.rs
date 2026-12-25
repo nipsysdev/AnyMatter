@@ -1076,6 +1076,10 @@ mod tests {
     fn sources_migration_applies_from_the_previous_head() {
         let dir = scratch("sources-migration");
         let db = dir.join("anymatter.db");
+        // The raw connection bypasses schema::open, so the vec0 module
+        // needs the explicit registration the opener usually does — the
+        // previous-head migration creates the vec0 virtual table.
+        crate::store::vec::ensure_vec0_registered();
         {
             let mut conn = Connection::open(&db).unwrap();
             MIGRATIONS
