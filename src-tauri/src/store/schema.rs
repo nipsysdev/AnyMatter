@@ -15,10 +15,7 @@ use rusqlite_migration::{Migrations, M};
 
 /// Table classification: what a derivation rebuild may wipe.
 ///
-/// The mirror layer is versioned wholesale. A `derivation.mirror`
-/// stamp in `meta` governs all mirror rows, and a stamp mismatch
-/// wipes them (bodies included, the rows are gone). The bodies layer
-/// is versioned per row: `messages.body_version` records the
+/// The bodies layer is versioned per row: `messages.body_version` records the
 /// `BODIES_DERIVATION_VERSION` that wrote body_text/body_state
 /// (NULL = unknown provenance). Stale rows are simply claimable
 /// again by the backfill, and no open-time bodies wipe exists.
@@ -28,11 +25,10 @@ use rusqlite_migration::{Migrations, M};
 /// `conversation_members`; `contacts`; `messages_fts`
 /// (external-content FTS5, follows messages via triggers);
 /// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
-/// body_cursor). Derivation wipes are origin-scoped.
-/// Imported rows (mailboxes with origin='import' and conversations at
-/// or above `IMPORT_CONVERSATION_BAND_BASE`) have no source to
-/// re-derive from and survive. `contacts` and `sync_state` wipe
-/// fully.
+/// body_cursor). Imported rows (mailboxes with origin='import' and
+/// conversations at or above `IMPORT_CONVERSATION_BAND_BASE`) have
+/// no source to re-derive from and survive every wipe. `contacts`
+/// wipes only in the test-only reset; nothing wipes `sync_state`.
 ///
 /// AUTHORED (survives every wipe. Only store_reset deletes):
 /// `classifications` rows with source='user' and their
@@ -41,7 +37,7 @@ use rusqlite_migration::{Migrations, M};
 /// gesture tags independent on the same message. `facts` rows
 /// with source='user' (the temporal/polarity columns stay
 /// nullable/defaulted. Population is the KB projection's job).
-/// `meta` (the mirror stamp + wipe bookkeeping).
+/// `meta` (the layer stamps + wipe bookkeeping).
 ///
 /// MIXED (documented, never wiped by derivation rebuilds):
 /// `classifications` rows with source='model' or 'rules'. Both are

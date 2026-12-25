@@ -1,12 +1,16 @@
-//! Derivation versioning, split by layer. The mirror is stamped
-//! wholesale: a `derivation.mirror` stamp in `meta` (decimal integer
-//! as text) records the version of the rows as a set, and the
-//! open-time reconcile compares it against this build.
-//! A missing stamp seeds at version 1 but wipes at later versions
-//! when data is present (an unstamped data-bearing store has unknown
-//! provenance). An older or unparseable stamp wipes the mirror and
-//! rewrites the stamp. A newer stamp is a downgrade served as-is, so
-//! older and newer builds never ping-pong wipes.
+//! Derivation versioning for the live import-written layers. The
+//! KB projection (`derivation.kb`), the type floor
+//! (`derivation.typefloor`), and the occasions layer
+//! (`derivation.occasions`) are each stamped wholesale in `meta`
+//! (decimal integer as text) and reconciled at open time under one
+//! stamp law.
+//!
+//! Under that law a missing stamp seeds at version 1 but wipes at
+//! later versions when data is present (an unstamped data-bearing
+//! store has unknown provenance). An older or unparseable stamp
+//! wipes the layer and rewrites the stamp. A newer stamp is a
+//! downgrade served as-is, so older and newer builds never
+//! ping-pong wipes.
 //!
 //! Bodies are versioned per row instead. Every derived write stamps
 //! `messages.body_version`; stale rows simply stay claimable by the
@@ -16,18 +20,14 @@
 //! `derivation.bodies` meta rows are inert leftovers). Re-derivation
 //! is still surfaced: when stale ready rows exist at open, wipe
 //! bookkeeping with scope `bodies` is recorded so the main-window
-//! notice fires. Mirror wipes record scope `full`.
+//! notice fires.
 //!
-//! The KB projection is stamped wholesale like the mirror, under
-//! `derivation.kb` with the same stamp law. A missing stamp seeds at
-//! version 1 and wipes at later versions when data is present
-//! (unknown provenance). An older or unparseable stamp wipes the
-//! projection tables (scope `kb`) so the rebuild reprojects from the
-//! authored ledger and facts. The correction ledger
-//! (`entity_events`, `matter_status_events`), the address-id map
+//! The KB projection's wipe empties the projection tables (scope
+//! `kb`) so the rebuild reprojects from the authored ledger and
+//! facts. The correction ledger (`entity_events`,
+//! `matter_status_events`), the address-id map
 //! (`entity_id_assignments`), and `action_items` are authored and
-//! survive every wipe. A mirror wipe (`full`) empties the projection
-//! too and stamps both layers in one transaction.
+//! survive every wipe.
 //!
 //! The occasions layer follows the same wholesale stamp law under
 //! `derivation.occasions`, reconciled after the KB and type floor
@@ -43,17 +43,16 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::occasions::{detect_occasions, OCCASION_DERIVATION_VERSION};
+#[cfg(test)]
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
-use crate::store::sync::{SyncError, MIRROR_DERIVATION_VERSION};
+use crate::store::sync::SyncError;
 use crate::store::typefloor::{sweep_typefloor, TYPE_FLOOR_DERIVATION_VERSION};
 
-pub(crate) const META_MIRROR_STAMP: &str = "derivation.mirror";
 pub(crate) const META_KB_STAMP: &str = "derivation.kb";
 pub(crate) const META_TYPEFLOOR_STAMP: &str = "derivation.typefloor";
 const META_OCCASIONS_STAMP: &str = "derivation.occasions";
 const META_WIPE_LAST_AT: &str = "wipe.last_at";
 const META_WIPE_LAST_SCOPE: &str = "wipe.last_scope";
-const WIPE_SCOPE_FULL: &str = "full";
 const WIPE_SCOPE_BODIES: &str = "bodies";
 const WIPE_SCOPE_KB: &str = "kb";
 
@@ -61,45 +60,21 @@ const WIPE_SCOPE_KB: &str = "kb";
 /// owns the rows, this stamp owns their lifecycle.
 pub(crate) const KB_DERIVATION_VERSION: u64 = 1;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum DerivationReconcile {
-    Current,
-    Wiped,
-}
-
+/// Open-time reconcile over the live derivation layers: bodies
+/// re-derivation bookkeeping, then the KB, typefloor, and occasions
+/// stamps.
 pub(crate) fn reconcile_derivation_versions(
     conn: &Connection,
     now_ms: u64,
-) -> Result<DerivationReconcile, SyncError> {
-    let has_data = mirror_has_rows(conn)?;
-    let mirror = meta_get(conn, META_MIRROR_STAMP)?;
-    let mirror_action = stamp_action(mirror.as_deref(), MIRROR_DERIVATION_VERSION, has_data);
-    if mirror_action == StampAction::Wipe {
-        wipe_and_stamp(conn, mirror.as_deref(), now_ms)?;
-        return Ok(DerivationReconcile::Wiped);
-    }
-    // A downgrade is the one Keep that must not even evaluate the
-    // bodies re-derivation check: this build's notion of stale is
-    // wrong for newer data.
-    if is_downgrade(mirror.as_deref(), MIRROR_DERIVATION_VERSION) {
-        eprintln!(
-            "[anymatter:store] derivation downgrade (layer=mirror from_version={} to_version={}) — serving as-is, bodies layer skipped",
-            display_version(mirror.as_deref()),
-            MIRROR_DERIVATION_VERSION
-        );
-        return Ok(DerivationReconcile::Current);
-    }
-    if mirror_action == StampAction::Seed {
-        seed_stamp(conn, META_MIRROR_STAMP, MIRROR_DERIVATION_VERSION)?;
-    }
+) -> Result<(), SyncError> {
     record_bodies_rederivation_bookkeeping(conn, now_ms)?;
     reconcile_kb_stamp(conn, now_ms)?;
     reconcile_typefloor_stamp(conn, now_ms)?;
     reconcile_occasions_stamp(conn, now_ms)?;
-    Ok(DerivationReconcile::Current)
+    Ok(())
 }
 
-/// The KB projection under the mirror stamp law, its own stamp.
+/// The KB projection under the shared stamp law, its own stamp.
 /// A missing stamp seeds at version 1, wiping at later versions
 /// where unstamped data has unknown provenance. An older or
 /// unparseable stamp wipes (scope `kb`). The wipe, stamp rewrite,
@@ -135,10 +110,7 @@ fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
 /// The type floor under the same stamp law, its own stamp.
 /// Seed: stamps and sweeps. Wipe: drops every rules-stamped type
 /// pointer (history rows stay, the ledger is append-only), stamps,
-/// and sweeps. Keep: does nothing. Deliberately not wired onto the
-/// mirror-wipe early return above. A full wipe keeps the stamp, the
-/// re-mirror re-stamps each row incrementally at sniff time, and the
-/// next open's Keep is correct.
+/// and sweeps. Keep: current or newer, serve as-is.
 fn reconcile_typefloor_stamp(conn: &Connection, _now_ms: u64) -> Result<(), SyncError> {
     let has_data = typefloor_has_rows(conn)?;
     let stored = meta_get(conn, META_TYPEFLOOR_STAMP)?;
@@ -195,8 +167,7 @@ fn typefloor_has_rows(conn: &Connection) -> Result<bool, SyncError> {
 /// flips auto tags still referenced by a user assignment to authored
 /// ('user') instead of deleting them, deletes the remaining auto
 /// tags, stamps, and detects again. Keep: current or newer, the
-/// shared downgrade law, serves as-is. Deliberately not wired onto
-/// the mirror-wipe early return above (the typefloor law). Matters
+/// shared downgrade law, serves as-is. Matters
 /// re-materialize at identical ids from the ledger, so the next
 /// open's Keep is correct.
 fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
@@ -277,13 +248,13 @@ fn occasions_have_derived_rows(conn: &Connection) -> Result<bool, SyncError> {
     )
 }
 
-/// An empty projection over a non-empty mirror OR correction ledger
+/// An empty projection over message rows OR correction ledger
 /// is unprojected, not authored emptiness (matters live in the
-/// ledger and need no mirror rows): rebuild it now. Open-time
+/// ledger and need no message rows): rebuild it now. Open-time
 /// reconcile is the only projection trigger besides the explicit
 /// call.
 fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
-    if !kb_has_rows(conn)? && (mirror_has_rows(conn)? || ledger_has_events(conn)?) {
+    if !kb_has_rows(conn)? && (messages_have_rows(conn)? || ledger_has_events(conn)?) {
         crate::store::kb::rebuild_kb(conn, now_ms)?;
     }
     Ok(())
@@ -291,14 +262,14 @@ fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError
 
 /// Existence probe on the correction ledger: matters re-materialize
 /// from `entity_events` alone, so ledger rows gate the heal exactly
-/// like mirror rows do.
+/// like message rows do.
 fn ledger_has_events(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM entity_events)", [], |r| {
         r.get(0)
     })
 }
 
-/// What the mirror stamp tells this build to do.
+/// What a stored stamp tells this build to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StampAction {
     /// Missing on a build at version 1 (or with no data): write the
@@ -330,9 +301,10 @@ fn is_downgrade(stored: Option<&str>, current: u64) -> bool {
     stored.is_some_and(|v| v.trim().parse::<u64>().is_ok_and(|n| n > current))
 }
 
-/// Existence probe on mirror rows — cheap at open, and decides whether
-/// a missing stamp faces data of unknown provenance.
-fn mirror_has_rows(conn: &Connection) -> Result<bool, SyncError> {
+/// Existence probe on message rows — imported messages are not
+/// re-derivable from any source, so their presence makes an empty
+/// projection unprojected rather than authored emptiness.
+fn messages_have_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM messages)", [], |r| r.get(0))
 }
 
@@ -385,33 +357,38 @@ fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Res
     tx.commit()
 }
 
-/// The mirror wipe destroys bodies too (the rows are gone). The KB
-/// projection goes with it (the wipe, both stamp rewrites, and wipe
-/// bookkeeping commit or roll back together). Re-mirrored rows
-/// arrive NULL-version and the backfill sweeps them. The KB rebuild
-/// reprojects from the surviving ledger and facts.
-fn wipe_and_stamp(
-    conn: &Connection,
-    stored_version: Option<&str>,
-    now_ms: u64,
-) -> Result<(), SyncError> {
+/// Test-seeding reset in one transaction: empties the derived
+/// surfaces — conversation rollups in the reserved band, contacts,
+/// the embedding cascade, and the KB projection. Imported messages
+/// and their mailboxes are not re-derivable from any source, so they
+/// survive. The classification ledger, KB correction ledger, action
+/// items, and `meta` are never touched.
+#[cfg(test)]
+pub(crate) fn wipe_derived(conn: &Connection) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
-    wipe_in_txn(&tx)?;
-    meta_set(
-        &tx,
-        META_MIRROR_STAMP,
-        &MIRROR_DERIVATION_VERSION.to_string(),
+    tx.execute(
+        "DELETE FROM conversation_members WHERE conversation_id < ?1",
+        params![IMPORT_CONVERSATION_BAND_BASE],
     )?;
-    meta_set(&tx, META_KB_STAMP, &KB_DERIVATION_VERSION.to_string())?;
-    meta_set(&tx, META_WIPE_LAST_AT, &now_ms.to_string())?;
-    meta_set(&tx, META_WIPE_LAST_SCOPE, WIPE_SCOPE_FULL)?;
-    tx.commit()?;
-    eprintln!(
-        "[anymatter:store] derivation wipe (scope=full layer=mirror from_version={} to_version={})",
-        display_version(stored_version),
-        MIRROR_DERIVATION_VERSION
-    );
-    Ok(())
+    // Embedding rows follow their message: the vec0 rowid space is
+    // opaque, so message_id metadata maps rows back for the delete.
+    tx.execute(
+        "DELETE FROM message_embeddings
+           WHERE message_id NOT IN (SELECT message_id FROM messages)",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM message_vectors
+           WHERE message_id NOT IN (SELECT message_id FROM messages)",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM conversations WHERE conversation_id < ?1",
+        params![IMPORT_CONVERSATION_BAND_BASE],
+    )?;
+    tx.execute("DELETE FROM contacts", [])?;
+    wipe_kb_in_txn(&tx)?;
+    tx.commit()
 }
 
 /// The KB projection tables a `kb`-scope wipe empties wholesale: the
@@ -452,59 +429,6 @@ pub(crate) fn wipe_kb_in_txn(tx: &Transaction) -> Result<(), SyncError> {
         )?;
     }
     Ok(())
-}
-
-/// Wipe the Apple-mirrored rows and job cursors in the caller's
-/// transaction. Imported rows are not re-derivable from any source,
-/// so they survive: messages keep their origin='import' mailboxes,
-/// conversations and members keep the reserved band. The KB
-/// projection is wiped wholesale. Embeddings follow their message
-/// (bodies law: per-row stamps, never a wipe of their own). The
-/// classification ledger, KB correction ledger, action items, and
-/// `meta` are never touched.
-fn wipe_in_txn(tx: &Transaction) -> Result<(), SyncError> {
-    tx.execute(
-        "DELETE FROM conversation_members WHERE conversation_id < ?1",
-        params![IMPORT_CONVERSATION_BAND_BASE],
-    )?;
-    // A message survives iff an import-owned mailbox owns it; orphans count as Apple-derived.
-    tx.execute(
-        "DELETE FROM messages
-           WHERE mailbox_id IN (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')
-              OR mailbox_id NOT IN (SELECT mail_rowid FROM mailboxes)",
-        [],
-    )?;
-    // Embedding rows outlive their message only until here: the vec0
-    // rowid space is opaque, so message_id metadata maps rows back for
-    // the delete. Imported messages survive above and keep theirs.
-    tx.execute(
-        "DELETE FROM message_embeddings
-           WHERE message_id NOT IN (SELECT message_id FROM messages)",
-        [],
-    )?;
-    tx.execute(
-        "DELETE FROM message_vectors
-           WHERE message_id NOT IN (SELECT message_id FROM messages)",
-        [],
-    )?;
-    tx.execute(
-        "DELETE FROM conversations WHERE conversation_id < ?1",
-        params![IMPORT_CONVERSATION_BAND_BASE],
-    )?;
-    tx.execute("DELETE FROM contacts", [])?;
-    tx.execute("DELETE FROM mailboxes WHERE origin = 'apple'", [])?;
-    tx.execute("DELETE FROM sync_state", [])?;
-    wipe_kb_in_txn(tx)?;
-    Ok(())
-}
-
-/// Full derived wipe (messages, rollups, sync state, KB projection)
-/// in one transaction — the test-seeding reset entry point.
-#[cfg(test)]
-pub(crate) fn wipe_derived(conn: &Connection) -> Result<(), SyncError> {
-    let tx = conn.unchecked_transaction()?;
-    wipe_in_txn(&tx)?;
-    tx.commit()
 }
 
 pub(crate) struct LastDerivationWipe {
@@ -577,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_open_is_v9_with_mirror_stamp_and_no_bookkeeping() {
+    fn fresh_open_seeds_kb_stamp_with_no_bookkeeping() {
         let dir = scratch("v7-fresh");
         let db = dir.join("anymatter.db");
         let raw = schema::open(&db).unwrap();
@@ -594,14 +518,12 @@ mod tests {
                 .unwrap(),
             29
         );
-        assert_eq!(meta(&raw, META_MIRROR_STAMP), None);
         assert_eq!(meta(&raw, META_KB_STAMP), None);
         drop(raw);
 
         let store = Store::new(db);
         store.ensure_open(1_000).unwrap();
         store.with_conn(|conn| {
-            assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_KB_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_WIPE_LAST_AT), None);
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
@@ -610,8 +532,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The migration chain opens a mid-chain store without wiping its
+    /// rows: reconciliation seeds the stamps and touches no data.
     #[test]
-    fn v3_upgrade_seeds_mirror_stamp_without_wiping() {
+    fn v3_upgrade_opens_without_wiping_legacy_rows() {
         let dir = scratch("v3-upgrade-stamps");
         let db = dir.join("anymatter.db");
         let mut legacy = Connection::open(&db).unwrap();
@@ -637,7 +561,6 @@ mod tests {
             assert_eq!(count(conn, "messages"), 1);
             assert_eq!(count(conn, "mailboxes"), 1);
             assert_eq!(count(conn, "sync_state"), 1);
-            assert_eq!(meta(conn, META_MIRROR_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_KB_STAMP).as_deref(), Some("1"));
             assert_eq!(meta(conn, META_WIPE_LAST_SCOPE), None);
         });
@@ -791,15 +714,13 @@ mod tests {
         seed_kb_projection_and_authored(&conn);
         meta_set(&conn, META_KB_STAMP, "0").unwrap();
 
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
 
         for table in KB_PROJECTION_TABLES {
             assert_eq!(count(&conn, table), 0, "projection table {table} emptied");
         }
         assert_kb_authored_survives(&conn);
         assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
         assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
         assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("kb"));
         drop(conn);
@@ -809,7 +730,7 @@ mod tests {
     /// A missing kb stamp over projection rows at version 1 seeds
     /// rather than wipes — the version the stamp law reserves wipes
     /// for (missing-with-data has unknown provenance only from
-    /// version 2 on, the same rule the mirror stamp follows).
+    /// version 2 on).
     #[test]
     fn missing_kb_stamp_with_projection_data_seeds_at_version_1() {
         let (conn, dir) = seeded_conn("missing-kb-stamp");
@@ -817,8 +738,7 @@ mod tests {
         conn.execute("DELETE FROM meta WHERE k = ?1", [META_KB_STAMP])
             .unwrap();
 
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
 
         assert_eq!(count(&conn, "entities"), 2);
         assert_eq!(count(&conn, "entity_links"), 1);
@@ -838,8 +758,7 @@ mod tests {
         seed_kb_projection_and_authored(&conn);
         meta_set(&conn, META_KB_STAMP, "99").unwrap();
 
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
+        reconcile_derivation_versions(&conn, 20_000).unwrap();
 
         assert_eq!(count(&conn, "entities"), 2);
         assert_eq!(count(&conn, "entity_links"), 1);
@@ -851,51 +770,18 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The full mirror wipe swallows the KB projection with it, but
-    /// the authored KB surfaces survive; both stamps rewrite and the
-    /// wipe records scope `full`.
+    /// The test reset's embedding law: vectors and bookkeeping follow
+    /// their messages — imported rows and their embeddings survive
+    /// the wipe, and no row orphans in either table afterwards.
     #[test]
-    fn mirror_full_wipe_empties_kb_projection_and_preserves_authored() {
-        let (conn, dir) = seeded_conn("full-wipe-kb");
-        seed_kb_projection_and_authored(&conn);
-        meta_set(&conn, META_MIRROR_STAMP, "0").unwrap();
-
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped);
-
-        for table in KB_PROJECTION_TABLES {
-            assert_eq!(count(&conn, table), 0, "projection table {table} emptied");
-        }
-        assert_kb_authored_survives(&conn);
-        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_KB_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// The embedding cascade rides the mirror wipe's origin scoping:
-    /// vectors and bookkeeping follow their messages — Apple-mirrored
-    /// rows go (vec0 rowids are opaque, message_id metadata maps them
-    /// for the delete), imported rows with negative message ids
-    /// survive — and no row orphans in either table afterwards.
-    #[test]
-    fn mirror_wipe_cascades_embeddings_by_origin() {
+    fn wipe_derived_keeps_import_embeddings_and_vec0_queryable() {
         use crate::store::schema::EMBEDDING_DIMS;
         use crate::store::vec;
 
         let (conn, dir) = seeded_conn("wipe-embeddings");
-        for (rowid, origin) in [(1, "apple"), (2, "import")] {
-            conn.execute(
-                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
-                  VALUES (?1, 'imap://t/mbox' || ?1, 'acct', 'INBOX', 'inbox', ?2)",
-                params![rowid, origin],
-            )
-            .unwrap();
-        }
         conn.execute(
-            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, conversation_id)
-              VALUES (10, 1, 1001, 10)",
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+              VALUES (2, 'imap://t/mbox2', 'acct', 'INBOX', 'inbox', 'import')",
             [],
         )
         .unwrap();
@@ -905,10 +791,7 @@ mod tests {
             params![IMPORT_CONVERSATION_BAND_BASE],
         )
         .unwrap();
-        let one_chunk = vec![vec![0.5; EMBEDDING_DIMS]];
         let two_chunks = vec![vec![0.25; EMBEDDING_DIMS], vec![0.5; EMBEDDING_DIMS]];
-        vec::upsert_embeddings_for_message(&conn, 1001, 10, "model-hash", 1, 1, &one_chunk)
-            .unwrap();
         vec::upsert_embeddings_for_message(
             &conn,
             -5,
@@ -919,11 +802,9 @@ mod tests {
             &two_chunks,
         )
         .unwrap();
-        assert_eq!(count(&conn, "message_vectors"), 3);
+        assert_eq!(count(&conn, "message_vectors"), 2);
 
-        meta_set(&conn, META_MIRROR_STAMP, "0").unwrap();
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped);
+        wipe_derived(&conn).unwrap();
 
         assert_eq!(count(&conn, "messages"), 1);
         assert_eq!(count(&conn, "message_embeddings"), 1);
@@ -941,7 +822,7 @@ mod tests {
                 .unwrap();
             assert_eq!(orphans, 0, "no orphans in {table}");
         }
-        // The vec0 table stays queryable after the metadata-keyed delete.
+        // The vec0 table stays queryable across the wipe.
         let hits = vec::knn_search(
             &conn,
             &[0.25; EMBEDDING_DIMS],
@@ -956,7 +837,7 @@ mod tests {
     }
 
     /// The heal gate counts the correction ledger: an empty projection
-    /// over a ledger (no mirror rows at all) still rebuilds at open,
+    /// over a ledger (no message rows at all) still rebuilds at open,
     /// because matters and members are ledger-derived.
     #[test]
     fn ledger_only_store_heals_empty_projection_on_open() {

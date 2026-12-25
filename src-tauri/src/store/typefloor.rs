@@ -587,7 +587,7 @@ fn stampable(pointer: &Option<(String, String)>, category: &str) -> bool {
 mod tests {
     use super::*;
     use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
-    use crate::store::rebuild::{reconcile_derivation_versions, DerivationReconcile};
+    use crate::store::rebuild::reconcile_derivation_versions;
     use crate::store::schema;
     use crate::store::testutil::scratch;
     use rusqlite::Connection;
@@ -1264,10 +1264,7 @@ mod tests {
             Some("This code expires in 10 minutes.\n\n4182"),
         );
 
-        assert_eq!(
-            reconcile_derivation_versions(&conn, 1_000).unwrap(),
-            DerivationReconcile::Current
-        );
+        reconcile_derivation_versions(&conn, 1_000).unwrap();
         assert_eq!(meta(&conn, "derivation.typefloor").as_deref(), Some("1"));
         assert_eq!(
             type_pointer(&conn, 1001),
@@ -1280,10 +1277,7 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(
-            reconcile_derivation_versions(&conn, 2_000).unwrap(),
-            DerivationReconcile::Current
-        );
+        reconcile_derivation_versions(&conn, 2_000).unwrap();
         assert_eq!(meta(&conn, "derivation.typefloor").as_deref(), Some("1"));
         assert_eq!(
             type_pointer(&conn, 1001),
@@ -1305,10 +1299,7 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(
-            reconcile_derivation_versions(&conn, 3_000).unwrap(),
-            DerivationReconcile::Current
-        );
+        reconcile_derivation_versions(&conn, 3_000).unwrap();
         assert_eq!(meta(&conn, "derivation.typefloor").as_deref(), Some("99"));
         assert_eq!(
             type_pointer(&conn, 1001),
