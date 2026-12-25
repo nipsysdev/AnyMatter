@@ -1,43 +1,12 @@
-//! Derivation versioning for the live import-written layers. The
-//! KB projection (`derivation.kb`), the type floor
-//! (`derivation.typefloor`), and the occasions layer
-//! (`derivation.occasions`) are each stamped wholesale in `meta`
-//! (decimal integer as text) and reconciled at open time under one
-//! stamp law.
-//!
-//! Under that law a missing stamp seeds at version 1 but wipes at
-//! later versions when data is present (an unstamped data-bearing
-//! store has unknown provenance). An older or unparseable stamp
-//! wipes the layer and rewrites the stamp. A newer stamp is a
-//! downgrade served as-is, so older and newer builds never
-//! ping-pong wipes.
-//!
-//! Bodies are versioned per row instead. Every derived write stamps
-//! `messages.body_version`; stale rows simply stay claimable by the
-//! ordinary backfill; no open-time bodies wipe exists. A
-//! `BODIES_DERIVATION_VERSION` bump sweeps rows incrementally with
-//! the old text served until each row is overwritten (legacy
-//! `derivation.bodies` meta rows are inert leftovers). Re-derivation
-//! is still surfaced: when stale ready rows exist at open, wipe
-//! bookkeeping with scope `bodies` is recorded so the main-window
-//! notice fires.
-//!
-//! The KB projection's wipe empties the projection tables (scope
-//! `kb`) so the rebuild reprojects from the authored ledger and
-//! facts. The correction ledger (`entity_events`,
-//! `matter_status_events`), the address-id map
-//! (`entity_id_assignments`), and `action_items` are authored and
-//! survive every wipe.
-//!
-//! The occasions layer follows the same wholesale stamp law under
-//! `derivation.occasions`, reconciled after the KB and type floor
-//! (matters must exist before series can be detected). A wipe drops
-//! every auto assignment, flips an auto tag a user assignment still
-//! references to authored ('user') instead of deleting it, deletes
-//! the remaining auto tags, and re-detects.
-//!
-//! PRIVACY: log lines carry scope, layer, and versions only. Stored
-//! stamps are hand-editable text and are truncated before logging.
+//! Derivation versioning: kb, typefloor, occasions stamp wholesale in meta under one law — a
+//! missing stamp seeds v1 but wipes when data is present (unknown provenance); older/unparseable
+//! wipes; newer is a downgrade served as-is (no ping-pong wipes).
+//! Bodies are per-row (messages.body_version): stale rows stay claimable, no open-time wipe;
+//! bumps sweep incrementally, wipe bookkeeping recorded so the notice fires.
+//! Authored, never wiped: correction ledgers, entity_id_assignments, action_items.
+//! Occasions reconcile runs after KB + typefloor (matters must exist first); an auto tag a user
+//! assignment references flips to 'user' instead of deleting.
+//! PRIVACY: logs carry scope/layer/versions only.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -60,9 +29,8 @@ const WIPE_SCOPE_KB: &str = "kb";
 /// owns the rows, this stamp owns their lifecycle.
 pub(crate) const KB_DERIVATION_VERSION: u64 = 1;
 
-/// Open-time reconcile over the live derivation layers: bodies
-/// re-derivation bookkeeping, then the KB, typefloor, and occasions
-/// stamps.
+/// Open-time reconcile over the live derivation layers: bodies bookkeeping, then the KB,
+/// typefloor, and occasions stamps.
 pub(crate) fn reconcile_derivation_versions(
     conn: &Connection,
     now_ms: u64,
@@ -74,12 +42,9 @@ pub(crate) fn reconcile_derivation_versions(
     Ok(())
 }
 
-/// The KB projection under the shared stamp law, its own stamp.
-/// A missing stamp seeds at version 1, wiping at later versions
-/// where unstamped data has unknown provenance. An older or
-/// unparseable stamp wipes (scope `kb`). The wipe, stamp rewrite,
-/// and wipe bookkeeping commit together. The rebuild engine
-/// repopulates immediately; no background tick exists.
+/// The KB projection under the shared stamp law: an older or unparseable stamp wipes (scope
+/// `kb`), and the wipe, stamp rewrite, and bookkeeping commit together; the rebuild engine
+/// repopulates immediately — no background tick.
 fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let has_data = kb_has_rows(conn)?;
     let stored = meta_get(conn, META_KB_STAMP)?;
@@ -107,10 +72,8 @@ fn reconcile_kb_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     }
 }
 
-/// The type floor under the same stamp law, its own stamp.
-/// Seed: stamps and sweeps. Wipe: drops every rules-stamped type
-/// pointer (history rows stay, the ledger is append-only), stamps,
-/// and sweeps. Keep: current or newer, serve as-is.
+/// The type floor under the same stamp law: a wipe drops every rules-stamped type pointer
+/// (history rows stay), stamps, and sweeps; current or newer serves as-is.
 fn reconcile_typefloor_stamp(conn: &Connection, _now_ms: u64) -> Result<(), SyncError> {
     let has_data = typefloor_has_rows(conn)?;
     let stored = meta_get(conn, META_TYPEFLOOR_STAMP)?;
@@ -150,9 +113,8 @@ fn sweep_typefloor_logged(conn: &Connection) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// Existence probe on the type floor's own derived rows — the rules
-/// pointers a missing stamp at a later version would face as data of
-/// unknown provenance.
+/// Existence probe on the type floor's own derived rows — the data a missing stamp at a later
+/// version would face as unknown provenance.
 fn typefloor_has_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM classification_current
@@ -162,14 +124,10 @@ fn typefloor_has_rows(conn: &Connection) -> Result<bool, SyncError> {
     )
 }
 
-/// The occasions layer under the same stamp law, its own stamp.
-/// Seed: stamps and detects. Wipe: drops every auto assignment,
-/// flips auto tags still referenced by a user assignment to authored
-/// ('user') instead of deleting them, deletes the remaining auto
-/// tags, stamps, and detects again. Keep: current or newer, the
-/// shared downgrade law, serves as-is. Matters
-/// re-materialize at identical ids from the ledger, so the next
-/// open's Keep is correct.
+/// The occasions layer under the same stamp law: a wipe drops every auto assignment, flips an
+/// auto tag still referenced by a user assignment to authored ('user') instead of deleting it,
+/// deletes the rest, stamps, and detects again. Matters re-materialize at identical ids from the
+/// ledger, so the next open's Keep is correct.
 fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let has_data = occasions_have_derived_rows(conn)?;
     let stored = meta_get(conn, META_OCCASIONS_STAMP)?;
@@ -205,17 +163,12 @@ fn reconcile_occasions_stamp(conn: &Connection, now_ms: u64) -> Result<(), SyncE
     }
 }
 
-/// Stamp `derivation.occasions` FIRST, in its own committed
-/// transaction, ahead of a detect the caller is about to run. The
-/// detector owns its single transaction and `unchecked_transaction`
-/// cannot nest, so the stamp cannot join the detect's commit;
-/// stamping first closes the crash window from the other side — a
-/// crash before the detect's commit leaves a stamped store (rows
-/// either pre-rebuild or the detector's idempotent output), never
-/// derived rows a later open would treat as unknown provenance and
-/// wipe. A newer stamp stays untouched: the downgrade law serves it
-/// as-is. An older or garbage stamp re-seeds here, never wipes —
-/// `reconcile_occasions_stamp` owns the wipe.
+/// Stamp `derivation.occasions` FIRST, in its own committed transaction, ahead of a detect the
+/// caller is about to run: the stamp cannot join the detector's single transaction, and stamping
+/// first closes the crash window — a crash before the detect's commit leaves a stamped store,
+/// never derived rows a later open would wipe as unknown provenance.
+/// A newer stamp stays untouched (downgrade law); an older or garbage stamp re-seeds here, never
+/// wipes — `reconcile_occasions_stamp` owns the wipe.
 pub(crate) fn stamp_occasions(conn: &Connection) -> Result<(), SyncError> {
     let stored = meta_get(conn, META_OCCASIONS_STAMP)?;
     if !is_downgrade(stored.as_deref(), OCCASION_DERIVATION_VERSION) {
@@ -224,9 +177,7 @@ pub(crate) fn stamp_occasions(conn: &Connection) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// The detector's one log line, shared by the reconcile arms and the
-/// post-rebuild hook: counts only, never matter names (matter names
-/// are message-derived PII).
+/// The detector's one log line: counts only, never matter names (message-derived PII).
 pub(crate) fn detect_occasions_logged(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let counts = detect_occasions(conn, now_ms)?;
     eprintln!(
@@ -236,9 +187,7 @@ pub(crate) fn detect_occasions_logged(conn: &Connection, now_ms: u64) -> Result<
     Ok(())
 }
 
-/// Existence probe on the occasions layer's own derived rows — the
-/// auto tags and assignments a missing stamp at a later version
-/// would face as data of unknown provenance.
+/// Existence probe on the occasions layer's own derived rows.
 fn occasions_have_derived_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM occasion_tags WHERE origin = 'auto')
@@ -248,11 +197,9 @@ fn occasions_have_derived_rows(conn: &Connection) -> Result<bool, SyncError> {
     )
 }
 
-/// An empty projection over message rows OR correction ledger
-/// is unprojected, not authored emptiness (matters live in the
-/// ledger and need no message rows): rebuild it now. Open-time
-/// reconcile is the only projection trigger besides the explicit
-/// call.
+/// An empty projection over message rows OR correction ledger is unprojected, not authored
+/// emptiness (matters live in the ledger): rebuild it now — open-time reconcile is the only
+/// trigger besides the explicit call.
 fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     if !kb_has_rows(conn)? && (messages_have_rows(conn)? || ledger_has_events(conn)?) {
         crate::store::kb::rebuild_kb(conn, now_ms)?;
@@ -260,9 +207,8 @@ fn heal_empty_projection(conn: &Connection, now_ms: u64) -> Result<(), SyncError
     Ok(())
 }
 
-/// Existence probe on the correction ledger: matters re-materialize
-/// from `entity_events` alone, so ledger rows gate the heal exactly
-/// like message rows do.
+/// Matters re-materialize from `entity_events` alone, so ledger rows gate the heal exactly like
+/// message rows.
 fn ledger_has_events(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM entity_events)", [], |r| {
         r.get(0)
@@ -301,8 +247,7 @@ fn is_downgrade(stored: Option<&str>, current: u64) -> bool {
     stored.is_some_and(|v| v.trim().parse::<u64>().is_ok_and(|n| n > current))
 }
 
-/// Existence probe on message rows — imported messages are not
-/// re-derivable from any source, so their presence makes an empty
+/// Imported messages are not re-derivable from any source, so their presence makes an empty
 /// projection unprojected rather than authored emptiness.
 fn messages_have_rows(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM messages)", [], |r| r.get(0))
@@ -329,13 +274,10 @@ fn seed_stamp(conn: &Connection, key: &str, version: u64) -> Result<(), SyncErro
     tx.commit()
 }
 
-/// Ready rows this build would re-derive are the honest definition of
-/// "re-processing your mail": pending rows are ordinary first-time
-/// work, terminal rows are never re-claimed, and newer stamps belong
-/// to a newer build. When such rows exist, record the wipe
-/// bookkeeping (scope `bodies`) the status wire reads, so the
-/// main-window notice fires with zero frontend changes. Check and
-/// write share one transaction; a clean store writes nothing.
+/// Ready rows this build would re-derive are the honest definition of "re-processing your mail";
+/// when such rows exist, record the wipe bookkeeping (scope `bodies`) the status wire reads, so
+/// the main-window notice fires. Check and write share one transaction; a clean store writes
+/// nothing.
 fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
     let stale: bool = tx.query_row(
@@ -357,12 +299,9 @@ fn record_bodies_rederivation_bookkeeping(conn: &Connection, now_ms: u64) -> Res
     tx.commit()
 }
 
-/// Test-seeding reset in one transaction: empties the derived
-/// surfaces — conversation rollups in the reserved band, contacts,
-/// the embedding cascade, and the KB projection. Imported messages
-/// and their mailboxes are not re-derivable from any source, so they
-/// survive. The classification ledger, KB correction ledger, action
-/// items, and `meta` are never touched.
+/// Test-seeding reset in one transaction: empties the derived surfaces — rollups, contacts, the
+/// embedding cascade, the KB projection. Imported messages and their mailboxes are not
+/// re-derivable and survive; the ledgers, action items, and `meta` are never touched.
 #[cfg(test)]
 pub(crate) fn wipe_derived(conn: &Connection) -> Result<(), SyncError> {
     let tx = conn.unchecked_transaction()?;
@@ -391,12 +330,9 @@ pub(crate) fn wipe_derived(conn: &Connection) -> Result<(), SyncError> {
     tx.commit()
 }
 
-/// The KB projection tables a `kb`-scope wipe empties wholesale: the
-/// rebuild engine reallocates every row deterministically, so rows
-/// are never partially retained. The correction ledger
-/// (`entity_events`, `matter_status_events`), the address-id map
-/// (`entity_id_assignments`), and `action_items` are authored and
-/// never appear here.
+/// The KB projection tables a `kb`-scope wipe empties wholesale — the rebuild engine reallocates
+/// every row deterministically. The correction ledger, the address-id map, and action items are
+/// authored and never appear here.
 pub(crate) const KB_PROJECTION_TABLES: &[&str] = &[
     "persons",
     "shared_mailboxes",
@@ -413,9 +349,8 @@ pub(crate) fn wipe_kb_in_txn(tx: &Transaction) -> Result<(), SyncError> {
     for table in KB_PROJECTION_TABLES {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
-    // The projection's AUTOINCREMENT sequences restart with the
-    // tables so from-scratch rebuilds stay byte-identical; the
-    // authored AUTOINCREMENT tables never appear here.
+    // The projection's AUTOINCREMENT sequences restart with the tables so from-scratch rebuilds
+    // stay byte-identical; the authored AUTOINCREMENT tables never appear here.
     let has_sequence: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master
            WHERE type = 'table' AND name = 'sqlite_sequence')",
@@ -582,9 +517,8 @@ mod tests {
         }
     }
 
-    /// One row in every KB table: the projection (entities, type
-    /// details, members, sightings, links, aliases) plus the authored
-    /// correction ledger, status events, and action items.
+    /// One row in every KB table: the projection plus the authored correction ledger, status
+    /// events, and action items.
     fn seed_kb_projection_and_authored(conn: &Connection) {
         conn.execute(
             "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
@@ -668,10 +602,8 @@ mod tests {
         }
     }
 
-    /// The kb wipe law: an older `derivation.kb` stamp empties every
-    /// projection table while the correction ledger, status events,
-    /// and action items survive; the stamp rewrites and the wipe
-    /// records scope `kb`.
+    /// The kb wipe law through the funnel: every projection table emptied, authored surfaces
+    /// survive, scope `kb` recorded.
     #[test]
     fn stale_kb_stamp_wipes_projection_only() {
         let (conn, dir) = seeded_conn("stale-kb");
@@ -691,10 +623,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A missing kb stamp over projection rows at version 1 seeds
-    /// rather than wipes — the version the stamp law reserves wipes
-    /// for (missing-with-data has unknown provenance only from
-    /// version 2 on).
+    /// A missing kb stamp over projection rows seeds at version 1 rather than wipes —
+    /// missing-with-data is unknown provenance only from version 2 on.
     #[test]
     fn missing_kb_stamp_with_projection_data_seeds_at_version_1() {
         let (conn, dir) = seeded_conn("missing-kb-stamp");
@@ -734,9 +664,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The test reset's embedding law: vectors and bookkeeping follow
-    /// their messages — imported rows and their embeddings survive
-    /// the wipe, and no row orphans in either table afterwards.
+    /// The test reset's embedding law: vectors and bookkeeping follow their messages — no row
+    /// orphans in either table.
     #[test]
     fn wipe_derived_keeps_import_embeddings_and_vec0_queryable() {
         use crate::store::schema::EMBEDDING_DIMS;
@@ -800,9 +729,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The heal gate counts the correction ledger: an empty projection
-    /// over a ledger (no message rows at all) still rebuilds at open,
-    /// because matters and members are ledger-derived.
+    /// The heal gate counts the correction ledger: an empty projection over a ledger still
+    /// rebuilds at open.
     #[test]
     fn ledger_only_store_heals_empty_projection_on_open() {
         let (conn, dir) = seeded_conn("heal-ledger-only");
@@ -834,9 +762,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Two yearly matters with dated messages via member
-    /// conversations — enough for the occasions detector to mint one
-    /// auto tag.
+    /// Two yearly matters with dated messages via member conversations — enough for the
+    /// occasions detector to mint one auto tag.
     fn seed_occasion_matters(conn: &Connection) {
         const DAY: i64 = 86_400;
         const MID_2024: i64 = 1_704_067_200 + 152 * DAY;
@@ -892,12 +819,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The occasions wipe law: auto assignments go, an auto tag a
-    /// user assignment still references flips to 'user' and
-    /// survives, the remaining auto tags delete, the user tag is
-    /// untouched. The detector re-derives over the surviving
-    /// vocabulary: the flipped tag re-attaches without a mint, and
-    /// the deleted one re-mints.
+    /// The occasions wipe law: auto assignments go, an auto tag a user assignment still
+    /// references flips to 'user' and survives, the remaining auto tags delete. The re-detect
+    /// re-attaches the flipped tag without a mint and re-mints the deleted one.
     #[test]
     fn stale_occasions_stamp_wipes_auto_rows_flips_and_rederives() {
         let (conn, dir) = seeded_conn("occasions-wipe");
@@ -999,9 +923,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The suppression law through the wipe path: a user-deleted auto
-    /// tag stays deleted — the authored suppression row survives the
-    /// occasions wipe and blocks the re-detect from re-minting.
+    /// A user-deleted auto tag stays deleted — the authored suppression survives the occasions
+    /// wipe and blocks the re-mint.
     #[test]
     fn deleted_auto_tag_does_not_resurrect_through_occasions_wipe() {
         let (conn, dir) = seeded_conn("occasions-suppress-wipe");
@@ -1027,11 +950,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The assign seam through the wipe path: the user assignment is
-    /// authored, the auto row it displaced goes with the wipe, the
-    /// tag flips to 'user' instead of deleting, and the re-detect
-    /// re-attaches the remaining matter without ever overwriting the
-    /// user row.
+    /// The assign seam through the wipe path: the user assignment is authored and survives, the
+    /// displaced auto row goes with the wipe, the tag flips to 'user', and the re-detect
+    /// re-attaches the remaining matter without ever overwriting the user row.
     #[test]
     fn assigned_user_pair_survives_occasions_wipe() {
         let (conn, dir) = seeded_conn("occasions-assign-wipe");
@@ -1078,10 +999,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The pair-suppression law through the wipe path: an unassigned
-    /// pair authors a suppression, assigning the pair back clears it
-    /// and lands a user-source row, and that authored row survives
-    /// the occasions wipe with its tag flipped to 'user'.
+    /// An unassigned pair authors a suppression; assigning back clears it and lands a
+    /// user-source row that survives the occasions wipe with its tag flipped to 'user'.
     #[test]
     fn reassigned_pair_survives_occasions_wipe_with_suppression_cleared() {
         let (conn, dir) = seeded_conn("occasions-pair-suppress-wipe");
@@ -1144,18 +1063,15 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The pair-suppression wipe-survival law: an authored unassign is
-    /// keyed by tag NAME, so a stamp wipe that deletes the auto tag and
-    /// re-mints the series at a NEW id keeps that matter detached while
-    /// the rest of the series re-attaches.
+    /// An authored unassign is keyed by tag NAME, so a stamp wipe that deletes the auto tag and
+    /// re-mints the series at a NEW id keeps that matter detached while the rest re-attaches.
     #[test]
     fn unassigned_pair_stays_detached_through_occasions_wipe_remint() {
         let (conn, dir) = seeded_conn("occasions-pair-wipe-remint");
         seed_occasion_matters(&conn);
         detect_occasions(&conn, 10_000).unwrap();
-        // A user tag minted after the detector holds the highest
-        // rowid and survives the wipe, so the re-minted series lands
-        // at a genuinely fresh id.
+        // A user tag minted after the detector holds the highest rowid and survives the wipe, so
+        // the re-minted series lands at a genuinely fresh id.
         create_occasion_tag(&conn, "Estate transfer", 10_500).unwrap();
         let old_tag: i64 = conn
             .query_row(

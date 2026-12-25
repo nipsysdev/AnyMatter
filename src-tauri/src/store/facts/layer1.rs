@@ -1,16 +1,11 @@
-//! Layer 1 model extraction: one SwiftLM call per message turning the
-//! body into a small JSON fact sheet, parsed through the shared
-//! strict→lenient→repair ladder with one bounded retry, span-verified
-//! against the body (quoted names must occur in the message — a name
-//! the body never states is a fabrication and is dropped), and mapped
-//! to `Fact` rows for `record_model_facts`. The LLM is injected as a
-//! closure, so unit tests run fakes and no network touches this
-//! module; the worker wires `complete_with_messages` in and owns
+//! Layer 1 model extraction: one SwiftLM call per message turning the body into a small JSON
+//! fact sheet, parsed through the strict→lenient→repair ladder with one bounded retry,
+//! span-verified against the body (a quoted name the body never states is a fabrication and is
+//! dropped), and mapped to `Fact` rows.
+//! The LLM is injected as a closure — no network touches this module; the worker owns
 //! finish-reason discipline.
-//!
-//! PRIVACY: prompts and raw outputs are message-derived — they reach
-//! only the local model and the store; errors and telemetry are fixed
-//! code strings and counts, never content.
+//! PRIVACY: prompts and raw outputs reach only the local model and the store; errors and
+//! telemetry are fixed codes and counts.
 
 use std::fmt;
 
@@ -37,9 +32,8 @@ pub(crate) const PREDICATE_SENDER_CLASS: &str = "sender_class";
 
 pub(crate) const SENDER_CLASSES: [&str; 4] = ["person", "business", "system", "newsletter"];
 
-/// Near-menu sender_class answers the model really emits for machine
-/// senders, each mapping onto one legal class. Exact strings only —
-/// a value with no menu slot and no alias still fails the menu check.
+/// Near-menu sender_class answers the model really emits, each mapping onto one legal class; an
+/// off-menu value still fails the menu check.
 const SENDER_CLASS_ALIASES: [(&str, &str); 2] =
     [("mailing-list", "system"), ("auto-reply", "system")];
 
@@ -111,13 +105,10 @@ Léa Martin";
 
 const FEWSHOT_GESTURE_SUBSTANCE_ASSISTANT: &str = r#"{"language":"fr","sender_class":"person","salutation_name":null,"signature_name":"Léa Martin","topics":["contrat de location"],"transaction_kind":null,"type":"personal","gesture":null}"#;
 
-/// Four demonstrations on purpose: a personal mail teaching positive
-/// extraction (title stripped, team line ignored), a newsletter
-/// teaching abstention on both sides, a thread reply teaching the
-/// gesture (gesture-only content under a substantive subject, its
-/// topic seeded from that subject), and its counterweight — thanks
-/// plus a real ask is substance, not a gesture. One-sided examples
-/// skew the model toward whatever the single example showed.
+/// Four demonstrations on purpose: a personal mail teaching positive extraction, a newsletter
+/// teaching abstention on both sides, a thread reply teaching the gesture, and its counterweight
+/// — thanks plus a real ask is substance, not a gesture. One-sided examples skew the model
+/// toward whatever the single example showed.
 const FEWSHOTS: [FewShotPair; 4] = [
     FewShotPair {
         user: FEWSHOT_PERSON_USER,
@@ -141,11 +132,9 @@ const FEWSHOTS: [FewShotPair; 4] = [
 /// never message-derived.
 pub(crate) const RETRY_NOTICE: &str = "The previous reply was not a valid JSON object matching the schema. Reply again with only the raw JSON object. No markdown fences, no backticks, no commentary.";
 
-/// The message handed to the model: sender address line, the first
-/// recipient address (the person greeted, when anyone is), subject
-/// line, an attachment-count line when the message carries
-/// attachments, then the body capped to `EXTRACTION_BODY_CAP` chars
-/// (truncation is char-boundary safe).
+/// The message handed to the model: sender address line, first recipient address, subject, an
+/// attachment-count line when attachments exist, then the body capped to EXTRACTION_BODY_CAP
+/// chars (char-boundary safe).
 pub(crate) struct ExtractionInput {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) message_id: i64,
@@ -153,22 +142,17 @@ pub(crate) struct ExtractionInput {
     pub(crate) recipients: Option<String>,
     pub(crate) subject: Option<String>,
     pub(crate) body_text: String,
-    /// Substance signal for the gesture rule — the attachment COUNT
-    /// only, never names (PII law: attachment names are
-    /// message-derived). The store records no attachment signal
-    /// today, so the claim path passes 0.
+    /// The attachment COUNT only, never names (attachment names are message-derived PII); the
+    /// store records no attachment signal today, so the claim path passes 0.
     pub(crate) attachment_count: u32,
 }
 
-/// The model's fact sheet. Decoding is deliberately tolerant of small
-/// open-weight quirks: fields may be missing (`serde(default)`),
-/// `topics` may arrive as one bare string instead of an array, and a
-/// literal "null"/"none" string in a nullable slot is an escape
-/// artifact, not a value. `language`/`sender_class` stay required —
-/// empty strings fail validation and drive the retry path. `type` and
-/// `gesture` are validated against their closed menus in
-/// canonicalization: an off-menu or missing answer drops to None
-/// without failing the rest of the output.
+/// The model's fact sheet. Decoding tolerates small open-weight quirks: missing fields default,
+/// `topics` may arrive as one bare string, and a literal "null"/"none" in a nullable slot is an
+/// escape artifact, not a value.
+/// `language`/`sender_class` stay required — empty strings fail validation and drive the retry;
+/// `type`/`gesture` are validated against their closed menus in canonicalization: off-menu drops
+/// to None without failing the rest.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct ExtractionOutput {
     #[serde(default)]
@@ -243,10 +227,8 @@ impl fmt::Display for LlmCallError {
     }
 }
 
-/// A successful extraction: canonicalized output, the ladder rung that
-/// won, whether the retry call produced it, how many fabricated name
-/// fields were dropped, how many sender_class aliases were applied,
-/// and the raw winning output (store-only).
+/// A successful extraction: canonicalized output, the ladder rung that won, whether the retry
+/// produced it, dropped fabrications, applied aliases, and the raw winning output (store-only).
 #[derive(Debug, PartialEq)]
 pub(crate) struct ExtractionProduct {
     pub(crate) output: ExtractionOutput,
@@ -257,10 +239,9 @@ pub(crate) struct ExtractionProduct {
     pub(crate) raw: String,
 }
 
-/// The outcomes a worker maps to bookkeeping: a product to land, a
-/// parse/schema failure to stamp `terminal_failed` with fail_reason
-/// 'parse' (raw preserved for audit), or an LLM failure to handle by
-/// class (retryable writes nothing — the message stays claimable).
+/// The outcomes a worker maps to bookkeeping: a product to land, a parse failure to stamp
+/// terminal ('parse', raw preserved), or an LLM failure to handle by class (retryable writes
+/// nothing).
 #[derive(Debug, PartialEq)]
 pub(crate) enum ExtractionResult {
     Extracted(Box<ExtractionProduct>),
@@ -273,9 +254,8 @@ pub(crate) struct FewShotPair {
     pub(crate) assistant: &'static str,
 }
 
-/// The prompt pieces for one message. `retry_error` (fixed text only,
-/// e.g. [`RETRY_NOTICE`]) becomes the extra message of the retry
-/// variant; `None` builds the first-attempt variant.
+/// `retry_error` (fixed text only) becomes the extra message of the retry variant; `None` builds
+/// the first-attempt variant.
 pub(crate) fn extraction_messages(
     input: &ExtractionInput,
     retry_error: Option<&str>,
@@ -288,9 +268,8 @@ pub(crate) fn extraction_messages(
     )
 }
 
-/// Assemble the wire-ordered message list: contract, few-shot pairs,
-/// then the document LAST (and the retry error, when present, after
-/// it) so the model's next token is the JSON reply.
+/// Contract, few-shot pairs, then the document LAST (retry error after it) so the model's next
+/// token is the JSON reply.
 pub(crate) fn request_messages<'a>(
     system: &'a str,
     fewshots: &'a [FewShotPair],
@@ -328,15 +307,11 @@ fn document(input: &ExtractionInput) -> String {
     doc
 }
 
-/// Two-attempt extraction around an injected LLM closure. The closure
-/// receives the retry notice (fixed text) on the second call — the
-/// worker sends it as an extra user message after the document — and
-/// returns assistant content only. Finish-reason discipline is the
-/// caller's seam: a length-truncated reply must surface from the
-/// closure as `Fatal(LlmCallError::Terminal)`, never as ladder input.
-/// Both attempts failing the ladder (or the sender_class validation)
-/// end in `ParseTerminal` carrying the last raw output for the audit
-/// store.
+/// Two-attempt extraction around an injected LLM closure; the closure receives the retry notice
+/// on the second call.
+/// Finish-reason discipline is the caller's seam: a length-truncated reply must surface as
+/// `Fatal(LlmCallError::Terminal)`, never as ladder input; both attempts failing end in
+/// `ParseTerminal` carrying the last raw output for the audit store.
 pub(crate) fn extract_with_retry(
     input: &ExtractionInput,
     llm: &mut dyn FnMut(Option<&str>) -> Result<String, LlmCallError>,
@@ -371,15 +346,11 @@ struct CanonicalizeCounts {
     sender_class_aliases: u32,
 }
 
-/// Ladder parse plus every hard guarantee: a sender_class value is
-/// first mapped through [`SENDER_CLASS_ALIASES`] (each application
-/// counted), and anything still outside the four classes makes the
-/// whole output schema-invalid (drives the retry → terminal path),
-/// scalar fields are trimmed, topics clamped,
-/// `type`/`gesture` filtered to their closed menus (off-menu answers
-/// drop to None — the rest of the output still lands), and quoted
-/// names span-verified against the body. `None` = the attempt does
-/// not count as an extraction.
+/// Ladder parse plus the hard guarantees: sender_class maps through [`SENDER_CLASS_ALIASES`]
+/// (each application counted) and anything outside the four classes makes the whole output
+/// schema-invalid (retry → terminal); scalar fields trimmed, topics clamped, `type`/`gesture`
+/// filtered to closed menus (off-menu drops to None, the rest lands), quoted names
+/// span-verified. `None` = the attempt does not count as an extraction.
 fn parse_and_canonicalize(
     raw: &str,
     input: &ExtractionInput,
@@ -438,10 +409,8 @@ fn parse_and_canonicalize(
     Some((output, rung))
 }
 
-/// Classification of a successful completion's finish_reason:
-/// "stop" is the expected label; an absent or unrecognized label is
-/// an anomaly to count, never a failure on its own — the parse
-/// ladder judges the content.
+/// "stop" is the expected label; an absent or unrecognized label is an anomaly to count, never a
+/// failure on its own — the parse ladder judges the content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FinishNote {
     Stop,
@@ -468,21 +437,18 @@ impl std::fmt::Debug for LlmOk {
     }
 }
 
-/// Map a non-streaming completion outcome for callers that do not
-/// count finish anomalies (filing): delegates to
-/// [`completion_to_llm_result_noted`] and drops the note.
+/// Delegates to [`completion_to_llm_result_noted`] and drops the note.
 pub(crate) fn completion_to_llm_result(
     outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
 ) -> Result<String, LlmCallError> {
     completion_to_llm_result_noted(outcome).map(|ok| ok.content)
 }
 
-/// Map a non-streaming completion outcome into the ladder's LLM-call
-/// result: a length-truncated reply is terminal (truncated text is
-/// never parser input), any other failure is retryable. A successful
-/// reply keeps its finish-reason classification — absent and
-/// unrecognized labels still parse, but the caller counts them,
-/// because local model servers are known to mislabel completions.
+/// A length-truncated reply is terminal (truncated text is never parser input); any other
+/// failure is retryable.
+/// A successful reply keeps its finish-reason classification — absent and unrecognized labels
+/// still parse, but the caller counts them, because local model servers are known to mislabel
+/// completions.
 pub(crate) fn completion_to_llm_result_noted(
     outcome: Result<crate::mlx::complete::CompletionOutcome, String>,
 ) -> Result<LlmOk, LlmCallError> {
@@ -506,18 +472,13 @@ pub(crate) fn completion_to_llm_result_noted(
     }
 }
 
-/// A quoted-name field survives only when it is a short span of the
-/// body itself, checked under a French-aware normalization (NFC, case
-/// fold, typographic apostrophes to ASCII, whitespace collapsed) so
-/// accent, case, and apostrophe variants of the body text all match. A
-/// name over ten words, or absent from the body, is a fabrication:
-/// nulled and counted. An empty name is plain absence — nulled without
-/// counting.
-/// Enforce the contract's own words: a salutation name is quoted from
-/// the greeting region (first non-empty body lines), a signature name
-/// from the sign-off region (trailing non-quoted lines). A span found
-/// elsewhere in the message — an account line, the other party's
-/// name, a few-shot leak — is fabrication, not evidence.
+/// A quoted-name field survives only when it is a short span of the body itself, checked under a
+/// French-aware normalization (NFC, case fold, typographic apostrophes, whitespace collapse) so
+/// accent, case, and apostrophe variants all match.
+/// A name over ten words or absent from the body is a fabrication: nulled and counted; an empty
+/// name is plain absence, nulled without counting. A salutation name must quote the greeting
+/// region and a signature name the sign-off region — a span found elsewhere (account line, the
+/// other party's name, a few-shot leak) is fabrication, not evidence.
 fn verify_quoted_name(field: &mut Option<String>, region: &str, fabrication_attempts: &mut u32) {
     if let Some(name) = field.take() {
         let name = name.trim();
@@ -534,10 +495,8 @@ fn verify_quoted_name(field: &mut Option<String>, region: &str, fabrication_atte
     }
 }
 
-/// A line that carries visible text: after dropping zero-width /
-/// combining / invisible glyphs and punctuation, at least one
-/// character remains. Tracking-pixel walls and stray HTML tags are
-/// not content — greetings hide below them.
+/// A line with visible text: after dropping zero-width/combining glyphs and punctuation, at
+/// least one character remains — greetings hide below tracking-pixel walls and stray HTML tags.
 fn contentful(line: &str) -> bool {
     line.chars().any(|c| c.is_alphanumeric())
 }
@@ -565,10 +524,8 @@ fn signoff_region(body: &str) -> String {
     lines[start..].join("\n")
 }
 
-/// NFC + casefold + typographic-apostrophe + accent-fold + whitespace
-/// collapse. Names are the same name with or without diacritics
-/// ("Mecrin" ≡ "Mécrin"), so matching — both span verification and
-/// grading — folds accents away.
+/// NFC + casefold + typographic apostrophe + accent-fold + whitespace collapse — names match
+/// with or without diacritics, in both span verification and grading.
 pub(crate) fn normalize_for_span(text: &str) -> String {
     let nfc = text.nfc().collect::<String>();
     let folded: String = nfc
@@ -584,8 +541,7 @@ pub(crate) fn normalize_for_span(text: &str) -> String {
 }
 
 fn is_diacritic(c: char) -> bool {
-    // combining diacritical marks + spacing modifiers that decompose
-    // off letters; the NFC-then-NFD roundtrip leaves base letters
+    // Combining marks that decompose off letters; the NFC-then-NFD roundtrip leaves base letters
     // intact, so dropping combining marks is enough.
     matches!(c as u32, 0x0300..=0x036F) || matches!(c as u32, 0x1AB0..=0x1AFF)
 }
@@ -607,10 +563,8 @@ fn candidate_fact(
     }
 }
 
-/// Map a canonicalized output to the facts the store expects:
-/// message-scoped meta/topic/transaction facts keyed on the message
-/// id, and mention-scoped name facts keyed on the sender address with
-/// the quote itself as evidence.
+/// Message-scoped meta/topic/transaction facts keyed on the message id; mention-scoped name
+/// facts keyed on the sender address with the quote as evidence.
 pub(crate) fn facts_for(
     message_id: i64,
     sender: Option<&str>,
@@ -673,9 +627,7 @@ pub(crate) fn facts_for(
     facts
 }
 
-/// Counts-only extraction telemetry; `line()` output is safe for logs
-/// under the PII rule (fixed labels and integers, nothing
-/// message-derived).
+/// Counts-only telemetry; `line()` output is safe for logs under the PII rule.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ExtractionTelemetry {
     pub(crate) extracted: u64,
@@ -834,10 +786,8 @@ const TYPED_FEWSHOTS: [FewShotPair; 4] = [
 /// never message-derived.
 pub(crate) const TYPED_RETRY_NOTICE: &str = "The previous reply was not a valid JSON array matching the schema. Reply again with only the raw JSON array. No markdown fences, no backticks, no commentary.";
 
-/// One candidate the model found: what it is, what it is about, and
-/// where in the body it says so. `span` must verify against the body
-/// (the write-time evidence gate); `value_text` is typed by code, not
-/// the model.
+/// One candidate the model found: what it is, what it is about, and where in the body it says
+/// so; `span` must verify at write time.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub(crate) struct TypedCandidate {
     #[serde(default)]
@@ -868,9 +818,8 @@ pub(crate) enum TypedExtractionResult {
     Fatal(LlmCallError),
 }
 
-/// The prompt pieces for one typed pass. `retry_error` (fixed text
-/// only, e.g. [`TYPED_RETRY_NOTICE`]) becomes the extra message of the
-/// retry variant; `None` builds the first-attempt variant.
+/// `retry_error` (fixed text only) becomes the extra message of the retry variant; `None` builds
+/// the first-attempt variant.
 pub(crate) fn typed_facts_messages(
     input: &ExtractionInput,
     retry_error: Option<&str>,
@@ -883,9 +832,8 @@ pub(crate) fn typed_facts_messages(
     )
 }
 
-/// The typed document carries only what the pass reads: sender,
-/// subject, body. No greeting/signature instructions — the model
-/// finds clauses, not names.
+/// The typed document carries only sender, subject, body — no greeting/signature instructions;
+/// the model finds clauses, not names.
 fn typed_document(input: &ExtractionInput) -> String {
     let mut doc = String::new();
     doc.push_str("From: ");
@@ -897,13 +845,10 @@ fn typed_document(input: &ExtractionInput) -> String {
     doc
 }
 
-/// Two-attempt typed extraction around an injected LLM closure,
-/// mirroring [`extract_with_retry`]: the closure receives the typed
-/// retry notice on the second call; both attempts failing the ladder
-/// end in `ParseTerminal` carrying the last raw output for telemetry.
-/// Unlike layer-1, no span-verified canonicalization runs here — the
-/// evidence gate lives at write time, and kind-dispatch typing is the
-/// tick's.
+/// Two-attempt typed extraction mirroring [`extract_with_retry`]; both attempts failing the
+/// ladder end in `ParseTerminal` carrying the last raw output.
+/// Unlike layer-1, no span-verified canonicalization runs here — the evidence gate lives at
+/// write time.
 pub(crate) fn typed_facts_with_retry(
     llm: &mut dyn FnMut(Option<&str>) -> Result<String, LlmCallError>,
 ) -> TypedExtractionResult {
@@ -926,8 +871,7 @@ pub(crate) fn typed_facts_with_retry(
     TypedExtractionResult::ParseTerminal { raw: last_raw }
 }
 
-/// The ladder over a JSON-array reply. The lenient rung brackets the
-/// `[`..`]` substring — layer1's brace extraction is object-shaped
+/// The lenient rung brackets the `[`..`]` substring — layer1's brace extraction is object-shaped
 /// and never sees an array root.
 fn parse_typed_candidates(raw: &str) -> Option<(Vec<TypedCandidate>, LadderRung)> {
     if let Ok(candidates) = serde_json::from_str::<Vec<TypedCandidate>>(raw.trim()) {
@@ -951,9 +895,7 @@ fn parse_typed_candidates(raw: &str) -> Option<(Vec<TypedCandidate>, LadderRung)
     Some((candidates, LadderRung::Repaired))
 }
 
-/// Lowercase kebab: any non-alphanumeric run folds to one hyphen, so
-/// "Annual Report" and "annual_report" land on the same stable label
-/// and supersession keys match across messages.
+/// Any non-alphanumeric run folds to one hyphen, so supersession keys match across messages.
 fn normalize_typed_label(raw: &str) -> String {
     let mut label = String::new();
     let mut in_hyphen = true;
@@ -1281,9 +1223,8 @@ mod tests {
         assert_eq!(product.fabrication_attempts, 1);
     }
 
-    /// A name the signer split across two signature lines reads
-    /// forward in the sign-off region, so a verbatim "Marie Dupont"
-    /// quote span-verifies instead of failing as a fabrication.
+    /// A name split across two signature lines reads forward in the sign-off region, so the
+    /// quote span-verifies.
     #[test]
     fn signature_split_across_two_lines_verifies_in_order() {
         let body = "Bonjour,\n\nVoici le dossier.\n\nCordialement,\nMarie\nDupont";
@@ -1370,9 +1311,7 @@ mod tests {
         assert_eq!(product.output.gesture.as_deref(), Some("thank-you"));
     }
 
-    /// An off-menu type is a dropped field, never a schema failure:
-    /// the output lands on the first attempt with every other fact
-    /// intact and no retry fired.
+    /// An off-menu type is a dropped field, never a schema failure.
     #[test]
     fn off_menu_type_drops_without_retry_and_rest_still_lands() {
         let raw = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":["invoice"],"transaction_kind":null,"type":"sports","gesture":"congratulations"}"#;
@@ -1447,10 +1386,7 @@ mod tests {
         assert_eq!(gesture.language, "fr");
     }
 
-    /// The gesture fewshot validates end to end: fed back through the
-    /// real canonicalization path over its own body, the gesture
-    /// survives (personal type), the subject-seeded topic lands, and
-    /// the sign-off name span-verifies.
+    /// The gesture fewshot validates end to end through the real canonicalization path.
     #[test]
     fn gesture_fewshot_validates_through_canonicalization() {
         let input = ExtractionInput {
@@ -1660,12 +1596,9 @@ mod tests {
         assert_eq!(body_part.chars().count(), 8_000);
     }
 
-    /// The attachment-count line renders only when attachments
-    /// exist (count only, never names): a constant "Attachments: 0"
-    /// is a factual lie on attachment-bearing mail and anchors the
-    /// model toward "attachments never exist", so the prompt's
-    /// attachment-substance rule could never fire once real counts
-    /// arrive.
+    /// The attachment-count line renders only when attachments exist: a constant "Attachments:
+    /// 0" is a factual lie on attachment-bearing mail and anchors the model toward "attachments
+    /// never exist".
     #[test]
     fn document_renders_attachment_count_line_only_with_attachments() {
         let mut with_attachments = input("Bonjour.");
@@ -1704,13 +1637,9 @@ mod tests {
 
     // ---- sender_class vocabulary ----
 
-    /// The captured real-model replies frozen in
-    /// layer1-fixtures/extraction-off-vocabulary-replies.json: valid
-    /// JSON, full key set, dead only on sender_class vocabulary
-    /// ("mailing-list" / "auto-reply" against the four-class menu).
-    /// Each must extract, with the sender_class landed on "system"
-    /// and the `type` field kept verbatim (its own closed menu
-    /// already carries those values).
+    /// Frozen real-model replies dead only on sender_class vocabulary: each must extract,
+    /// landing sender_class on "system" with `type` kept verbatim (its own closed menu already
+    /// carries those values).
     #[test]
     fn captured_off_vocabulary_replies_extract_with_system_class() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1742,9 +1671,7 @@ mod tests {
         }
     }
 
-    /// Case and surrounding whitespace fold to the language
-    /// precedent before validation, so " Mailing-List " hits the
-    /// alias table like its lowercase twin.
+    /// Case and surrounding whitespace fold to the language precedent before validation.
     #[test]
     fn sender_class_trim_and_case_folds_before_aliasing() {
         let raw = r#"{"language":"en","sender_class":"  Mailing-List  ","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null,"type":"mailing-list"}"#;

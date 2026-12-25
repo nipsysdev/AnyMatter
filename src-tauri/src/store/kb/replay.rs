@@ -1,47 +1,12 @@
-//! Ledger replay: the authored `entity_events` applied in id order
-//! on top of the seed as pure row moves — merge, split, unlink,
-//! override, retype, matter_create/matter_update,
-//! matter_file/matter_unfile, retire. Every arm is idempotent under
-//! re-replay and tolerant of ids the current projection no longer
-//! allocates (rows simply do not exist to move). Replay is
-//! clock-free: row timestamps come from the driving event's
-//! `at_unix_ms`, never wall time. Payload shapes are this module's
-//! writer contract:
-//!
-//! - merge: winner_entity_id + loser_entity_id (columns only);
-//!   aliases, sightings, members, and open action items follow the
-//!   winner
-//! - split: winner_entity_id + payload `resurrect_entity_id`,
-//!   `addresses` (moving back to the resurrected entity),
-//!   optional `type` defaulting to 'person'. Name aliases follow
-//!   their provenance address; conversation sighting moves derive
-//!   from the moved addresses' message footprint with an explicit
-//!   payload `conversations` list as override. A split drops
-//!   pre-split `user_override` pins on BOTH resulting entities —
-//!   display recomputes, and the user can re-pin either side
-//! - unlink: winner_entity_id + payload `alias_ids` and/or
-//!   `addresses` scoped to that entity
-//! - override: winner_entity_id + payload `display_name`
-//! - retype: winner_entity_id + payload `new_type`
-//!   ('person'|'shared_mailbox') — the type swap plus detail-row
-//!   moves; aliases and sightings survive either direction, and a
-//!   shared mailbox retyped to a person mints the sightings its
-//!   address never got at seed time. The organization direction is
-//!   refused at write time (organizations come from the domain mint,
-//!   steered by org_pin) and replays as a no-op: events are
-//!   immutable, but the mint owns org rows
-//! - org_pin: payload `domain`, `action` ('suppress'|'promote'),
-//!   optional `name` — no row moves here; the org mint consumes the
-//!   last pin per domain after replay
-//! - matter_create: matter_entity_id + payload `name`, `summary`
-//! - matter_update: matter_entity_id + payload `name` and/or
-//!   `summary` (`status` rides along for audit; the column derives
-//!   from matter_status_events)
-//! - matter_file / matter_unfile: matter_entity_id + conversation_id
-//! - retire: loser_entity_id; the writer refuses while OPEN action
-//!   items reference the entity (complete or dismiss them first) —
-//!   authored to-dos never dangle — while replay stays permissive
-//!   for historical ledgers
+//! Ledger replay: authored entity_events in id order as pure row moves — idempotent, tolerant of
+//! ids the projection no longer allocates, clock-free (timestamps from the event's at_unix_ms).
+//! Payload shapes (writer contract): merge — aliases/sightings/members/open action items follow
+//! the winner; split — resurrect_entity_id + addresses (+ optional conversations override),
+//! drops pre-split user_override pins on both sides; unlink — alias_ids/addresses scoped to the
+//! entity; override — display_name; retype — person↔shared_mailbox only (org direction refused
+//! at write, no-op on replay); org_pin — consumed by the org mint after replay;
+//! matter_create/update/file/unfile; retire — writer refuses while OPEN action items reference
+//! the entity (replay stays permissive for historical ledgers).
 
 use std::collections::{HashMap, HashSet};
 
@@ -87,10 +52,8 @@ fn fetch_events(tx: &Transaction<'_>) -> rusqlite::Result<Vec<Event>> {
     rows.collect()
 }
 
-/// Replay every event in id order. Contact-name facts and message
-/// rows cannot change mid-replay, so the display tiers and header
-/// names load once and serve every recompute; the suppression set
-/// carries the filing law's user unfiles across membership events.
+/// Contact-name facts and message rows cannot change mid-replay, so display tiers and header
+/// names load once; the suppression set carries user unfiles across membership events.
 pub(super) fn replay_events(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     let events = fetch_events(tx)?;
     let tiers = contact_fact_tiers(tx)?;
@@ -171,13 +134,10 @@ fn payload_json(payload: &str) -> Option<Value> {
     serde_json::from_str(payload).ok()
 }
 
-/// Move every projection row of `loser` to `winner`, deduplicating
-/// through the UNIQUE/PK keys, then remove the loser entirely — its
-/// id leaves the live set and is never re-created by later rebuilds.
-/// Authored action items follow their assignee so no to-do dangles
-/// off a retired id; their matter links are never re-pointed —
-/// matters do not merge, and retire is guarded, so a link always
-/// names a live matter.
+/// Move every projection row of `loser` to `winner`, deduplicating through the UNIQUE/PK keys,
+/// then remove the loser — its id leaves the live set and is never re-created.
+/// Authored action items follow their assignee; their matter links are never re-pointed —
+/// matters do not merge, and retire is guarded.
 fn apply_merge(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
@@ -226,9 +186,8 @@ fn delete_entity_rows(tx: &Transaction<'_>, entity_id: i64) -> rusqlite::Result<
     Ok(())
 }
 
-/// Conversations whose live messages mention any of the addresses:
-/// the derived sighting-move set for a split — one pass over the
-/// message store, tokenizing recipients exactly as sightings do.
+/// The derived sighting-move set for a split — one pass, tokenizing recipients exactly as
+/// sightings do.
 fn conversations_touching(tx: &Transaction<'_>, addresses: &[&str]) -> rusqlite::Result<Vec<i64>> {
     let moved: HashSet<String> = addresses
         .iter()
@@ -265,12 +224,9 @@ fn conversations_touching(tx: &Transaction<'_>, addresses: &[&str]) -> rusqlite:
     Ok(ordered)
 }
 
-/// Re-create a retired entity at its exact old id and move the
-/// listed address aliases back to it. Name aliases follow their
-/// provenance address, conversation sighting moves derive from the
-/// moved addresses' message footprint (an explicit payload list
-/// overrides), and pre-split `user_override` pins drop on both
-/// entities — see the module docblock.
+/// Re-create a retired entity at its exact old id and move the listed addresses back; name
+/// aliases follow their provenance address, sighting moves derive from the message footprint (an
+/// explicit payload list overrides), and pre-split pins drop on both entities.
 fn apply_split(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
@@ -323,9 +279,7 @@ fn apply_split(
                WHERE entity_id = ?1 AND kind = 'address' AND lower(value) = lower(?2)",
             params![winner, address],
         )?;
-        // Name aliases whose contact fact belongs to the moved
-        // address move with it, so future name resolution attributes
-        // them to the split person rather than the winner.
+        // Name aliases whose contact fact belongs to the moved address move with it.
         tx.execute(
             "UPDATE OR IGNORE entity_aliases SET entity_id = ?1
               WHERE entity_id = ?2 AND kind = 'name' AND source_fact_id IN
@@ -445,9 +399,7 @@ fn apply_unlink(
     recompute_person_display(tx, tiers, headers, winner, at_ms)
 }
 
-/// Pin the display name as the user tier: a confidence-'user' name
-/// alias (provenance is the ledger event itself) plus the persons
-/// row set to display_source 'user'.
+/// Pin the display name as the user tier: a confidence-'user' alias plus display_source 'user'.
 fn apply_override(
     tx: &Transaction<'_>,
     winner: Option<i64>,
@@ -487,13 +439,11 @@ fn apply_override(
     Ok(())
 }
 
-/// Retype an entity through a `retype` event and apply the same row
-/// moves replay builds, so the immediate write and the next rebuild
-/// land identical rows. Only person↔shared_mailbox moves exist: the
-/// organization direction is refused because organizations come from
-/// the domain mint (steered by org_pin), and an org row retyped into
-/// existence would collide with the org the mint later creates on
-/// the same domain.
+/// Retype through a `retype` event applying the same row moves replay builds, so the immediate
+/// write and the next rebuild land identical rows.
+/// Only person↔shared_mailbox exists: the organization direction is refused because the domain
+/// mint owns org rows, and an org row retyped into existence would collide with the mint's later
+/// org on the same domain.
 #[allow(dead_code)]
 pub(crate) fn retype_entity(
     conn: &Connection,
@@ -542,11 +492,8 @@ pub(crate) fn retype_entity(
     tx.commit()
 }
 
-/// Retire an entity through a `retire` ledger event and apply the
-/// same row deletions replay builds. Refuses while OPEN action items
-/// reference the entity as assignee or matter — complete or dismiss
-/// them first; authored to-dos must never dangle. The guard runs
-/// before any write, so a refusal leaves the store untouched.
+/// Refuses while OPEN action items reference the entity — authored to-dos must never dangle; the
+/// guard runs before any write, so a refusal leaves the store untouched.
 #[allow(dead_code)]
 pub(crate) fn retire_entity(
     conn: &Connection,
@@ -586,13 +533,11 @@ pub(crate) fn retire_entity(
     tx.commit()
 }
 
-/// Swap an entity's type and rebuild its detail rows. Aliases and
-/// sightings survive either direction; person↔shared_mailbox moves
-/// the canonical address (the smallest address alias), and a shared
-/// mailbox becoming a person mints the sightings its addresses never
-/// got at seed time — the human behind the address keeps their
-/// history. A historical payload naming 'organization' is a no-op:
-/// events are immutable, but the mint owns org rows.
+/// Swap an entity's type and rebuild its detail rows; person↔shared_mailbox moves the canonical
+/// address, and a shared mailbox becoming a person mints the sightings its addresses never got
+/// at seed time.
+/// A historical payload naming 'organization' is a no-op: events are immutable, but the mint
+/// owns org rows.
 fn apply_retype(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,

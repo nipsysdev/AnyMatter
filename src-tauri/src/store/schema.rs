@@ -1,7 +1,6 @@
-//! Schema + lifecycle for the AnyMatter-owned database: WAL for
-//! concurrent HUD reads, per-connection FK enforcement, one
-//! create-current-schema path with a version-stamp wipe on open, and
-//! 0600 file permissions — the database holds message-derived PII.
+//! Schema + lifecycle for the AnyMatter-owned database: WAL, per-connection FK enforcement, one
+//! create-current-schema path with a version-stamp wipe on open, and 0600 file permissions — the
+//! database holds message-derived PII.
 
 use std::fmt;
 use std::fs::Permissions;
@@ -12,110 +11,30 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-/// Table classification: what a derivation rebuild may wipe.
-///
-/// The bodies layer is versioned per row: `messages.body_version` records the
-/// `BODIES_DERIVATION_VERSION` that wrote body_text/body_state
-/// (NULL = unknown provenance). Stale rows are simply claimable
-/// again by the backfill, and no open-time bodies wipe exists.
-///
-/// DERIVED (recomputable by jobs): `mailboxes`; `messages` (both
-/// derivations above share one row); `conversations`;
-/// `conversation_members`; `contacts`; `messages_fts`
-/// (external-content FTS5, follows messages via triggers);
-/// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
-/// body_cursor). Imported rows (mailboxes with origin='import' and
-/// conversations at or above `IMPORT_CONVERSATION_BAND_BASE`) have
-/// no source to re-derive from and survive every wipe. `contacts`
-/// wipes only in the test-only reset; nothing wipes `sync_state`.
-///
-/// AUTHORED (survives every wipe. Only store_reset deletes):
-/// `classifications` rows with source='user' and their
-/// `classification_current` pointers, one pointer per (message,
-/// kind). The kind axis ('type' / 'gesture') keeps type tags and
-/// gesture tags independent on the same message. `facts` rows
-/// with source='user' (the temporal/polarity columns stay
-/// nullable/defaulted. Population is the KB projection's job).
-/// `meta` (the layer stamps + wipe bookkeeping).
-///
-/// MIXED (documented, never wiped by derivation rebuilds):
-/// `classifications` rows with source='model' or 'rules'. Both are
-/// derived-in-principle, but no background job re-derives
-/// classifications so deletion would be permanent. Both kinds share
-/// the axis law and the closed category vocabularies. Per-row
-/// prompt_version/model_id enable selective distrust. Any future
-/// re-derivation requires a user-wins source guard first. `facts`
-/// rows with source='model' and `message_extractions` follow the
-/// same law: no FK to the message store, per-row
-/// extraction_version enables selective distrust, and re-extraction
-/// supersedes displaced model rows without ever touching user rows.
-/// `message_filings` follows the same law under `filing_version`.
-///
-/// The KB projection follows the same law under its own
-/// `derivation.kb` stamp (a wipe records scope `kb`). DERIVED:
-/// `entities`; `persons`; `shared_mailboxes`; `organizations`
-/// (rows carry the org's registrable domain, UNIQUE across rows,
-/// the deterministic mint's identity key, NULL only for rows
-/// predating the domain column); `matters`: LEDGER-DERIVED. A matter exists iff its event history
-/// says so (a matter_create, or any filing event naming it), and its
-/// current-status column is the derived view of the last
-/// `matter_status_events` row; `entity_aliases`; `matter_members`;
-/// `person_sightings`; `entity_links`. Entity ids carry no
-/// AUTOINCREMENT: the rebuild engine allocates them deterministically
-/// so rebuilds stay byte-stable. AUTHORED: `entity_events` and
-/// `matter_status_events` (the correction ledger), and
-/// `entity_id_assignments` (the persistent address→entity-id map
-/// the seed allocates from; first assignment is final, rows survive
-/// every wipe so ledger ids keep binding the same addresses). Ids
-/// inside these tables are data, not references, hence FK-free.
-/// MIXED-AUTHORED:
-/// `action_items`: model rows land once with provenance, the user
-/// flips status, nothing recomputes them. All KB tables are FK-free
-/// on purpose: the store runs with FK ON, but the projection is
-/// wiped wholesale by derivation wipes, and cross-table FKs would
-/// add cascade complexity for no integrity win. Writers enforce two
-/// rules SQL cannot: an alias row carries at least one non-null
-/// provenance column (source_rfc_message_id or source_fact_id), and
-/// an action item's assignee is a person entity.
-///
-/// The occasions layer follows the same mixed law under its own
-/// `derivation.occasions` stamp. `occasion_tags` rows with
-/// origin='user' and `matter_occasion_tags` rows with source='user'
-/// are authored and survive every derivation wipe. origin='auto'
-/// tags and source='auto' assignments are version-stamped detector
-/// output, re-derived over the matters after every KB rebuild.
-/// No FKs: tag ids are data, not references, same as the ledger
-/// tables. `occasion_suppressions` is AUTHORED outright. The delete
-/// markers a user authored keep the detector from re-minting a
-/// deleted tag, so only store_reset clears them (it deletes the
-/// database files wholesale, no wipe list needed).
-/// `occasion_pair_suppressions` follows the same AUTHORED law. The
-/// unassign markers a user authored keep the detector from
-/// re-attaching a removed pair. Rows key by (matter, tag normalized
-/// name), so an authored unassign survives even a detector re-mint
-/// of the same series at a fresh tag id. Assign clears the pair's
-/// row by the tag's current name (the user outranks a past
-/// unassign).
-/// Bottom of the reserved conversation-id band for mbox imports:
-/// import conversations allocate ascending from here, in a band no
-/// other writer touches, so origin-scoped wipes target everything
-/// below the band. Single home: import and
-/// rebuild both reference it.
+/// Table wipe classes. DERIVED (job-recomputable): mailboxes, messages, conversations,
+/// conversation_members, contacts, messages_fts, sync_state. Imported rows (origin='import'
+/// mailboxes, import-band conversations) survive every wipe — no source to re-derive. AUTHORED
+/// (only store_reset deletes): user classifications + classification_current pointers, user
+/// facts, meta. MIXED (documented, never wiped): model/rules classifications and model facts —
+/// no re-derivation job exists, so deletion is permanent; per-row prompt_version/model_id
+/// enables selective distrust; any future re-derivation needs a user-wins source guard. Each
+/// layer repeats the law under its own stamp: kb (entities/persons/orgs/matters/… derived;
+/// entity_events, matter_status_events, entity_id_assignments authored — ids are data, hence
+/// FK-free), occasions (user tags/assignments authored; auto rows version-stamped detector
+/// output; authored delete/unassign markers survive). Bodies are per-row versioned
+/// (messages.body_version), no open-time wipe.
 pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 
-/// The schema stamp, carried in `PRAGMA user_version`. A store whose
-/// stamp differs from the build's constant is wiped and recreated at
-/// open: every schema change ships as a SCHEMA_VERSION bump plus the
-/// CREATE text below, never an in-place upgrade.
+/// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped
+/// and recreated at open; every schema change ships as a SCHEMA_VERSION bump plus the CREATE
+/// text below, never an in-place upgrade.
 pub(crate) const SCHEMA_VERSION: i64 = 1;
 
-/// The complete current schema, created in one transaction on a
-/// fresh file or after a stamp-mismatch wipe. Facts, filings,
-/// extractions and the KB-adjacent tables carry no FK to the message
-/// store on purpose — their rows survive derivation wipes keyed on
-/// the stable messages.message_id. The vec0 virtual table requires
-/// the sqlite-vec module registered before the connection opens
-/// (see `open`).
+/// The complete current schema, created in one transaction on a fresh file or after a
+/// stamp-mismatch wipe. Facts, filings, extractions and the KB-adjacent tables carry no FK to
+/// the message store on purpose — their rows survive derivation wipes keyed on the stable
+/// messages.message_id. The vec0 virtual table requires the sqlite-vec module registered before
+/// the connection opens.
 const CREATE_SQL: &str = r#"
 CREATE TABLE sync_state (
   k TEXT PRIMARY KEY,
@@ -563,10 +482,8 @@ pub(crate) const FILING_VERSION: u64 = 1;
 pub(crate) const FILING_ANCHOR_MS_KEY: &str = "filing_anchor_ms";
 pub(crate) const FILING_CURSOR_KEY: &str = "filing_cursor";
 
-// Embedding-stage contract constants. The seam (store::vec) and
-// the embed sweep consume them. Dims must match the bundled
-// embedding model. A mismatch is an EMBEDDING_VERSION bump and
-// re-embed sweep, never an open-time check.
+// Embedding-stage contract constants; dims must match the bundled embedding model — a mismatch
+// is an EMBEDDING_VERSION bump and re-embed sweep, never an open-time check.
 pub(crate) const EMBEDDING_VERSION: i64 = 1;
 pub(crate) const EMBEDDING_DIMS: usize = 384;
 
@@ -597,17 +514,13 @@ impl fmt::Display for OpenStoreError {
     }
 }
 
-/// Open (creating if needed) the store. The stamp decides: a fresh
-/// file builds the current schema; a store stamped by another build
-/// is wiped and recreated with it; a matching stamp opens as-is.
-/// The `PRAGMA user_version` stamp is transactional and set inside
-/// the creation transaction, so a half-built file can never carry
-/// the stamp. WAL is persistent in the file header; the rest are
-/// per-connection.
+/// Open (creating if needed) the store; the stamp decides: a fresh file builds the current
+/// schema, a store stamped by another build is wiped and recreated, a matching stamp opens
+/// as-is. The stamp is set inside the creation transaction, so a half-built file can never carry
+/// it. WAL is persistent in the file header; the rest are per-connection.
 pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
-    // The vec0 module must exist before any connection opens — the
-    // schema creates a vec0 table, and registration only reaches
-    // connections opened after it.
+    // The vec0 module must exist before any connection opens — the schema creates a vec0 table,
+    // and registration only reaches connections opened after it.
     crate::store::vec::ensure_vec0_registered();
     let mut conn = connect(path)?;
     let stamped: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -626,10 +539,9 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
     Ok(conn)
 }
 
-/// Pre-create 0600: SQLite's own create honors the process umask,
-/// and a store holding message-derived PII must never exist
-/// group- or world-readable, even briefly. FK enforcement stays OFF
-/// through schema creation; `open` turns it ON afterwards.
+/// Pre-create 0600: a store holding message-derived PII must never exist group- or
+/// world-readable, even briefly. FK enforcement stays OFF through schema creation; `open` turns
+/// it ON afterwards.
 fn connect(path: &Path) -> Result<Connection, OpenStoreError> {
     if !path.exists() {
         drop(std::fs::File::create(path)?);
@@ -642,9 +554,8 @@ fn connect(path: &Path) -> Result<Connection, OpenStoreError> {
     Ok(conn)
 }
 
-/// Build the full current schema in one transaction and stamp it.
-/// A half-built file can never pass the stamp check, so a crash
-/// mid-creation wipes and rebuilds at the next open.
+/// Build the full current schema in one transaction and stamp it; a crash mid-creation leaves a
+/// file that fails the stamp check and wipes at the next open.
 fn create_current_schema(conn: &mut Connection) -> Result<(), OpenStoreError> {
     let tx = conn.transaction()?;
     tx.execute_batch(CREATE_SQL)?;
@@ -653,10 +564,8 @@ fn create_current_schema(conn: &mut Connection) -> Result<(), OpenStoreError> {
     Ok(())
 }
 
-/// The database holds message-derived PII: keep it and its WAL/SHM
-/// siblings user-private. Siblings may not exist yet (they appear on
-/// first write). Skipping them is fine. SQLite copies the main
-/// file's permissions when it creates them.
+/// Keep the database and its WAL/SHM siblings user-private; siblings may not exist yet (they
+/// appear on first write), and SQLite copies the main file's permissions when it creates them.
 fn enforce_private(db: &Path) -> io::Result<()> {
     set_private(db)?;
     for suffix in ["-wal", "-shm"] {
@@ -705,11 +614,9 @@ mod tests {
             .unwrap()
     }
 
-    /// Open on a new path builds the complete current shape and
-    /// carries the build's stamp. The CREATE text is fossil-free:
-    /// no legacy origin marker survives in it, and mailboxes.origin
-    /// is NOT NULL with no default — every writer names 'import'
-    /// explicitly.
+    /// Open on a new path builds the complete current shape and carries the build's stamp; the
+    /// CREATE text is fossil-free, and mailboxes.origin is NOT NULL with no default — every
+    /// writer names 'import' explicitly.
     #[test]
     fn open_on_a_new_path_builds_the_current_shape_and_stamp() {
         let dir = scratch("schema");
@@ -852,12 +759,9 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A store stamped by a different build is wiped and recreated
-    /// with the current schema: every table the old store held is
-    /// emptied, the account registry clears with it (so the
-    /// first-run dialog blocks again — the registry is the only
-    /// door), and the file carries the current stamp. Both
-    /// directions mismatch: older and newer stamps alike reset.
+    /// A store stamped by a different build is wiped and recreated in BOTH directions — older
+    /// and newer stamps alike reset — and the account registry clears with it, so the first-run
+    /// dialog blocks again.
     #[test]
     fn schema_version_mismatch_wipes_and_recreates_the_store() {
         for stamped in [SCHEMA_VERSION + 1, SCHEMA_VERSION - 1] {
@@ -977,9 +881,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A store holding vector rows reopens through the ordinary funnel
-    /// with no error and its rows intact — open never queries vec0
-    /// tables, so a matching-stamp open serves as-is.
+    /// A store holding vector rows reopens through the ordinary funnel with no error — open
+    /// never queries vec0 tables, so a matching-stamp open serves as-is.
     #[test]
     fn store_with_vectors_reopens_untouched() {
         let dir = scratch("vec-reopen");

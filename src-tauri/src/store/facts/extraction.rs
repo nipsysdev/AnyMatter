@@ -1,25 +1,10 @@
-//! Layer-1 extraction tick: claim ONE body-ready message per
-//! invocation through a rotating mail_rowid cursor, run the LLM
-//! extraction OUTSIDE the store lock, then land the facts and the
-//! cursor advance in a single transaction — the body_sync claim /
-//! process / write shape at a one-message cadence, so a 2s worker
-//! interval spreads local-model requests instead of bursting them.
-//!
-//! Decisions are keyed on `message_id` in `message_extractions`: a row
-//! decided at the current [`EXTRACTION_VERSION`] (extracted or
-//! terminal_failed) is done; older versions and missing rows are
-//! claimable again. Duplicate mailbox rows of an already-decided
-//! message_id are excluded by the same predicate — the scan just skips
-//! them.
-//!
-//! Layer 0 (deterministic miners, no model) rides this tick on a slow
-//! cadence. `layer0::run` is a full-store scan by design; running it
-//! every [`LAYER0_INTERVAL_TICKS`] invocations keeps that cost rare
-//! while the counter surviving in `sync_state` keeps the cadence
-//! honest across restarts.
-//!
-//! PRIVACY: outcomes, telemetry, and errors are fixed codes and counts
-//! only — never message text, names, addresses, or model raw output.
+//! Layer-1 extraction tick: claim ONE body-ready message (rotating mail_rowid cursor), run the
+//! LLM outside the store lock, land facts + cursor advance in one transaction (2s interval
+//! spreads local-model requests).
+//! Decisions keyed on message_id at EXTRACTION_VERSION; older/missing rows claimable; duplicate
+//! mailbox rows excluded by the same predicate.
+//! Layer 0 rides this tick every LAYER0_INTERVAL_TICKS; its counter survives restarts in
+//! sync_state. PRIVACY: codes and counts only.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -47,25 +32,20 @@ const RETRY_STREAK_COUNT_KEY: &str = "extraction_retry_streak_count";
 /// One message per tick: at the worker's 2s interval this paces the
 /// local model to roughly one request every other second.
 const EXTRACTION_TICK_BATCH: usize = 1;
-/// Consecutive retryable LLM attempts on one message before the tick
-/// gives up on it: the streak lands a `transport` terminal failure so
-/// a permanently failing call cannot starve every other message.
+/// Consecutive retryable attempts on one message before the streak lands a `transport` terminal
+/// — one poison message cannot starve the rest.
 const EXTRACTION_MAX_RETRYABLE: i64 = 3;
 pub(crate) const EXTRACTION_MAX_TOKENS: u32 = 512;
 pub(crate) const EXTRACTION_TEMPERATURE: f32 = 0.0;
-/// A local model under concurrent load can take long per generation;
-/// the worker builds its ureq agent with this as the read timeout
-/// (complete_with_messages takes timeouts from the agent).
+/// A local model under load can take long per generation; the worker builds its ureq agent with
+/// this read timeout.
 pub(crate) const EXTRACTION_READ_TIMEOUT: Duration = Duration::from_secs(120);
 /// ~5 minutes of ticks at the worker's 2s interval.
 pub(crate) const LAYER0_INTERVAL_TICKS: i64 = 150;
 
-/// What one tick did. `Retryable` wrote no decision — the cursor
-/// stayed put, so the next tick re-claims the same message and the
-/// streak counter climbs; at [`EXTRACTION_MAX_RETRYABLE`] consecutive
-/// retryables the streak lands a `transport` terminal failure instead
-/// (`TransportTerminal`), freeing the cursor for the rest of the
-/// mail.
+/// What one tick did. `Retryable` wrote no decision — the cursor stayed put, the next tick
+/// re-claims the same message and the streak climbs; at EXTRACTION_MAX_RETRYABLE it lands a
+/// `transport` terminal instead, freeing the cursor for the rest of the mail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TickOutcome {
     Extracted,
@@ -76,11 +56,9 @@ pub(crate) enum TickOutcome {
     Idle,
 }
 
-/// What a tick hands upward about the work in flight: the claimed
-/// message at claim time (before the model call runs) and the fact
-/// rows exactly as written. Both methods are no-ops by default, so
-/// callers without a status surface pass `&mut ()`; the tick's own
-/// outcomes and telemetry stay counts-only regardless of the sink.
+/// What a tick hands upward: the claimed message at claim time and the fact rows exactly as
+/// written; both methods are no-ops by default, so callers without a status surface pass `&mut
+/// ()`.
 pub(crate) trait TickEvents {
     fn claimed(&mut self, _input: &ExtractionInput) {}
     fn written(&mut self, _facts: &[Fact]) {}
@@ -104,18 +82,15 @@ struct ClaimedMessage {
     body_text: String,
 }
 
-/// Fallback only: the recipients column concatenates To and Cc in
-/// unspecified order, so its first token is a guess — used just when
-/// to_names is unavailable.
+/// Fallback only: the recipients column concatenates To and Cc in unspecified order, so its
+/// first token is a guess.
 fn first_recipient(recipients: Option<&str>) -> Option<String> {
     recipients?.split_whitespace().next().map(str::to_string)
 }
 
-/// The first To-address: to_names is a JSON object keyed by the
-/// message's To recipients in envelope order (object keys keep
-/// insertion order), so its first key is the person a greeting would
-/// name. Only when to_names is null, empty, or unparseable does the
-/// recipients-token guess apply.
+/// The first To-address: to_names is a JSON object keyed by the To recipients in envelope order,
+/// so its first key is the person a greeting would name; the recipients-token guess applies only
+/// when to_names is null, empty, or unparseable.
 fn first_to_address(to_names: Option<&str>, recipients: Option<&str>) -> Option<String> {
     to_names
         .and_then(|names| {
@@ -126,10 +101,8 @@ fn first_to_address(to_names: Option<&str>, recipients: Option<&str>) -> Option<
         .or_else(|| first_recipient(recipients))
 }
 
-/// One extraction step. The LLM is injected and receives the message
-/// plus layer1's fixed retry notice; `model_id` (the sidecar's loaded
-/// model) is stamped on the extraction bookkeeping. `Idle` covers a
-/// closed store, a drained store, and an empty claim after rotation.
+/// One extraction step; `model_id` is stamped on the bookkeeping. `Idle` covers a closed store,
+/// a drained store, and an empty claim after rotation.
 pub(crate) fn extraction_tick<S: TickEvents>(
     store: &Store,
     model_id: Option<&str>,
@@ -145,9 +118,8 @@ pub(crate) fn extraction_tick<S: TickEvents>(
         Some(result) => result?,
         None => return Ok(TickOutcome::Idle),
     };
-    // Nothing claimable: skip the scan and leave the cursor stale on
-    // purpose — the empty-claim rotation inside claim_one self-corrects
-    // it within a tick of new work appearing.
+    // Nothing claimable: skip the scan and leave the cursor stale on purpose — empty-claim
+    // rotation self-corrects within a tick of new work appearing.
     if !claimable {
         return Ok(TickOutcome::Idle);
     }
@@ -178,9 +150,8 @@ pub(crate) fn extraction_tick<S: TickEvents>(
             handle_retryable(store, message_id, mail_rowid, now_unix_ms, telemetry)
         }
         ExtractionResult::Fatal(LlmCallError::Terminal) => {
-            // finish_reason=length, detected by the network adapter.
-            // The truncated text cannot cross layer1's closure shape,
-            // so the audit row records the code only.
+            // finish_reason=length, detected by the network adapter; the truncated text cannot
+            // cross layer1's closure shape, so the audit row records the code only.
             write_terminal(store, message_id, "length", None, mail_rowid, now_unix_ms)?;
             telemetry.terminal_length += 1;
             Ok(TickOutcome::TerminalLength)
@@ -227,12 +198,9 @@ pub(crate) fn extraction_tick<S: TickEvents>(
     }
 }
 
-/// The transport circuit breaker. A retryable outcome writes no
-/// decision; instead the per-message streak counter climbs in
-/// sync_state, and once it reaches [`EXTRACTION_MAX_RETRYABLE`] the
-/// same transaction stamps a `transport` terminal failure plus the
-/// cursor advance — the write_terminal shape. Any decisive outcome
-/// (extracted, terminal) resets the streak, in its own transaction.
+/// The transport circuit breaker: a retryable writes no decision and the per-message streak
+/// climbs in sync_state; at EXTRACTION_MAX_RETRYABLE the same transaction stamps a `transport`
+/// terminal plus the cursor advance. Any decisive outcome resets the streak.
 fn handle_retryable(
     store: &Store,
     message_id: i64,
@@ -301,10 +269,8 @@ fn tick_prelude(conn: &Connection, now_unix_ms: u64) -> Result<bool, SyncError> 
     claimable_exists(conn)
 }
 
-/// The network adapter for layer-1 extraction: assemble the prompt
-/// from layer1's own pieces (the prompt contract lives there, never
-/// in callers) and translate the completion outcome through layer1's
-/// noted mapping so finish anomalies stay countable.
+/// The network adapter: assemble the prompt from layer1's own pieces (the prompt contract lives
+/// there, never in callers) and translate the outcome so finish anomalies stay countable.
 pub(crate) fn call_extraction_llm(
     agent: &ureq::Agent,
     base_url: &str,
@@ -338,20 +304,16 @@ fn layer0_due(ticks: i64, interval: i64) -> bool {
     interval > 0 && ticks > 0 && ticks % interval == 0
 }
 
-/// One layer-0 pass outside the tick cadence, over the built-in
-/// language kit — for drains whose corpus never reaches the cadence
-/// interval. None means the pass failed (closed store or SQL error);
-/// callers log a fixed code.
+/// One layer-0 pass outside the tick cadence, for drains whose corpus never reaches the
+/// interval; None means the pass failed — callers log a fixed code.
 pub(crate) fn layer0_pass(store: &Store, now_unix_ms: u64) -> Option<layer0::Layer0Counts> {
     store
         .with_conn(|conn| layer0::run(conn, &*BUILTIN_LANGUAGE_KIT, now_unix_ms))
         .and_then(|result| result.ok())
 }
 
-/// The one predicate: a message is claimable when its body is ready
-/// and no extraction row has decided it (extracted or terminal_failed)
-/// at the current version. Older decisions and absent rows claim;
-/// `pending`-state extraction rows are undecided and claim too.
+/// The one predicate: body-ready and not decided (extracted or terminal_failed) at the current
+/// version; older decisions and absent rows claim, and `pending` rows are undecided and claim.
 fn claimable_sql() -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM message_extractions me
@@ -372,9 +334,7 @@ fn claimable_exists(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row(&sql, [], |r| r.get(0))
 }
 
-/// Count of body-ready messages the claim predicate would take —
-/// the drain's live remaining denominator. None when the store is
-/// closed (nothing honest to report).
+/// The drain's live remaining denominator; None when the store is closed.
 pub(crate) fn extraction_claimable_count(store: &Store) -> Option<u64> {
     store
         .with_conn(|conn| {
@@ -389,11 +349,9 @@ pub(crate) fn extraction_claimable_count(store: &Store) -> Option<u64> {
         .map(|n| n.max(0) as u64)
 }
 
-/// Claim the single newest row below the rotating cursor. Cursor
-/// semantics copied from body_sync: 0 means start above the max; an
-/// empty claim rotates above the max (rowids are never reused, so
-/// only newly arrived rows remain). The cursor is NOT advanced here —
-/// only the outcome writes do that, atomically with their decision.
+/// Claim the single newest row below the rotating cursor (0 starts above the max; an empty claim
+/// rotates above it). The cursor is NOT advanced here — only the outcome writes do that,
+/// atomically with their decision.
 fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
     let tx = conn.unchecked_transaction()?;
     let mut cursor = state_get(&tx, EXTRACTION_CURSOR_KEY)?;
@@ -443,19 +401,14 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Land the model's classification words, the facts, and the cursor
-/// advance. The ledger API owns its transactions (history + pointer
-/// atomically per write), so the classification words land ahead of
-/// the facts transaction: a crash in between leaves the message
-/// claimable and the next extraction overwrites the model-sourced
-/// pointer — model-after-model is a legal displacement. The
-/// classification ledger is the single source of truth for type and
-/// gesture — no facts rows are minted for them. The type write
-/// always lands a pointer (the coverage law: the validated model
-/// type, else the personal catch-all); the gesture write additionally
-/// requires the model's EXPLICIT personal verdict to agree with the
-/// post-decision effective type pointer, and a personal verdict that
-/// claims no gesture retires a stale model-sourced gesture pointer.
+/// Land the model's classification words, the facts, and the cursor advance. The ledger API owns
+/// its transactions, so the classification words land ahead of the facts transaction: a crash in
+/// between leaves the message claimable and the next extraction overwrites the model-sourced
+/// pointer — model-after-model is a legal displacement.
+/// The type write always lands a pointer (the coverage law: the validated model type, else the
+/// personal catch-all); the gesture write additionally requires an EXPLICIT personal verdict
+/// agreeing with the effective type pointer, and a personal verdict claiming no gesture retires
+/// a stale model gesture pointer.
 #[allow(clippy::too_many_arguments)]
 fn write_extracted(
     store: &Store,
@@ -513,10 +466,9 @@ fn write_extracted(
     Ok(())
 }
 
-/// The model's classification word lands only when the kind's pointer
-/// is absent or already model-sourced: a user or rules pointer is
-/// certainty the model must neither displace nor spam into history,
-/// so the skip is total — no history row either.
+/// The model's classification word lands only when the kind's pointer is absent or already
+/// model-sourced: a user or rules pointer is certainty the model must neither displace nor spam
+/// into history — no history row either.
 fn write_model_classification(
     conn: &Connection,
     message_id: i64,
@@ -545,11 +497,9 @@ fn write_model_classification(
     Ok(())
 }
 
-/// The no-claim half of the gesture lifecycle: a model gesture
-/// pointer survives only while the effective type is personal AND the
-/// latest extraction claimed one, so a personal re-extraction that
-/// claims no gesture deletes the stale model-sourced pointer. User
-/// and rules pointers are spared; history stays append-only.
+/// A model gesture pointer survives only while the effective type is personal AND the latest
+/// extraction claimed one; a personal re-extraction claiming no gesture deletes the stale
+/// pointer. User and rules pointers are spared.
 fn retire_model_gesture_pointer(conn: &Connection, message_id: i64) -> Result<(), SyncError> {
     conn.execute(
         "DELETE FROM classification_current
@@ -586,12 +536,9 @@ fn write_terminal(
     Ok(())
 }
 
-/// Extraction-backfill slot decision from SQL (the honest cumulative
-/// source): total is body-ready messages deduplicated on message_id,
-/// processed is decided extractions (any version — state-based
-/// honesty) scoped to those same messages. Running while work remains,
-/// an idempotent Done when equal, None for an empty store so the slot
-/// stays Idle instead of flashing Done 0/0.
+/// Backfill slot decision from SQL: total is body-ready messages deduplicated on message_id,
+/// processed is decided extractions scoped to those same messages; None for an empty store so
+/// the slot stays Idle.
 pub(crate) fn extraction_progress(store: &Store) -> Option<(JobPhase, u64, u64)> {
     store.with_conn(progress).and_then(|r| r.ok().flatten())
 }
@@ -693,10 +640,8 @@ mod tests {
             .unwrap();
     }
 
-    /// Make an already-decided message claimable again by rewinding
-    /// its decision row's version and the rotation cursor (which the
-    /// first extraction advanced past this row) — the same re-claim
-    /// path a version bump takes in production.
+    /// Make an already-decided message claimable again by rewinding its decision row's version
+    /// and the rotation cursor — the same re-claim path a version bump takes.
     fn rewind_decision(store: &Store, message_id: i64) {
         store
             .with_conn(|conn| -> Result<(), SyncError> {
@@ -852,9 +797,8 @@ mod tests {
         Ok(llm_ok(GOOD_JSON))
     }
 
-    /// Absent and unrecognized finish_reasons never fail a message on
-    /// their own: the parse ladder still judges the content, and the
-    /// anomaly lands in its own telemetry counter.
+    /// Absent and unrecognized finish_reasons never fail a message on their own; the anomaly
+    /// lands in its own telemetry counter.
     #[test]
     fn absent_and_unrecognized_finish_reasons_still_extract_and_count() {
         let (store, _dir) = crafted("finish-anomaly-counting");
@@ -882,9 +826,8 @@ mod tests {
         assert_eq!(telemetry.extracted, 1);
     }
 
-    /// The finish-note counters are per LLM call: a first attempt
-    /// with an absent label and unparseable content still counts its
-    /// anomaly after the retry repairs the parse.
+    /// The finish-note counters are per LLM call: a first attempt with an anomaly still counts
+    /// it after the retry repairs the parse.
     #[test]
     fn finish_note_counts_per_llm_call_across_the_retry_ladder() {
         let (store, _dir) = crafted("finish-note-retry");
@@ -972,9 +915,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The transport circuit breaker: two retryables leave the message
-    /// claimable, the third stamps a `transport` terminal failure and
-    /// advances the cursor, and the message is never re-claimed.
+    /// Two retryables leave the message claimable; the third stamps a `transport` terminal and
+    /// advances the cursor.
     #[test]
     fn persistent_retryable_goes_transport_terminal_after_three() {
         let (store, dir) = crafted("extract-transport-terminal");
@@ -1012,9 +954,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A decisive outcome on any message resets the streak: message A
-    /// retryable once, then a different message B extracts — A stays
-    /// claimable and later extracts with no terminal in between.
+    /// A decisive outcome on any message resets the streak — even mid-failure.
     #[test]
     fn decisive_outcome_on_another_message_resets_the_retry_streak() {
         let (store, dir) = crafted("extract-streak-reset");
@@ -1058,9 +998,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The claimed To-address comes from to_names (envelope order);
-    /// the recipients token is only the fallback when to_names is
-    /// null, empty, or unparseable.
+    /// The claimed To-address comes from to_names (envelope order); the recipients token is only
+    /// the fallback.
     #[test]
     fn claim_uses_first_to_address_over_recipients_concat() {
         let (store, dir) = crafted("extract-to-names");
@@ -1205,10 +1144,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The claim predicate, row by row: no decision claims; decisions
-    /// older than this build claim (either state); decisions at the
-    /// current version never claim; pending bodies never claim. Claims
-    /// walk newest-first.
+    /// The claim predicate, row by row: no decision claims, older decisions claim,
+    /// current-version decisions and pending bodies never claim.
     #[test]
     fn claim_predicate_table() {
         let (store, dir) = crafted("extract-predicate");
@@ -1326,9 +1263,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The drain's live denominator: claimable counts ready messages
-    /// with no current-version decision, and drops each one as the
-    /// tick settles it.
+    /// The drain's live denominator: claimable counts ready messages with no current-version
+    /// decision.
     #[test]
     fn claimable_count_tracks_ready_undecided_messages() {
         let (store, dir) = crafted("extract-claimable-count");
@@ -1475,9 +1411,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A gesture rides only a type pointer that reads personal: a
-    /// rules-held verdict must never carry a model gesture, even when
-    /// the model's own verdict was personal.
+    /// A gesture rides only a type pointer that reads personal — a rules-held verdict must never
+    /// carry a model gesture.
     #[test]
     fn gesture_blocked_when_effective_type_is_not_personal() {
         let (store, dir) = crafted("extract-classify-gesture-gate");
@@ -1499,9 +1434,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The coverage law: a model output with no type still lands
-    /// exactly one type pointer — personal, model-sourced — and no
-    /// gesture.
+    /// The coverage law: no model type still lands exactly one personal model-sourced pointer,
+    /// no gesture.
     #[test]
     fn missing_type_defaults_to_personal_pointer() {
         let (store, dir) = crafted("extract-classify-default");
@@ -1521,9 +1455,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The default-value branch of the same precedence path: no type
-    /// in the model output and a rules pointer already holding the
-    /// message — the personal catch-all write is skipped entirely.
+    /// No type in the output and a rules pointer already holding: the personal catch-all write
+    /// is skipped entirely.
     #[test]
     fn missing_type_default_skips_write_under_rules_pointer() {
         let (store, dir) = crafted("extract-classify-default-rules");
@@ -1550,9 +1483,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A non-personal model type never writes a gesture — with a
-    /// rules mailing-list pointer already in place, the type stays
-    /// rules and the gesture never lands.
+    /// A non-personal model type never writes a gesture, even with a rules pointer already in
+    /// place.
     #[test]
     fn non_personal_model_type_never_writes_gesture() {
         let (store, dir) = crafted("extract-classify-nonpersonal");
@@ -1575,9 +1507,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The owner's canonical gesture case: a thread reply whose
-    /// subject names real matter but whose body adds nothing but the
-    /// gesture — type personal and the gesture both land.
     #[test]
     fn gesture_written_when_subject_present() {
         let (store, dir) = crafted("extract-classify-gesture-subject");
@@ -1640,9 +1569,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A type revision out of the personal band retires the old
-    /// model-sourced gesture pointer; the append-only history keeps
-    /// every row.
+    /// A type revision out of the personal band retires the old model gesture pointer; history
+    /// keeps every row.
     #[test]
     fn type_revision_clears_stale_model_gesture_pointer() {
         let (store, dir) = crafted("extract-classify-gesture-stale-clear");
@@ -1706,12 +1634,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A user-corrected type pointer stands against a later model
-    /// re-extraction: the model write is skipped entirely, so the
-    /// primitive's gesture clear never fires and the user's personal
-    /// verdict keeps its gesture. The same primitive DOES clear a
-    /// model gesture when the user later lands a non-personal type,
-    /// and a user-sourced gesture survives that clear.
+    /// A user-corrected type pointer stands against a later model re-extraction: the model write
+    /// is skipped entirely, so the gesture clear never fires. The same primitive DOES clear a
+    /// model gesture when the user later lands a non-personal type, and a user-sourced gesture
+    /// survives that clear.
     #[test]
     fn user_type_correction_skips_the_model_write_and_owns_the_gesture_clear() {
         let (store, dir) = crafted("extract-classify-user-type-stands");
@@ -1819,9 +1745,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The no-claim half of the lifecycle: a personal re-extraction
-    /// that claims no gesture deletes the stale model-sourced pointer
-    /// while history stays append-only.
+    /// A personal re-extraction claiming no gesture deletes the stale model pointer; history
+    /// stays append-only.
     #[test]
     fn personal_re_extraction_without_gesture_clears_stale_model_gesture() {
         let (store, dir) = crafted("extract-classify-gesture-null-clear");
@@ -1879,9 +1804,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Round trip through the clear: after a no-gesture re-extraction
-    /// removed the pointer, a later thank-you extraction writes it
-    /// fresh.
     #[test]
     fn gesture_pointer_written_fresh_after_null_re_extraction() {
         let (store, dir) = crafted("extract-classify-gesture-fresh");

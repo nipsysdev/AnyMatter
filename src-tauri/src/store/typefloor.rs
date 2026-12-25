@@ -1,26 +1,9 @@
-//! Deterministic type floor: the closed-set type categories a pure
-//! function can prove from captured headers, subject, and body.
-//! Everything the rules settle lands before the model stage runs.
-//! The residue goes to the model as-is. `personal` is the model's
-//! catch-all and is never a rules verdict. `receipt` /
-//! `notification` have no deterministic signal by design.
-//!
-//! Layer lifecycle: a `derivation.typefloor` meta stamp follows the
-//! store's wholesale stamp law (Seed/Wipe/Keep, see `store/rebuild`),
-//! and [`sweep_typefloor`] restamps every message in one
-//! transaction. The import stamps at sniff time instead of waiting
-//! for a sweep. The mbox import writes the floor beside its sniff
-//! capture, so a fresh message carries its rules verdict
-//! immediately.
-//!
-//! Every write follows the ledger's precedence law (user > rules >
-//! model). A user pointer is never displaced and gets no history
-//! row. An identical rules pointer is left alone so re-derivation
-//! stays idempotent. A displaced model pointer keeps its history
-//! (history is append-only).
-//!
-//! PRIVACY: log lines carry counts only, never subjects, headers,
-//! bodies, or the categories derived from them.
+//! Deterministic type floor: the closed-set verdicts a pure function can prove from captured
+//! headers, subject, and body; residue goes to the model; `personal` is never a rules verdict;
+//! receipt/notification have no signal by design.
+//! `derivation.typefloor` follows the wholesale stamp law; imports stamp at sniff time.
+//! Writes follow user > rules > model (user pointers never displaced; identical rules pointers
+//! left alone; displaced model pointers keep history). PRIVACY: counts only.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -28,9 +11,7 @@ use crate::store::filing::automated::SniffHeaders;
 use crate::store::ledger::{set_classification_tx, ClassificationKind, ClassificationSource};
 use crate::store::now_unix_ms;
 
-/// Version of the type-floor derivation as a set. The stamp law in
-/// `store/rebuild` owns the lifecycle (Seed at 1, Wipe on older or
-/// unparseable, Keep on newer. A downgrade serves as-is).
+/// The stamp law in `store/rebuild` owns the lifecycle.
 pub(crate) const TYPE_FLOOR_DERIVATION_VERSION: u64 = 1;
 
 const POINTER_PROBE_SQL: &str =
@@ -39,55 +20,20 @@ const POINTER_PROBE_SQL: &str =
 const POINTER_DELETE_SQL: &str =
     "DELETE FROM classification_current WHERE message_id = ?1 AND kind = 'type' AND source = 'rules'";
 
-/// The `x_auto_flags` bits that prove an autoreply: X-Autoreply (1)
-/// and X-Autorespond (2). X-Loop (4) is a mailing-list
-/// loop-prevention header (Majordomo/procmail), never an autoreply
-/// marker.
+/// X-Autoreply (1) and X-Autorespond (2) prove an autoreply; X-Loop (4) is mailing-list loop
+/// prevention, never an autoreply marker.
 const X_AUTO_AUTOREPLY_MASK: i64 = 1 | 2;
 
-/// The floor rules. Pure and exhaustive. First match wins in
-/// exactly this order (the order is the contract):
-///
-/// 1. `bounce` — machine-bounce localpart (`mailer-daemon`,
-///    `postmaster`) or a `multipart/report` content type
-/// 2. `verification-code` — subject pair: a STRONG code-
-///    announcement keyword AND a code token co-occur in the
-///    subject alone ([`otp_subject_pair`])
-/// 3. `calendar` — `text/calendar` content type
-/// 4. `mailing-list` — List-Id present
-/// 5. `newsletter` — List-Unsubscribe present, or a bulk/junk/list
-///    Precedence, and the subject carries no STRONG subject-scan
-///    phrase (a subject announcing a code is never a promo; the
-///    mail falls through to the body pair at rule 6)
-/// 6. `verification-code` — body pair: the keyword and token
-///    co-occur in the body alone ([`otp_body_pair`]). The
-///    soft/expiry shapes count only here, and the possessive weak
-///    leads must share a sentence with the token
-/// 7. `auto-reply` — Auto-Submitted present and not "no", or an
-///    X-Autoreply/X-Autorespond header, and no List-Id present
-///    (the List-Id gate is redundant behind rule 4 but kept as
-///    defense)
-///
-/// `None` is the residue: no deterministic signal. The model stage
-/// owns the verdict.
-///
-/// Why this order:
-/// A DSN quotes the original subject, so bounce outranks the
-/// subject pair.
-/// A subject that IS a code announcement is decisive even on
-/// auto-submitted or list-bearing mail, so the subject pair sits
-/// at 2. Only the strong announcement phrases carry it. Promo
-/// subjects bear soft code shapes ("Votre code SAVE20 expire
-/// bientôt") and pin shapes ("PIN your style — SAVE20") under
-/// their unsubscribe headers. The same phrase presence skips the
-/// newsletter rule, so an ESP 2FA mail under List-Unsubscribe
-/// falls through to the body pair instead of typing newsletter
-/// stickily.
-/// Promo bodies carry code-shaped text ("your code expires"
-/// beside SAVE20), so the body pair sits below the list rules.
-/// Corpus and ESP OTP mail carries Auto-Submitted, so the body
-/// pair sits above auto-reply.
-/// Auto-reply is the residual machine-header type, last.
+/// Floor rules, pure and exhaustive, first match wins — the order is the contract: 1 bounce
+/// (machine localpart or multipart/report), 2 verification-code subject pair (STRONG keyword +
+/// token in the subject alone), 3 calendar, 4 mailing-list (List-Id), 5 newsletter
+/// (List-Unsubscribe/bulk Precedence, no STRONG subject phrase), 6 verification-code body pair
+/// (soft/expiry shapes only here), 7 auto-reply (Auto-Submitted ≠ "no" / X-Auto*, no List-Id).
+/// None = residue for the model.
+/// Why the order: a DSN quotes the subject so bounce outranks it; a subject code announcement is
+/// decisive above list/auto headers; promo bodies carry code-shaped text so the body pair sits
+/// below the list rules; ESP OTP mail carries Auto-Submitted so the body pair sits above
+/// auto-reply.
 pub(crate) fn floor_type(
     sniff: Option<&SniffHeaders>,
     subject: Option<&str>,
@@ -154,10 +100,8 @@ pub(crate) fn floor_type(
     None
 }
 
-/// The strong code-announcement phrases of the body scan (rule 6):
-/// identity-shaped enough to fire without the weak leads' sentence
-/// rule. "pin" lives here — a body "Your PIN is 9931" is a code
-/// mail.
+/// The body scan's strong code-announcement phrases: identity-shaped enough to fire without the
+/// weak leads' sentence rule; "pin" lives here.
 const STRONG_KEYWORDS: [&str; 16] = [
     "verification code",
     "security code",
@@ -177,10 +121,8 @@ const STRONG_KEYWORDS: [&str; 16] = [
     "code de confirmation",
 ];
 
-/// The subject scan's strong set: the body set minus "pin". A
-/// promo subject ("PIN your style — SAVE20" under List-Unsubscribe)
-/// is exactly the mail the strong-only subject narrowing exists to
-/// keep out of rule 2.
+/// The subject scan's strong set: the body set minus "pin" — a promo subject ("PIN your style —
+/// SAVE20" under List-Unsubscribe) is exactly the mail the narrowing keeps out of rule 2.
 const STRONG_SUBJECT_KEYWORDS: [&str; 15] = [
     "verification code",
     "security code",
@@ -199,27 +141,20 @@ const STRONG_SUBJECT_KEYWORDS: [&str; 15] = [
     "code de confirmation",
 ];
 
-/// Soft expiry and request shapes: body-scan only, same-text
-/// locality. A subject bearing only these is the promo shape
-/// ("Votre code SAVE20 expire bientôt"), not a code announcement.
+/// Soft expiry and request shapes: body-scan only; a subject bearing only these is the promo
+/// shape, not a code announcement.
 const SOFT_BODY_KEYWORDS: [&str; 3] = ["code expires", "request this code", "code expire"];
 
-/// The possessive weak leads of French, German, and English code
-/// prose: ordinary text carries them freely ("votre code postal",
-/// "the code is simple"), so they demand sentence-level
-/// co-occurrence with the token.
+/// The possessive weak leads of French, German, and English code prose: ordinary text carries
+/// them freely, so they demand sentence-level co-occurrence with the token.
 const WEAK_KEYWORDS: [&str; 3] = ["votre code", "ihr code", "code is"];
 
-/// One text on its own carries both a code keyword and a code
-/// token. That is the shared shape of the two verification-code
-/// rules. A keyword in one text plus a token in the other is the
-/// household/promo shape ("The code is on the fridge" over a body
-/// with an unrelated number), not an OTP mail. One lowercased copy
-/// of the carrying text serves the keyword search (matched as a
-/// delimited phrase, never inside a longer word). The lowercase is
-/// full-Unicode so accented keywords ("VÉRIFICATION") fold too.
-/// The token scan is allocation-free and runs first. Hand-rolled,
-/// no regex.
+/// One text on its own carries both a code keyword and a code token — the shared shape of the
+/// two verification-code rules; a keyword in one text plus a token in the other is the
+/// household/promo shape, not an OTP mail.
+/// The keyword search runs over one full-Unicode-lowercase copy (accented keywords fold),
+/// matched as a delimited phrase, never inside a longer word; the allocation-free token scan
+/// runs first.
 fn keyword_token_pair(text: Option<&str>, keywords: &[&str]) -> bool {
     text.is_some_and(|t| {
         token_in_text(t) && {
@@ -231,16 +166,14 @@ fn keyword_token_pair(text: Option<&str>, keywords: &[&str]) -> bool {
     })
 }
 
-/// Rule 2's scan: a strong phrase and a token in the subject
-/// alone. Soft and weak shapes never carry it, and neither does
-/// "pin".
+/// Rule 2's scan: a strong phrase and a token in the subject alone — soft, weak, and "pin" never
+/// carry it.
 fn otp_subject_pair(subject: Option<&str>) -> bool {
     keyword_token_pair(subject, &STRONG_SUBJECT_KEYWORDS)
 }
 
-/// The subject names a code — a strong subject-scan phrase, token
-/// or not: never a promo, so rule 5's newsletter verdict steps
-/// aside and the body pair at rule 6 decides.
+/// The subject names a code — a strong subject-scan phrase, token or not: never a promo, so rule
+/// 5 steps aside and the body pair at rule 6 decides.
 fn carries_strong_subject_phrase(subject: Option<&str>) -> bool {
     subject.is_some_and(|s| {
         let lower = s.to_lowercase();
@@ -250,22 +183,19 @@ fn carries_strong_subject_phrase(subject: Option<&str>) -> bool {
     })
 }
 
-/// Rule 6's scan: any keyword and a token in the body alone — a
-/// strong phrase, a body-only soft shape, or a weak lead sharing
-/// a sentence with the token.
+/// Rule 6's scan: any keyword and a token in the body alone — a strong phrase, a body-only soft
+/// shape, or a weak lead sharing a sentence with the token.
 fn otp_body_pair(body: Option<&str>) -> bool {
     keyword_token_pair(body, &STRONG_KEYWORDS)
         || keyword_token_pair(body, &SOFT_BODY_KEYWORDS)
         || weak_pair_shares_sentence(body)
 }
 
-/// The weak leads fire only inside one matching unit with the
-/// token. The splitter breaks on `.?!;` and newlines and trims.
-/// A '.' between two digits is a decimal, never a sentence end.
-/// A sentence ending in ':' takes the following sentence into its
-/// unit. The French HTML-OTP shape "Votre code :\n582 914" fires.
-/// "votre code postal sera envoyé. Le dossier porte le numéro
-/// 4471." does not.
+/// The weak leads fire only inside one matching unit with the token; the splitter breaks on
+/// `.?!;` and newlines, a '.' between two digits is a decimal never a sentence end, and a
+/// colon-ended sentence takes the following one into its unit (the French HTML-OTP shape "Votre
+/// code :\n582 914" fires; "votre code postal sera envoyé. Le dossier porte le numéro 4471."
+/// does not).
 fn weak_pair_shares_sentence(body: Option<&str>) -> bool {
     body.is_some_and(|t| {
         weak_pair_sentences(t)
@@ -274,10 +204,8 @@ fn weak_pair_shares_sentence(body: Option<&str>) -> bool {
     })
 }
 
-/// The weak-pair matching units: raw sentence parts (decimal dots
-/// protected), trimmed, empties dropped, each colon-ended part
-/// joined with the part after it. The join chains. A label stack
-/// ("Label:\nSous-label:\n582 914") feeds one unit.
+/// Matching units: raw sentence parts (decimal dots protected), trimmed, each colon-ended part
+/// joined with the part after it — the join chains, so a label stack feeds one unit.
 fn weak_pair_sentences(text: &str) -> Vec<String> {
     let mut parts: Vec<&str> = Vec::new();
     let bytes = text.as_bytes();
@@ -311,10 +239,8 @@ fn weak_pair_sentences(text: &str) -> Vec<String> {
     sentences
 }
 
-/// The phrase appears with non-alphanumeric characters (or the
-/// string edge) at both ends. That is the same bounded-run rule the
-/// token scanner applies, so "hotpot" never carries "otp" and
-/// "encode is" never carries anything.
+/// The phrase must appear with non-alphanumeric characters (or the string edge) at both ends —
+/// the same bounded-run rule the token scanner applies, so "hotpot" never carries "otp".
 fn contains_delimited(lower: &str, keyword: &str) -> bool {
     let mut from = 0;
     while let Some(found) = lower[from..].find(keyword) {
@@ -336,10 +262,9 @@ fn contains_delimited(lower: &str, keyword: &str) -> bool {
     false
 }
 
-/// A code token exists in the text: a standalone run of 4-8 ASCII
-/// digits and uppercase letters with at least one digit (never
-/// inside a longer alphanumeric run), or the split shape (two
-/// three-digit runs joined by a single space or hyphen).
+/// A code token: a standalone 4-8 char run of digits and uppercase letters with at least one
+/// digit (never inside a longer run), or two three-digit runs joined by a single space or
+/// hyphen.
 fn token_in_text(text: &str) -> bool {
     let mut run_start = 0usize;
     let mut run_len = 0usize;
@@ -390,9 +315,8 @@ fn standalone_code(run: &str, len: usize) -> bool {
         && !bare_year(run, len)
 }
 
-/// A bare 4-digit run in 19xx/20xx is a year ("renewed for 2024"),
-/// not a code — the same year shape the occasion stem-stripper
-/// uses. Longer runs containing those digits still pass.
+/// A bare 4-digit 19xx/20xx run is a year, not a code — the same year shape the occasion
+/// stem-stripper uses; longer runs containing those digits still pass.
 fn bare_year(run: &str, len: usize) -> bool {
     len == 4
         && run.bytes().all(|b| b.is_ascii_digit())
@@ -403,9 +327,8 @@ fn three_ascii_digits(run: &str, len: usize) -> bool {
     len == 3 && run.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A Content-Type value names this MIME type: the value starts with
-/// it case-insensitively and ends there or continues with a
-/// parameter (`;` or whitespace). A longer subtype must not match.
+/// A Content-Type value names this MIME type when it starts with it case-insensitively and ends
+/// there or continues with a parameter; a longer subtype must not match.
 fn content_type_is(value: Option<&str>, mime_type: &str) -> bool {
     let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return false;
@@ -431,13 +354,9 @@ fn present(value: Option<&str>) -> bool {
     value.is_some_and(|v| !v.trim().is_empty())
 }
 
-/// Restamp every message's type floor in ONE transaction with
-/// prepared statements. A computed category lands through the
-/// precedence law (user pointers untouched, identical rules
-/// pointers not rewritten). A rules pointer whose rule stopped
-/// firing is deleted while its history rows stay. Returns the
-/// number of pointers written (inserts and updates, not deletes,
-/// not skips).
+/// Restamp every message's type floor in ONE transaction with prepared statements; computed
+/// categories land through the precedence law, and a rules pointer whose rule stopped firing is
+/// deleted while its history rows stay. Returns the number of pointers written.
 pub(crate) fn sweep_typefloor(conn: &Connection) -> rusqlite::Result<u64> {
     let now = now_unix_ms();
     let tx = conn.unchecked_transaction()?;
@@ -510,13 +429,9 @@ pub(crate) fn sweep_typefloor(conn: &Connection) -> rusqlite::Result<u64> {
     Ok(written)
 }
 
-/// Stamp one message's floor category atomically. Both ingestion
-/// origins call this beside their sniff capture inside their own
-/// transaction (a `&Transaction` coerces to the `&Connection` taken
-/// here and the statements join it). An autocommit caller gets a
-/// dedicated wrap so the probe and the ledger write can never split
-/// across a crash. Same precedence law as the sweep. Returns true
-/// when the pointer was written.
+/// Stamp one message's floor category atomically beside its sniff capture; a `&Transaction`
+/// coerces to the `&Connection` taken here and the statements join it, and an autocommit caller
+/// gets a dedicated wrap so the probe and the ledger write can never split across a crash.
 pub(crate) fn stamp_type_floor(
     conn: &Connection,
     message_id: i64,
@@ -561,19 +476,15 @@ fn stamp_type_floor_inner(
     Ok(true)
 }
 
-/// Delete a message's rules-source type pointer when no floor rule
-/// fires — the ingestion hooks' counterpart of the sweep's heal
-/// branch, so a stale rules verdict cannot outlive the pass that
-/// just re-derived the message. History stays append-only; user and
-/// model pointers are untouched.
+/// Delete a message's rules-source type pointer when no floor rule fires — the ingestion
+/// counterpart of the sweep's heal branch, so a stale rules verdict cannot outlive the pass that
+/// re-derived the message. User and model pointers untouched.
 pub(crate) fn clear_type_floor(conn: &Connection, message_id: i64) -> rusqlite::Result<usize> {
     conn.execute(POINTER_DELETE_SQL, params![message_id])
 }
 
-/// The precedence law for a rules write against the pointer the
-/// message holds: user never moves, an identical rules verdict is
-/// already current, everything else (model pointers, stale rules
-/// pointers, no pointer) takes the write.
+/// Precedence law for a rules write: user never moves, an identical rules verdict is already
+/// current, everything else takes the write.
 fn stampable(pointer: &Option<(String, String)>, category: &str) -> bool {
     match pointer {
         Some((existing, source)) => {
@@ -668,9 +579,7 @@ mod tests {
 
     #[test]
     fn floor_precedence_first_match_wins() {
-        // A DSN from mailer-daemon quoting an OTP subject: bounce
-        // wins at 1 — the delivery report is about the code mail,
-        // not the code mail itself.
+        // A DSN quoting an OTP subject: bounce wins at 1.
         let dsn = sniff_with(|s| {
             s.return_path_local = Some("mailer-daemon".into());
             s.list_id = Some("<list.example.test>".into());
@@ -684,9 +593,7 @@ mod tests {
             Some("bounce")
         );
 
-        // A List-Id loses to a subject code pair: position 2 wins
-        // over 4 — a subject that IS a code announcement is
-        // decisive even on list-bearing mail.
+        // A List-Id loses to a subject code pair: position 2 wins over 4.
         let list_code = sniff_with(|s| s.list_id = Some("<list.example.test>".into()));
         assert_eq!(
             floor_type(
@@ -697,10 +604,8 @@ mod tests {
             Some("verification-code")
         );
 
-        // A List-Id beats the auto-reply signals: list software
-        // sets Auto-Submitted on every post — the mailing-list rule
-        // at 4 is the truth for list mail (and rule 7's List-Id
-        // gate would catch it anyway).
+        // A List-Id beats the auto-reply signals: list software sets Auto-Submitted on every
+        // post — rule 4 is the truth for list mail.
         let auto_list = sniff_with(|s| {
             s.auto_submitted = Some("auto-generated".into());
             s.list_id = Some("<list.example.test>".into());
@@ -730,9 +635,8 @@ mod tests {
             Some("auto-reply")
         );
 
-        // The ESP 2FA shape: a List-Unsubscribe header on
-        // transactional mail loses to a subject code pair —
-        // position 2 beats 5.
+        // The ESP 2FA shape: List-Unsubscribe on transactional mail loses to a subject code pair
+        // — 2 beats 5.
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
         assert_eq!(
             floor_type(
@@ -743,9 +647,8 @@ mod tests {
             Some("verification-code")
         );
 
-        // The promo shape: code-shaped body text ("code expires" +
-        // SAVE20) under bulk headers stays a newsletter. Position
-        // 5 beats a body-only pair at 6.
+        // The promo shape: code-shaped body text under bulk headers stays a newsletter — 5 beats
+        // a body-only pair at 6.
         let promo = sniff_with(|s| {
             s.list_unsubscribe = Some("<https://u.example.test>".into());
             s.precedence = Some("bulk".into());
@@ -759,9 +662,8 @@ mod tests {
             Some("newsletter")
         );
 
-        // Auto-Submitted with no list headers and only a body pair —
-        // position 6 beats 7, so OTP mail still types
-        // verification-code.
+        // Auto-Submitted with no list headers and only a body pair: 6 beats 7, so OTP mail still
+        // types verification-code.
         let auto_body = sniff_with(|s| s.auto_submitted = Some("auto-generated".into()));
         assert_eq!(
             floor_type(
@@ -780,9 +682,8 @@ mod tests {
             Some("auto-reply")
         );
 
-        // Cross-text split fires nothing: the keyword lives in the
-        // subject, the number in the body, and no header rule
-        // applies.
+        // Cross-text split fires nothing: keyword in the subject, number in the body, no header
+        // rule applies.
         assert_eq!(
             floor_type(
                 None,
@@ -850,8 +751,7 @@ mod tests {
         assert!(!otp_detected(Some("review your code, ticket 4182"), None));
     }
 
-    /// The owner's French-heavy mailbox: accented keywords fire in
-    /// their lowercase and uppercase real-world forms, and the German
+    /// Accented keywords fire in their real-world lowercase and uppercase forms, and the German
     /// compounds fire too.
     #[test]
     fn otp_french_german_keywords_fire() {
@@ -870,9 +770,8 @@ mod tests {
         ));
     }
 
-    /// The possessive French and German code leads and bare "pin" —
-    /// delimited, so "pinning" and "opinion" carry no keyword. The
-    /// weak leads and "pin" live in the body scan only.
+    /// The possessive leads and bare "pin" are delimited — "pinning" and "opinion" carry no
+    /// keyword.
     #[test]
     fn otp_votre_ihr_pin_fire_bounded() {
         assert!(otp_detected(None, Some("Votre code : 582 914")));
@@ -889,9 +788,7 @@ mod tests {
         assert!(!otp_detected(Some("opinion poll 4471"), None));
     }
 
-    /// The weak possessive leads demand sentence-level
-    /// co-occurrence with the token: the splitter breaks on `.?!;`
-    /// and newlines and trims.
+    /// The weak possessive leads demand sentence-level co-occurrence with the token.
     #[test]
     fn otp_weak_leads_need_same_sentence() {
         assert!(!otp_detected(
@@ -916,10 +813,8 @@ mod tests {
         assert!(!otp_detected(None, Some("Votre code\n582 914")));
     }
 
-    /// The weak-pair splitter's edges: a colon-ended label joins
-    /// the sentence after it (the French HTML-OTP shape puts the
-    /// code on its own line), a decimal's dot is not a sentence
-    /// end, and the other breaks still split.
+    /// Splitter edges: a colon-ended label joins the sentence after it, and a decimal's dot is
+    /// not a sentence end.
     #[test]
     fn otp_weak_pair_splitter_edges() {
         assert!(otp_detected(None, Some("Votre code :\n582 914")));
@@ -937,9 +832,8 @@ mod tests {
         ));
     }
 
-    /// The subject strong set is the body strong set minus exactly
-    /// "pin" — a keyword added to the body set must not silently
-    /// drift the subject set.
+    /// The subject strong set is the body strong set minus exactly "pin" — adding a keyword to
+    /// the body set must not drift the subject set.
     #[test]
     fn strong_subject_set_is_the_body_set_minus_pin() {
         let body_only: Vec<&str> = STRONG_KEYWORDS
@@ -951,10 +845,7 @@ mod tests {
         assert!(STRONG_SUBJECT_KEYWORDS.len() == STRONG_KEYWORDS.len() - 1);
     }
 
-    /// "pin" is body-scan only: a promo subject ("PIN your style —
-    /// SAVE20" under List-Unsubscribe) types newsletter instead of
-    /// verification-code. The exact class the strong-only subject
-    /// narrowing excludes.
+    /// "pin" is body-scan only: a promo subject types newsletter instead of verification-code.
     #[test]
     fn pin_leaves_the_subject_scan() {
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
@@ -969,11 +860,9 @@ mod tests {
         );
     }
 
-    /// The newsletter rule skips code-announcement subjects: an ESP
-    /// 2FA mail under List-Unsubscribe whose subject carries a
-    /// strong phrase (token in the body) falls through rule 5 to
-    /// the body pair at rule 6 instead of typing newsletter
-    /// stickily; a plain promo keeps its newsletter verdict.
+    /// The newsletter rule skips code-announcement subjects: an ESP 2FA mail under
+    /// List-Unsubscribe with a strong subject phrase falls through rule 5 to the body pair; a
+    /// plain promo keeps its newsletter verdict.
     #[test]
     fn newsletter_rule_skips_code_announcement_subjects() {
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
@@ -995,10 +884,8 @@ mod tests {
         );
     }
 
-    /// The subject scan takes only the strong announcement phrases:
-    /// a soft-only promo subject falls through to the list rules
-    /// even when the body carries a pair, and a strong subject
-    /// still outranks an unsubscribe header (the ESP 2FA shape).
+    /// The subject scan takes only the strong announcement phrases: a soft-only promo subject
+    /// falls through to the list rules even when the body carries a pair.
     #[test]
     fn subject_scan_is_strong_only() {
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
@@ -1147,10 +1034,9 @@ mod tests {
             .unwrap()
     }
 
-    /// The full sweep law: stamps what the rules prove, leaves user
-    /// pointers untouched, displaces model pointers, deletes a rules
-    /// pointer whose rule stopped firing (history stays), and is a
-    /// no-op the second time through.
+    /// The sweep law end to end: stamps what the rules prove, user pointers untouched, model
+    /// pointers displaced, stopped rules pointers deleted (history stays), no-op the second time
+    /// through.
     #[test]
     fn sweep_stamps_skips_displaces_and_heals() {
         let (conn, dir) = open_store("sweep");
@@ -1250,10 +1136,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The stamp law through the open-time funnel: missing on a
-    /// data-bearing store at version 1 seeds and sweeps, "0" wipes
-    /// the rules pointers and re-sweeps, a newer stamp keeps and
-    /// sweeps nothing.
+    /// The stamp law through the open-time funnel: missing on a data-bearing store at version 1
+    /// seeds and sweeps, "0" wipes and re-sweeps, a newer stamp keeps.
     #[test]
     fn typefloor_stamp_reconcile_seeds_wipes_and_keeps() {
         let (conn, dir) = open_store("typefloor-stamp");

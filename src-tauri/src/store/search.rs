@@ -1,7 +1,6 @@
-//! bm25-ranked FTS search over the stored messages. The same
-//! message can sit in several mailboxes, so hits are deduped by
-//! message id keeping the best (lowest) rank. Ids serialize as JSON
-//! strings — message ids are 63-bit and lose precision as JS numbers.
+//! bm25-ranked FTS search: the same message can sit in several mailboxes, so hits are deduped by
+//! message id keeping the best rank; ids serialize as JSON strings — 63-bit ids lose precision
+//! as JS numbers.
 
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
@@ -16,30 +15,22 @@ pub struct SearchHit {
     pub summary: Option<String>,
     pub recipients: Option<String>,
     pub date_received: Option<i64>,
-    /// True when the message lives in a sent mailbox — sent-ness comes
-    /// from the folder, not from matching a configured From address
-    /// (accounts with aliases send from several).
+    /// Sent-ness comes from the folder, not from matching a configured From address.
     pub sent: bool,
     pub rank: f64,
     pub snippet: String,
     /// Head of the cleaned body — the only body text non-MATCH paths
     /// (recency/filters) can carry, since FTS snippets need a match.
     pub body_excerpt: Option<String>,
-    /// The sender's display name as the store recorded it (the address
-    /// book comment). Precedence for what to SHOW is the ask layer's:
-    /// directory facts first, this column second, the bare address
-    /// last.
+    /// The sender's display name as the store recorded it; precedence for what to SHOW is the
+    /// ask layer's: directory facts first, this column second, the bare address last.
     pub sender_display: Option<String>,
 }
 
-/// Shared core of both FTS consumers (store search, ask executor):
-/// the hit columns, the join to messages, and the MATCH term. Column
-/// weights live in the table's persistent rank config (subject 10,
-/// sender/sender_name/recipients 6, summary 3, body 1), so the rank
-/// value is the `messages_fts.rank` hidden column. snippet(-1)
-/// auto-selects the best-matching column. Both stay table-qualified
-/// because callers append filters, ordering, and LIMIT around the
-/// join.
+/// Shared core of both FTS consumers: the hit columns, the join to messages, and the MATCH term.
+/// Column weights live in the table's persistent rank config, so the rank value is the
+/// `messages_fts.rank` hidden column; snippet(-1) auto-selects the best column. Both stay
+/// table-qualified because callers append filters, ordering, and LIMIT around the join.
 pub(crate) const FTS_MATCH_SQL: &str =
     "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
                 m.recipients, m.date_received,
@@ -80,9 +71,8 @@ fn query_hits(conn: &Connection, query: &str) -> Result<Vec<SearchHit>, rusqlite
     rows.collect()
 }
 
-/// Maps the shared FTS column list onto a hit. The ask executor's
-/// recency path selects a literal NULL snippet and 0.0 rank, so one
-/// mapper serves both paths.
+/// The ask executor's recency path selects a literal NULL snippet and 0.0 rank, so one mapper
+/// serves both paths.
 pub(crate) fn map_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
     Ok(SearchHit {
         mail_rowid: row.get::<_, i64>(0)?.to_string(),
@@ -100,9 +90,8 @@ pub(crate) fn map_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
     })
 }
 
-/// Rebuild a MATCH expression that cannot fail to parse: every
-/// whitespace-separated term becomes a quoted phrase with internal
-/// double quotes doubled.
+/// Every whitespace-separated term becomes a quoted phrase with internal double quotes doubled —
+/// the MATCH expression cannot fail to parse.
 pub(crate) fn fts_safe_query(raw: &str) -> String {
     raw.split_whitespace()
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))

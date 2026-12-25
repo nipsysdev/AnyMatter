@@ -1,23 +1,10 @@
-//! mbox import provider: an mboxrd file becomes store rows the
-//! import writes directly. Downstream (extraction, ask) cannot tell
-//! the imported rows apart. Threading is computed in-app at import
-//! time and spans imports. A batch mid matching a message already in
-//! the store (origin='import' only) joins that message's
-//! conversation. A batch citing several conversations merges the
-//! referenced ones. Bodies are cleaned once, up front. Imported rows
-//! are never left `pending`.
-//!
-//! Id allocation stays disjoint by construction. Import mail_rowids
-//! and message_ids are strictly negative and continue downward.
-//! The store's watermark and range sweeps operate on positive ranges
-//! only, so negative import rows can never collide with or be swept
-//! by them. Conversation ids live in a reserved high band.
-//! Downstream code treats any id <= 0 as "unthreaded". Band ids stay
-//! positive and above every conversation id the store holds
-//! otherwise.
-//!
-//! PRIVACY: log lines carry counts and fixed codes only, never
-//! message-derived text or file names.
+//! mbox import: mboxrd file → store rows, indistinguishable downstream. Threading computed
+//! in-app at import time; a batch mid matching an existing import message joins its
+//! conversation; several cited conversations merge.
+//! Import mail_rowids/message_ids are strictly negative (never collide with or swept by
+//! positive-range sweeps); conversation ids live in a reserved high band; ids ≤ 0 mean
+//! unthreaded.
+//! PRIVACY: counts and fixed codes only.
 
 mod mboxrd;
 mod parse;
@@ -75,12 +62,8 @@ impl fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
-/// Which mailbox role an import declares for its mailboxes row:
-/// archive mail (the default) or mail the account owner sent.
-/// The kind is declared by the caller, never sniffed from the file
-/// name. `sent` activates the store's sent-mail consumers:
-/// own-address derivation, greeting partners, reply evidence, rollup
-/// exclusion.
+/// The mailbox role an import declares: archive (default) or sent. Declared by the caller, never
+/// sniffed from the file name; `sent` activates the store's sent-mail consumers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MailboxKind {
     #[default]
@@ -114,15 +97,11 @@ pub fn import_mbox(
     import_mbox_with_progress(store, mbox_path, kind, &mut |_, _| {}, &mut || true)
 }
 
-/// `import_mbox` with per-message progress: the callback receives
-/// (done, total). `total` is the message count from the mboxrd split,
-/// one linear scan over the bytes already in memory, no extra pass.
-/// `done` advances inside the single write transaction. A callback
-/// must not touch the store. `source_still_current` is re-checked
-/// immediately before and immediately after the write transaction.
-/// An out-of-band wipe that landed while the bytes were parsed must
-/// not commit into the post-wipe store. The import answers
-/// `Superseded` instead of success.
+/// `import_mbox` with per-message progress; `done` advances inside the single write transaction
+/// and a callback must not touch the store.
+/// `source_still_current` is re-checked immediately before and after the write transaction — an
+/// out-of-band wipe that landed while the bytes were parsed must not commit into the post-wipe
+/// store; the import answers `Superseded`.
 pub fn import_mbox_with_progress(
     store: &Store,
     mbox_path: &Path,
@@ -246,9 +225,8 @@ fn import_mbox_bytes_with_progress(
     Ok(report)
 }
 
-/// Collapse a rusqlite failure to the fixed Store error, logging the
-/// SQLite code only — error text can embed SQL and message-derived
-/// values (PII bar).
+/// Collapse a rusqlite failure to the fixed Store error, logging the SQLite code only — error
+/// text can embed SQL and message-derived values.
 fn store_err(e: rusqlite::Error) -> ImportError {
     let code = match e.sqlite_error_code() {
         Some(code) => format!("{code:?}"),
@@ -272,17 +250,12 @@ impl ImportIds {
         let next_id = |sql: &str| -> Result<i64, ImportError> {
             tx.query_row(sql, [], |r| r.get(0)).map_err(store_err)
         };
-        // SAFETY: import mail_rowids/message_ids are strictly negative,
-        // continuing downward — the store's watermark and range sweeps
-        // operate on positive ranges, so these allocations can never
-        // collide with or be swept by them. Conversation ids
-        // are the opposite case: consumers treat id <= 0 as "unthreaded",
-        // so imports allocate from a reserved high band, ascending from
-        // IMPORT_CONVERSATION_BAND_BASE — ids above every other
-        // conversation id the store can hold, and every band member
-        // satisfies `>= base` by construction. Direction: mailbox,
-        // mail_rowid and message_ids DESCEND from the new minimum;
-        // conversation ids ASCEND from the band max.
+        // SAFETY: import mail_rowids/message_ids are strictly negative and descend — the store's
+        // watermark and range sweeps operate on positive ranges, so these allocations can never
+        // collide with or be swept by them.
+        // Conversation ids are the opposite case: consumers treat id <= 0 as "unthreaded", so
+        // imports allocate ascending from IMPORT_CONVERSATION_BAND_BASE, above every other
+        // conversation id the store can hold.
         let mailbox_rowid = next_id(
             "SELECT COALESCE(MIN(CASE WHEN mail_rowid < 0 THEN mail_rowid END), 0) - 1 FROM mailboxes",
         )?;
@@ -305,26 +278,19 @@ impl ImportIds {
     }
 }
 
-/// The store side of cross-import joining: every batch mid mapped to
-/// the conversation its stored message lives in (already pointing at
-/// a legacy split's survivor), plus the merge pairs that fold those
-/// splits away.
+/// Every batch mid mapped to the conversation its stored message lives in, plus the merge pairs
+/// folding legacy splits away.
 struct ExistingConversations {
     by_mid: HashMap<String, i64>,
     split_merges: Vec<(i64, i64)>,
 }
 
-/// Map every batch mid that already exists in the store to the
-/// conversation its message lives in. Surface legacy splits (the
-/// same mid filed under two conversations) as (absorbed, survivor)
-/// merge pairs. The map points every mid at its split's surviving
-/// (minimum) conversation. The batch joins the conversation that
-/// outlives the merge. Import-origin rows only, and only
-/// conversations inside the reserved band. Legacy conversations are
-/// never joined or merged. One scan of the import-origin rows
-/// beats per-mid lookups; no index serves rfc_message_id. Stored ids
-/// are normalized with the same `normalize_mid` the batch keys use.
-/// A stored angle-bracketed or padded form still joins.
+/// Map every batch mid already in the store to its conversation; surface legacy splits as
+/// (absorbed, survivor) merge pairs pointing every mid at its split's surviving conversation.
+/// Import-origin rows only, only conversations inside the reserved band; legacy conversations
+/// are never joined or merged.
+/// One scan beats per-mid lookups (no index serves rfc_message_id); stored ids are normalized
+/// with the same `normalize_mid`, so an angle-bracketed or padded form still joins.
 fn existing_import_conversations(
     tx: &Transaction,
     mids: &[String],
@@ -399,9 +365,7 @@ fn existing_import_conversations(
     Ok(existing)
 }
 
-/// Union-find root over legacy-split conversations, path-compressed;
-/// unions always point at the smaller id, so the class root doubles
-/// as the merge survivor.
+/// Unions always point at the smaller id, so the class root doubles as the merge survivor.
 fn split_root(parent: &mut HashMap<i64, i64>, id: i64) -> i64 {
     let mut root = id;
     while parent[&root] != root {
@@ -416,10 +380,8 @@ fn split_root(parent: &mut HashMap<i64, i64>, id: i64) -> i64 {
     root
 }
 
-/// Re-point every member of an absorbed conversation at its survivor
-/// (messages and conversation_members), then drop the absorbed
-/// conversation row. The batch's fresh band allocation sits above
-/// every existing id, so survivors stay stable while merging.
+/// Re-point every member of an absorbed conversation at its survivor, then drop the absorbed
+/// row; the batch's fresh band allocation sits above every existing id.
 fn merge_conversations(tx: &Transaction, merges: &[(i64, i64)]) -> Result<(), ImportError> {
     for (absorbed, survivor) in merges {
         tx.execute(
@@ -441,9 +403,7 @@ fn merge_conversations(tx: &Transaction, merges: &[(i64, i64)]) -> Result<(), Im
     Ok(())
 }
 
-/// Recompute message_count and last_date_sent from the member table
-/// for every conversation that gained members this import (joined
-/// conversations and merge survivors).
+/// Recompute rollups for every conversation that gained members this import.
 fn roll_up_touched_conversations(tx: &Transaction, touched: &[i64]) -> Result<(), ImportError> {
     let mut rollup = tx
         .prepare(
@@ -461,9 +421,7 @@ fn roll_up_touched_conversations(tx: &Transaction, touched: &[i64]) -> Result<()
     Ok(())
 }
 
-/// Everything one import write needs about the parsed mailbox plus
-/// its progress callback, grouped so the writer takes the connection
-/// and one data argument.
+/// Grouped so the writer takes the connection and one data argument.
 struct ImportBatch<'a> {
     stem: &'a str,
     kind: MailboxKind,
@@ -490,9 +448,8 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
     let now = now_unix_ms();
     let existing = existing_import_conversations(&tx, &mentioned_mids(messages))?;
     let mut plan = plan_threads(messages, threads, &existing.by_mid);
-    // Split pairs re-point first: a split's survivor can itself be
-    // absorbed by a plan merge, never the reverse, so the chain of
-    // re-pointing must flow forward through the survivor.
+    // Split pairs re-point first: a split's survivor can itself be absorbed by a plan merge,
+    // never the reverse.
     let mut merges = existing.split_merges;
     merges.append(&mut plan.merges);
     plan.merges = merges;
@@ -603,11 +560,8 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
             if !row.sniff.is_absent() {
                 row.sniff.write_once(&tx, message_id).map_err(store_err)?;
             }
-            // The type floor rides the same import transaction — the
-            // OTP rule needs no headers, so it runs even when the
-            // sniff capture stayed unwritten. No rule firing means
-            // no rules pointer: a stale one on the allocated id is
-            // deleted here.
+            // The type floor rides the same import transaction — the OTP rule needs no headers;
+            // no rule firing means a stale rules pointer on the allocated id is deleted here.
             let sniff = if row.sniff.is_absent() {
                 None
             } else {
@@ -669,9 +623,8 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
     })
 }
 
-/// Mailbox stem → URL-safe, stable identifier segment: keep ASCII
-/// alphanumerics and `_`; collapse every other character run to a
-/// single `-`; fall back to `mbox` when nothing survives.
+/// Mailbox stem → URL-safe segment: keep ASCII alphanumerics and `_`, collapse other runs to one
+/// `-`, fall back to `mbox`.
 fn sanitize_stem(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut last_dash = false;
@@ -692,10 +645,8 @@ fn sanitize_stem(name: &str) -> String {
     }
 }
 
-/// Canonical small mbox builders for tests across the crate.
-/// The integration test in tests/cli_mcp.rs keeps its own copy.
-/// External integration tests cannot see cfg(test) items. Drift
-/// there must mirror these bytes deliberately.
+/// Canonical small mbox builders for tests across the crate; the integration test keeps its own
+/// copy — drift there must mirror these bytes deliberately.
 #[cfg(test)]
 pub(crate) mod testdata {
     /// Root+reply thread plus one unthreaded newsletter; the root
@@ -1002,9 +953,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A message whose delivery line carries a sender but whose
-    /// headers have no From: records the envelope address as sender —
-    /// bare, with no display name.
+    /// A delivery-line sender with no From: header records the envelope address as sender, bare.
     #[test]
     fn headerless_message_takes_the_envelope_sender() {
         let (store, dir) = store_with("envelope-sender");
@@ -1195,10 +1144,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Re-importing the same content under a new stem: the duplicate
-    /// mids join the first import's conversations (the same mail is
-    /// the same thread), so only the mid-less newsletter group stays
-    /// fresh — the report counts conversations CREATED, not joined.
+    /// Re-importing the same content under a new stem joins the first import's conversations;
+    /// the report counts conversations CREATED, not joined.
     #[test]
     fn second_import_joins_first_imports_conversations() {
         let (store, dir) = store_with("twice-join");
@@ -1235,9 +1182,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The two-phase corpus shape: a sent mailbox imported after the
-    /// archive joins replies to their corpus-side parents instead of
-    /// landing as singleton conversations.
+    /// A sent mailbox imported after the archive joins replies to their corpus-side parents.
     #[test]
     fn cross_import_reply_joins_existing_conversation() {
         let (store, dir) = store_with("cross-join");
@@ -1301,10 +1246,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A batch message referencing messages from TWO existing
-    /// conversations merges them into one: all members re-point to
-    /// the smaller conversation id, the absorbed row disappears, and
-    /// the survivor's rollup reflects the union.
+    /// A batch citing two existing conversations merges them; all members re-point to the
+    /// smaller id.
     #[test]
     fn cross_import_batch_merges_two_existing_conversations() {
         let (store, dir) = store_with("cross-merge");
@@ -1402,9 +1345,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Two batch groups that share no mid within the file still land
-    /// together when both reference mids of the SAME existing
-    /// conversation — the union is transitive through the store.
+    /// The union is transitive through the store.
     #[test]
     fn cross_import_groups_union_through_shared_conversation() {
         let (store, dir) = store_with("cross-transitive");
@@ -1466,14 +1407,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A legacy store can hold the same mid filed under two
-    /// conversations (imports written before mid-based joining could
-    /// produce that split; current imports cannot, so the split is
-    /// planted directly). The next import that cites the duplicated
-    /// mid must converge the store loudly: the two conversations
-    /// merge into the smaller id, every member re-points there, and
-    /// the citing message lands in the survivor — never a silent
-    /// last-wins pick of one side.
+    /// A legacy split (the same mid under two conversations) is planted directly; the next
+    /// import citing it must converge the store loudly — the conversations merge into the
+    /// smaller id and the citing message lands in the survivor, never a silent last-wins pick.
     #[test]
     fn duplicate_mid_across_conversations_merges_on_next_import() {
         let (store, dir) = store_with("legacy-split");
@@ -1570,12 +1506,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The stored side of the join is normalized with the same
-    /// `normalize_mid` the batch keys use, so a legacy row whose
-    /// rfc_message_id carries an angle-bracketed, whitespace-padded
-    /// form still joins a citing import. Normal imports store bare
-    /// mids, so the padded form is planted with the planted-UPDATE
-    /// pattern.
+    /// The stored side is normalized with the same `normalize_mid`, so a padded legacy row still
+    /// joins; normal imports store bare mids, so the padded form is planted with the
+    /// planted-UPDATE pattern.
     #[test]
     fn stored_padded_or_bracketed_mid_still_joins() {
         let (store, dir) = store_with("stored-mid-normalization");
@@ -1641,10 +1574,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A sent-kind import declares `kind='sent'` on its mailbox row.
-    /// Nothing else changes: same url contract, same origin, same id
-    /// allocation. The two-file corpus layout (corpus.mbox +
-    /// sent.mbox) imports both as distinct stems.
+    /// A sent-kind import declares `kind='sent'`; nothing else changes.
     #[test]
     fn sent_kind_lands_in_a_sent_mailbox() {
         let (store, dir) = store_with("sent-kind");
@@ -1806,10 +1736,8 @@ mod tests {
                 "the source check runs before AND after the write transaction"
             );
         }
-        // First check passed, so the write committed. The caller (the
-        // command) sees Superseded and rolls its registry row back.
-        // A following wipe removes the messages with the store
-        // itself.
+        // First check passed, so the write committed; the caller sees Superseded and rolls its
+        // registry row back.
         let messages: i64 = store
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM messages", [], |message_row| {
@@ -1929,10 +1857,7 @@ mod tests {
         assert_eq!(sanitize_stem("Bä old"), "B-old");
     }
 
-    /// The sniff capture rides the import: List-Unsubscribe /
-    /// Auto-Submitted / Precedence headers land as one populated
-    /// message_sniff_headers row per imported message, keyed on the
-    /// import's negative message_id.
+    /// The sniff capture rides the import: one populated message_sniff_headers row per message.
     #[test]
     fn import_captures_sniff_headers() {
         let (store, dir) = store_with("sniff");
@@ -2005,10 +1930,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The type floor rides the import transaction: a planted
-    /// mailing-list message and a planted OTP message land rules
-    /// pointers keyed on the import's negative message_id — the OTP
-    /// verdict comes from subject and body alone, no list headers.
+    /// The type floor rides the import transaction; the OTP verdict comes from subject and body
+    /// alone.
     #[test]
     fn import_stamps_type_floor() {
         let (store, dir) = store_with("typefloor");
@@ -2069,10 +1992,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The import hook's None branch heals: import ids are always
-    /// freshly allocated downward, so the stale-pointer case is a
-    /// rules pointer stranded on an id this import goes on to
-    /// allocate — no rule firing means the pointer must not survive.
+    /// Import ids are always freshly allocated downward, so a stale rules pointer stranded on an
+    /// id this import allocates must not survive.
     #[test]
     fn import_clears_stale_rules_pointer_when_no_rule_fires() {
         let (store, dir) = store_with("typefloor-clear");
