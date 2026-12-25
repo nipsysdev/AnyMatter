@@ -29,10 +29,10 @@ use rusqlite_migration::{Migrations, M};
 /// (external-content FTS5, follows messages via triggers);
 /// `sync_state` (job cursors: messages_max_rowid, reconcile_cursor,
 /// body_cursor). Derivation wipes are origin-scoped.
-/// Apple-mirrored rows are deleted and re-mirrored. Imported rows
-/// (mailboxes with origin='import' and conversations at or above
-/// `IMPORT_CONVERSATION_BAND_BASE`) have no source to re-derive from
-/// and survive. `contacts` and `sync_state` wipe fully.
+/// Imported rows (mailboxes with origin='import' and conversations at
+/// or above `IMPORT_CONVERSATION_BAND_BASE`) have no source to
+/// re-derive from and survive. `contacts` and `sync_state` wipe
+/// fully.
 ///
 /// AUTHORED (survives every wipe. Only store_reset deletes):
 /// `classifications` rows with source='user' and their
@@ -102,9 +102,9 @@ use rusqlite_migration::{Migrations, M};
 /// row by the tag's current name (the user outranks a past
 /// unassign).
 /// Bottom of the reserved conversation-id band for mbox imports:
-/// import conversations allocate ascending from here and stay far
-/// above Apple's sequentially-assigned ids, so origin-scoped wipes
-/// target everything below the band. Single home: import and
+/// import conversations allocate ascending from here, in a band no
+/// other writer touches, so origin-scoped wipes target everything
+/// below the band. Single home: import and
 /// rebuild both reference it.
 pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 

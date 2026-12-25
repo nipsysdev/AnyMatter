@@ -2,8 +2,9 @@
 //! Replacing it goes through the full store reset.
 //! The registry lives in the store database.
 //! A reset clears it with everything else.
-//! Legacy `apple` rows stay recognized. Mirrored data stays readable.
-//! No Apple Mail source can be created.
+//! A store whose source row carries an unrecognized kind reads as no
+//! active source — the first-run dialog blocks, same as a fresh
+//! install.
 //!
 //! PRIVACY: the progress event carries phases, counts, and static
 //! error strings only.

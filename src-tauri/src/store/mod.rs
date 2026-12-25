@@ -258,9 +258,10 @@ pub(crate) fn reset_allowed_from(label: &str) -> bool {
     matches!(label, "main" | "settings")
 }
 
-/// The "reset AnyMatter data" escape hatch: mirror and ledger are
-/// wiped and the jobs registry returns to Idle; a later ingest start
-/// re-syncs. Allowed from the trusted window surfaces only.
+/// The "reset AnyMatter data" escape hatch: the archive and the
+/// ledger are wiped and the jobs registry returns to Idle. Refilling
+/// the archive is a new import. Allowed from the trusted window
+/// surfaces only.
 #[tauri::command]
 pub async fn store_reset(
     app: tauri::AppHandle,

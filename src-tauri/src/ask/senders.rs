@@ -256,7 +256,7 @@ pub(crate) mod rollup {
     /// window, newest-first. Uncapped on purpose: the sender list's
     /// contract is completeness, every distinct human sender gets a
     /// row, bounded only by the caller's window. An undated row
-    /// (import-only shape; Apple always writes dates) reads as epoch
+    /// (an import may carry no date) reads as epoch
     /// 0 and lands outside any real window instead of failing the
     /// rollup.
     fn fetch_window_messages(

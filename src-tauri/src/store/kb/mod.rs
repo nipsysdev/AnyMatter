@@ -48,8 +48,8 @@
 //! empty until then.
 //!
 //! PROVENANCE LAW: an alias row points at the message or fact it
-//! came from. Apple-mirrored messages carry no RFC message id, so
-//! their alias rows land with `source_rfc_message_id` NULL and
+//! came from. A message without an RFC message id lands its alias
+//! rows with `source_rfc_message_id` NULL and
 //! provenance is date+address-derived (`created_at_unix_ms` from the
 //! source message's date); imported messages always carry the rfc
 //! id. Name aliases always carry `source_fact_id`; the one exception

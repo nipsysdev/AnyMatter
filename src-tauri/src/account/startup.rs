@@ -52,14 +52,6 @@ mod tests {
                 spawn_kb_loops: true,
             }
         );
-        // A legacy apple row keeps its mirrored data readable: the
-        // sweeps run over it too, though nothing re-mirrors.
-        assert_eq!(
-            startup_plan(Some(SourceKind::Apple)),
-            StartupPlan {
-                spawn_kb_loops: true,
-            }
-        );
     }
 
     #[test]
