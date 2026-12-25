@@ -1,7 +1,6 @@
-//! The direct-answer prompt: honest self-description for questions no
-//! mail tool answers (chit-chat, capabilities) — the ONE remaining
-//! model-prose path in ask. Search and counts answers are typed forms
-//! rendered by code (see `form.rs` / `fixed.rs`).
+//! The direct-answer prompt: honest self-description for questions no mail tool answers
+//! (chit-chat, capabilities) — the ONE remaining model-prose path in ask; search and counts
+//! answers are typed forms rendered by code.
 
 /// A responder call as a system/user pair: framing rides the system
 /// message, the question stays user-role.

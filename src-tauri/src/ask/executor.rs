@@ -1,8 +1,6 @@
-//! Executor stage of ask: runs a router decision against the message
-//! store as narrow, parameterized queries — the model fills parameters
-//! of SQL we wrote; it never composes queries itself. Plain functions
-//! on `&Connection` with caller-supplied time (ledger contract).
-//! Nothing logs: queries and rows are message-derived data.
+//! Executor stage of ask: runs a router decision against the message store as narrow,
+//! parameterized queries — the model fills parameters of SQL we wrote; it never composes queries
+//! itself. Nothing logs: queries and rows are message-derived data.
 
 use rusqlite::{params_from_iter, types::Value, Connection};
 
@@ -17,16 +15,14 @@ pub(crate) struct CountsSummary {
     pub(crate) unread: i64,
 }
 
-/// One side of the address equation as resolved by the directory:
-/// non-empty means the question named someone, and the values are the
-/// addresses (or raw passthrough value) to filter by.
+/// Non-empty means the question named someone; the values are the addresses (or raw passthrough
+/// value) to filter by.
 pub(crate) struct ContactScopes {
     pub(crate) senders: Vec<String>,
     pub(crate) recipients: Vec<String>,
 }
 
-/// FTS5 column-set spec for sender scopes: the address column or the
-/// verbatim display-name column — a sender is whoever either one
+/// The address column or the verbatim display-name column — a sender is whoever either one
 /// names, and neither alone covers named organizations.
 const SENDER_COLUMNS: &str = "{sender sender_name}";
 /// Prompt-budget cap for conversation-shaped retrieval: the newest
@@ -41,9 +37,8 @@ pub(crate) fn is_listing_decision(decision: &RouterDecision, scopes: &ContactSco
 
 pub(crate) struct SearchOutcome {
     pub hits: Vec<SearchHit>,
-    /// Unique matches before the limit truncated the hit list — lets
-    /// the grounding card say "(8 of 41 matches)" instead of lying
-    /// with "(8 of 8)".
+    /// Unique matches before the limit truncated the hit list — lets the grounding card say "(8
+    /// of 41 matches)" instead of lying.
     pub total_matched: usize,
 }
 
@@ -65,9 +60,8 @@ pub(crate) fn search_decision(
     let unique = dedup_keep_best(rows);
     let total_matched = unique.len();
     if query.is_empty() {
-        // Listing questions want breadth: one record per sender (the
-        // sender's newest) so a day of automated mail cannot bury the
-        // only human message out of the card.
+        // Listing questions want breadth: one record per sender (the sender's newest) so a day
+        // of automated mail cannot bury the only human message.
         Ok(SearchOutcome {
             hits: diverse_take(conn, unique, now_unix, limit)?,
             total_matched,
@@ -80,11 +74,9 @@ pub(crate) fn search_decision(
     }
 }
 
-/// The newest conversation involving the scoped contact, capped and
-/// chronological. Unthreaded contacts (conversation_id 0/NULL), a
-/// derivation wipe that emptied the thread, and unknown names all
-/// fall back to the contact's own messages by date — conversation-
-/// shaped either way.
+/// The newest conversation involving the scoped contact, capped and chronological. Unthreaded
+/// contacts, a wipe that emptied the thread, and unknown names all fall back to the contact's
+/// own messages by date — conversation-shaped either way.
 pub(crate) fn conversation_hits(
     conn: &Connection,
     scopes: &ContactScopes,
@@ -99,14 +91,10 @@ pub(crate) fn conversation_hits(
     Ok(hits)
 }
 
-/// Store-probe view of the scoped contact's newest conversation, for
-/// the livecheck battery's conversation invariants: the conversation
-/// id behind the retrieval, the deduped member count (uncapped), and
-/// each member's (date_received, subject) in presentation order
-/// (oldest→newest, capped at CONVERSATION_CAP like the retrieval
-/// itself). None when no involving message is threaded. That is the
-/// same condition under which the retrieval falls back to date-sorted
-/// contact mail, which is not one conversation.
+/// Store-probe view of the scoped contact's newest conversation, for the livecheck battery's
+/// conversation invariants: the conversation id behind the retrieval, the deduped member count
+/// (uncapped), and each member's (date, subject) in presentation order. None exactly when the
+/// retrieval falls back to date-sorted contact mail — not one conversation.
 #[cfg(test)]
 pub(crate) struct ConversationFacts {
     pub(crate) conversation_id: i64,
@@ -202,13 +190,10 @@ fn quoted_terms(terms: &[String]) -> String {
         .join(" ")
 }
 
-/// Terms match any column; sender and recipient scopes are
-/// column-filtered phrases so "from X" never matches X as a recipient
-/// and vice versa. Multiple addresses for one name OR together inside
-/// a group. Each value is quoted with internal quotes doubled, so
-/// router output can never inject FTS syntax. Parts AND-join
-/// explicitly: FTS5 rejects the implicit AND of a bare space after a
-/// parenthesized group.
+/// Terms match any column; sender and recipient scopes are column-filtered phrases so "from X"
+/// never matches X as a recipient and vice versa. Each value is quoted with internal quotes
+/// doubled, so router output can never inject FTS syntax; parts AND-join explicitly (FTS5
+/// rejects the implicit AND of a bare space after a parenthesized group).
 fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     let mut parts: Vec<String> = Vec::new();
     let terms = quoted_terms(&decision.terms);
@@ -221,10 +206,8 @@ fn match_query(decision: &RouterDecision, scopes: &ContactScopes) -> String {
     parts.join(" AND ")
 }
 
-/// The scope-only half of the match query, no terms: sender and
-/// recipient column groups. This is the scope exactly as the keyword
-/// arm applies it — and verbatim what the vector arm must apply too,
-/// so neither channel can widen the other's bounds.
+/// This is the scope exactly as the keyword arm applies it — and verbatim what the vector arm
+/// must apply too, so neither channel can widen the other's bounds.
 fn scope_match_query(scopes: &ContactScopes) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if !scopes.senders.is_empty() {
@@ -273,9 +256,8 @@ fn like_pattern(value: &str) -> String {
     )
 }
 
-/// Append `AND (… LIKE …)` for a non-empty scope: every value checks
-/// every listed column, all OR-joined (`prefix` lets callers target
-/// an aliased column).
+/// Every value checks every listed column, all OR-joined (`prefix` lets callers target an
+/// aliased column).
 fn push_or_like(
     sql: &mut String,
     values: &mut Vec<Value>,
@@ -296,12 +278,9 @@ fn push_or_like(
     sql.push_str(&format!(" AND ({})", comparisons.join(" OR ")));
 }
 
-/// Sender scopes in counts combine two arms: the address-substring
-/// LIKE (partial addresses stay countable) and, per value, an FTS
-/// column-group phrase with the same semantics the search door uses.
-/// LIKE alone disagrees with search: it misses accent-folded names
-/// and over-counts name fragments. The FTS phrase is accent-folded
-/// and whole-token.
+/// Sender scopes in counts combine two arms: the address-substring LIKE (partial addresses stay
+/// countable) and, per value, an FTS column-group phrase with the same semantics the search door
+/// uses — LIKE alone misses accent-folded names and over-counts name fragments.
 fn push_sender_scope(sql: &mut String, values: &mut Vec<Value>, senders: &[String]) {
     if senders.is_empty() {
         return;
@@ -323,9 +302,8 @@ fn push_sender_scope(sql: &mut String, values: &mut Vec<Value>, senders: &[Strin
     sql.push_str(&format!(" AND ({})", comparisons.join(" OR ")));
 }
 
-/// Addresses the user sends from: distinct senders inside sent
-/// mailboxes. Derived from the data, so account aliases and secondary
-/// addresses are covered without knowing the Mail configuration.
+/// Distinct senders inside sent mailboxes, derived from the data — account aliases and secondary
+/// addresses covered without knowing any configuration.
 pub(crate) fn own_addresses(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT m.sender FROM messages m
@@ -346,11 +324,9 @@ fn fts_rows(
     let mut sql = String::from(FTS_MATCH_SQL);
     let mut values = vec![Value::Text(query.to_string())];
     append_filters(&mut sql, &mut values, decision, cutoff);
-    // Search rows render newest-first, so the fetch window is
-    // newest-first too — a rank-ordered window would let older
-    // keyword-dense mail crowd the newest match out of the display
-    // cap. bm25 still lives in each hit's rank field; the fusion
-    // re-derives bm25 order from it.
+    // The fetch window is newest-first like the rendering — a rank-ordered window would let
+    // older keyword-dense mail crowd the newest match out of the display cap; the fusion
+    // re-derives bm25 order from the rank field.
     sql.push_str(&format!(
         " ORDER BY m.date_sent DESC, m.mail_rowid DESC LIMIT {}",
         hybrid::FTS_POOL
@@ -358,10 +334,9 @@ fn fts_rows(
     query_hits(conn, &sql, values)
 }
 
-/// The term path: the keyword arm exactly as the keyword-only path ran
-/// it, fused with the vector arm when a query vector is staged. The
-/// fused catch hydrates newest-first; any vector-side failure degrades
-/// to the keyword rows — the ask never fails because of hybrid search.
+/// The keyword arm exactly as the keyword-only path ran it, fused with the vector arm when a
+/// query vector is staged; any vector-side failure degrades to the keyword rows — the ask never
+/// fails because of hybrid search.
 fn hybrid_rows(
     conn: &Connection,
     query: &str,
@@ -383,11 +358,9 @@ fn hybrid_rows(
     }
 }
 
-/// Fuse both channels into the candidate catch and hydrate it
-/// newest-first (date_sent DESC, mail_rowid tiebreak). Keyword-matched
-/// ids keep their snippet and bm25 rank; vector-only ids carry the
-/// recent-path placeholders (empty snippet, 0.0 rank) with a real body
-/// excerpt.
+/// Fuse both channels and hydrate newest-first. Keyword-matched ids keep their snippet and bm25
+/// rank; vector-only ids carry the recent-path placeholders (empty snippet, 0.0 rank) with a
+/// real body excerpt.
 fn fused_rows(
     conn: &Connection,
     keyword: &[SearchHit],
@@ -396,9 +369,8 @@ fn fused_rows(
     decision: &RouterDecision,
     scopes: &ContactScopes,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    // Keyword ids in bm25 order: mailbox multiplicity collapses to the
-    // best rank first. Ids serialize as strings for JS; the parse is
-    // exact because the column holds integers.
+    // Keyword ids in bm25 order; ids serialize as strings for JS, and the parse is exact because
+    // the column holds integers.
     let mut best_per_id: Vec<&SearchHit> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for hit in keyword {
@@ -436,11 +408,9 @@ fn fused_rows(
     Ok(rows)
 }
 
-/// Knn message ids that survive the SAME predicates the keyword arm
-/// applies: deleted = 0, the sender/recipient scope phrases (the
-/// scope's own FTS column-group semantics, not a LIKE approximation),
-/// and the decision filters. Scope discipline keeps the vector
-/// channel inside the question's bounds.
+/// KNN message ids that survive the SAME predicates the keyword arm applies — deleted = 0, the
+/// scope phrases, and the decision filters. Scope discipline keeps the vector channel inside the
+/// question's bounds.
 fn scoped_knn_ids(
     conn: &Connection,
     knn_hits: &[KnnHit],
@@ -468,9 +438,8 @@ fn scoped_knn_ids(
     rows.collect()
 }
 
-/// The catch as display rows, newest-first with the recent-path column
-/// shape. Ids arrive pre-filtered from their arms; the filters reapply
-/// as a guard, so hydration can never widen the catch.
+/// Ids arrive pre-filtered from their arms; the filters reapply as a guard, so hydration can
+/// never widen the catch.
 fn hydrate_catch(
     conn: &Connection,
     catch: &[FusedCandidate],
@@ -502,14 +471,11 @@ fn push_message_id_in(sql: &mut String, values: &mut Vec<Value>, ids: &[i64]) {
     values.extend(ids.iter().copied().map(Value::Integer));
 }
 
-/// No terms, sender, or recipient: the decision is pure filters, so
-/// relevance ordering is impossible — recency stands in, scoped to the
-/// hinted mailbox. NULL/0.0 placeholders keep one row mapper for both
-/// paths; the body excerpt is real so filter-only questions can still
-/// ground in content. Listing questions diversify by sender afterward,
-/// so the fetch is deep enough that distinct senders from across the
-/// whole window — not just the newest day of mail — compete for the
-/// card slots.
+/// The decision is pure filters, so relevance ordering is impossible — recency stands in, scoped
+/// to the hinted mailbox. NULL/0.0 placeholders keep one row mapper for both paths; the body
+/// excerpt is real so filter-only questions can still ground in content. Listing questions
+/// diversify by sender afterward, so the fetch is deep enough that distinct senders across the
+/// whole window compete for the card slots.
 fn recent_rows(
     conn: &Connection,
     cutoff: Option<i64>,
@@ -532,9 +498,7 @@ fn recent_rows(
     query_hits(conn, &sql, values)
 }
 
-/// Newest conversation (by its newest involving message) for the
-/// scoped contact on either side of the exchange. The 0 sentinel and
-/// NULL are unthreaded rows, not conversations.
+/// The 0 sentinel and NULL are unthreaded rows, not conversations.
 fn newest_conversation(
     conn: &Connection,
     scopes: &ContactScopes,
@@ -556,10 +520,8 @@ fn newest_conversation(
         })
 }
 
-/// Messages involving any contact value on either side of the
-/// exchange — a conversation with someone spans mail from them and to
-/// them, so every scoped value (sender- or recipient-named) checks the
-/// sender address, the sender display name, and the recipient list.
+/// A conversation with someone spans mail from them and to them, so every scoped value checks
+/// the sender address, the sender display name, and the recipient list.
 fn involvement_filter(values: &mut Vec<Value>, scopes: &ContactScopes) -> Option<String> {
     let contacts: Vec<&String> = scopes
         .senders
@@ -576,11 +538,9 @@ fn involvement_filter(values: &mut Vec<Value>, scopes: &ContactScopes) -> Option
     (!comparisons.is_empty()).then(|| comparisons.join(" OR "))
 }
 
-/// The conversation's member messages (or, with no conversation, the
-/// contact's own messages): newest CONVERSATION_CAP after collapsing
-/// mailbox multiplicity, then reversed into chronological
-/// presentation order. The sent copy of a duplicated message wins,
-/// so You-perspective rendering stays correct.
+/// Newest CONVERSATION_CAP after collapsing mailbox multiplicity, then reversed into
+/// chronological presentation order; the sent copy of a duplicated message wins, so
+/// You-perspective rendering stays correct.
 fn contact_messages_chronological(
     conn: &Connection,
     scopes: &ContactScopes,
@@ -657,12 +617,9 @@ fn dedup_keep_best(rows: Vec<SearchHit>) -> Vec<SearchHit> {
         .collect()
 }
 
-/// Newest-first rows collapsed to one per sender, PEOPLE FIRST: every
-/// person sender in the window claims a slot before automated senders
-/// fill the rest, so a day of machine mail cannot bury the humans out
-/// of a listing card. People and automated are separated by the
-/// shared classification cascade — the same facts > address >
-/// cadence law the sender rollup uses.
+/// Newest-first rows collapsed to one per sender, PEOPLE FIRST: every person sender in the
+/// window claims a slot before automated senders fill the rest, so a day of machine mail cannot
+/// bury the humans out of a listing card; separated by the shared classification cascade.
 fn diverse_take(
     conn: &Connection,
     rows: Vec<SearchHit>,

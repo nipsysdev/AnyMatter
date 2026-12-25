@@ -1,8 +1,7 @@
-//! The bilingual fixed-sentence inventory for ask answers: every
-//! user-visible sentence a code-rendered answer needs, in English and
-//! French, selected by [`Lang`]. English values for the sentences the
-//! pre-form pipeline already rendered are byte-pinned to the strings
-//! that shipped then, so rewiring onto this module changed no wording.
+//! The bilingual fixed-sentence inventory for ask answers: every user-visible sentence a
+//! code-rendered answer needs, in English and French, selected by [`Lang`]. English values for
+//! the sentences the pre-form pipeline already rendered are byte-pinned to the strings that
+//! shipped then, so rewiring onto this module changed no wording.
 
 use super::form::{FormRow, Lang, NoteLine};
 use super::senders::rollup::AutomatedSenderCount;
@@ -10,10 +9,9 @@ use crate::store::facts::layer1::{
     TYPED_KIND_AMOUNT, TYPED_KIND_DEADLINE, TYPED_KIND_PROMISE, TYPED_KIND_STATUS,
 };
 
-/// Flatten control characters, neutralize the old trusted-block
-/// delimiter, and trim: mail-authored row fields must never break a
-/// rendered line. RETRIEVED_MAIL stays neutralized as defense-in-depth
-/// in case rows ever feed a prompt consumer again.
+/// Flatten control characters, neutralize the old trusted-block delimiter, and trim:
+/// mail-authored row fields must never break a rendered line. RETRIEVED_MAIL stays neutralized
+/// as defense-in-depth.
 pub(crate) fn sanitize_line(text: &str) -> String {
     text.chars()
         .map(|ch| if ch.is_control() { ' ' } else { ch })
@@ -42,9 +40,7 @@ pub(crate) fn epoch_to_date(epoch_seconds: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// The knowledge-base voice: the answer speaks as what AnyMatter
-/// knows, never as a mail search. A caught-up empty search means the
-/// knowledge simply does not contain it.
+/// The answer speaks as what AnyMatter knows, never as a mail search.
 pub(crate) fn no_match(lang: Lang) -> String {
     match lang {
         Lang::En => "I don't have anything on that.",
@@ -53,9 +49,8 @@ pub(crate) fn no_match(lang: Lang) -> String {
     .to_string()
 }
 
-/// The sender-list empty answer: a person-shaped sentence, not the
-/// search no-match — the question asked who wrote, and the honest
-/// answer is that no one did.
+/// A person-shaped sentence, not the search no-match — the question asked who wrote, and the
+/// honest answer is that no one did.
 pub(crate) fn sender_no_match(lang: Lang) -> String {
     match lang {
         Lang::En => "No one has written to you in this window.",
@@ -64,9 +59,8 @@ pub(crate) fn sender_no_match(lang: Lang) -> String {
     .to_string()
 }
 
-/// The narrowed no-match: people did write in the window, none
-/// matched the topic — the plain no-match sentence would be false
-/// here.
+/// People did write in the window, none matched the topic — the plain no-match sentence would be
+/// false here.
 pub(crate) fn narrowed_sender_no_match(lang: Lang) -> String {
     match lang {
         Lang::En => "None of the people who wrote to you match that.",
@@ -85,9 +79,7 @@ pub(crate) fn facts_sentence(lang: Lang, value_line: &str) -> String {
     }
 }
 
-/// The previous-value answer: the same fact-layer voice, marked as
-/// the value that came before — the two versions must never read
-/// identically.
+/// Marked as the value that came before — the two versions must never read identically.
 pub(crate) fn facts_previous_sentence(lang: Lang, value_line: &str) -> String {
     let value_line = sanitize_line(value_line);
     match lang {
@@ -96,9 +88,7 @@ pub(crate) fn facts_previous_sentence(lang: Lang, value_line: &str) -> String {
     }
 }
 
-/// The one note row of a Current fact answer: the kind label, then
-/// the source conversation's subject and date when the fact carries
-/// one.
+/// The kind label, then the source conversation's subject and date when the fact carries one.
 pub(crate) fn facts_note(
     lang: Lang,
     kind: &str,
@@ -114,10 +104,8 @@ pub(crate) fn facts_note(
     }
 }
 
-/// The Previous fact answer's note: the same provenance line behind a
-/// clear history marker, so the note itself distinguishes the
-/// previous value from the current one alongside the distinct
-/// sentence.
+/// The same provenance line behind a clear history marker, so the note itself distinguishes the
+/// previous value from the current one.
 pub(crate) fn facts_previous_note(
     lang: Lang,
     kind: &str,
@@ -134,10 +122,8 @@ pub(crate) fn facts_previous_note(
     )
 }
 
-/// Appended to a fact answer's note when the matched grain holds a
-/// `user_rejected` row of the kind newer than the served one:
-/// rejections never serve, but the note tells the truth about the
-/// newer value the user dismissed.
+/// Rejections never serve, but the note tells the truth about the newer value the user
+/// dismissed.
 pub(crate) fn rejected_newer_note(lang: Lang) -> &'static str {
     match lang {
         Lang::En => "a newer value on file was dismissed as wrong",
@@ -185,9 +171,7 @@ pub(crate) fn unavailable(lang: Lang) -> String {
     .to_string()
 }
 
-/// The model spent too long finishing background work before this
-/// question could run — distinct from warming up: the server was up
-/// and busy, and the wait ran past its cap.
+/// Distinct from warming up: the server was up and busy, and the wait ran past its cap.
 pub(crate) fn busy(lang: Lang) -> String {
     match lang {
         Lang::En => "The model was busy finishing a background task for too long — please try again in a moment.",
@@ -220,9 +204,8 @@ fn mailbox_phrase(lang: Lang, mailbox: Option<&str>) -> &'static str {
     }
 }
 
-/// The counts sentence, scope-prefixes and window suffix included.
-/// English is byte-identical to the sentence the pre-form pipeline
-/// rendered from the same inputs (unscoped mailbox).
+/// English is byte-identical to the sentence the pre-form pipeline rendered from the same
+/// inputs.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn counts_sentence(
     lang: Lang,
@@ -305,9 +288,8 @@ fn push_fr_scope(sentence: &mut String, mailbox: Option<&str>, scope: &str) {
     }
 }
 
-/// The bare day-window phrase every sender-list surface states, so
-/// the count lead and the window note never disagree on
-/// pluralization ("1 day", "ce dernier jour").
+/// The bare day-window phrase every sender-list surface states, so the count lead and the window
+/// note never disagree on pluralization.
 fn day_window(lang: Lang, days: u32) -> String {
     let day_word = if days == 1 { "day" } else { "days" };
     match lang {
@@ -353,9 +335,8 @@ pub(crate) fn people_count_lead(lang: Lang, people: u64, days: u32) -> String {
     }
 }
 
-/// The window statement appended to a narrowed sender-list bridge:
-/// the candidate list the picker saw, scoped to the window actually
-/// used. Shares the count lead's window phrase.
+/// The candidate list the picker saw, scoped to the window actually used; shares the count
+/// lead's window phrase.
 pub(crate) fn sender_window_note(lang: Lang, days: u32) -> String {
     match lang {
         Lang::En => format!("People who wrote to you in {}.", day_window(lang, days)),
@@ -363,9 +344,7 @@ pub(crate) fn sender_window_note(lang: Lang, days: u32) -> String {
     }
 }
 
-/// The bridge rendering of a row-backed answer while the UI renders
-/// forms natively: one sanitized line per row. Not the final surface
-/// — the form's rows are.
+/// One sanitized line per row; not the final surface — the form's rows are.
 pub(crate) fn search_rows(lang: Lang, rows: &[FormRow]) -> String {
     rows.iter()
         .map(|row| row_line(lang, row))
@@ -406,10 +385,8 @@ fn row_line(lang: Lang, row: &FormRow) -> String {
 /// "+K more" suffix takes over.
 const AUTOMATED_LINE_CAP: usize = 5;
 
-/// The automated-mail sentence of a sender-list answer: counted
-/// labels in the rollup's volume order, capped at
-/// [`AUTOMATED_LINE_CAP`] names with a "+K more" suffix for the rest.
-/// `None` when no automated sender wrote in the window.
+/// Counted labels in the rollup's volume order, capped at [`AUTOMATED_LINE_CAP`] names with a
+/// "+K more" suffix; `None` when no automated sender wrote in the window.
 pub(crate) fn automated_counts_line(lang: Lang, counts: &[AutomatedSenderCount]) -> Option<String> {
     if counts.is_empty() {
         return None;
@@ -444,10 +421,8 @@ pub(crate) fn automated_counts_line(lang: Lang, counts: &[AutomatedSenderCount])
     Some(sentence)
 }
 
-/// The bridge rendering of a sender-list answer: one sanitized row
-/// line per person, each followed by its indented note line, then the
-/// automated-mail sentence (plain path) or the dropped-rows note when
-/// either exists.
+/// One sanitized row line per person, each followed by its indented note line, then the
+/// automated-mail sentence (plain path) or the dropped-rows note.
 pub(crate) fn sender_list_bridge(
     lang: Lang,
     rows: &[FormRow],
@@ -471,9 +446,7 @@ pub(crate) fn sender_list_bridge(
     lines.join("\n")
 }
 
-/// Appended to a sender-list answer when the picker dropped invented
-/// or duplicate row numbers: the count of model output that never
-/// became a row — nothing of the user's was ignored.
+/// The count of model output that never became a row — nothing of the user's was ignored.
 pub(crate) fn dropped_entries_note(lang: Lang, count: u32) -> String {
     match (lang, count) {
         (Lang::En, 1) => "1 invalid entry in the model's reply was discarded.".to_string(),
@@ -485,9 +458,7 @@ pub(crate) fn dropped_entries_note(lang: Lang, count: u32) -> String {
     }
 }
 
-/// Appended to a narrowed sender-list bridge when the one-liner's
-/// verdicts (off-topic, or a reply that never became parseable)
-/// filtered picked rows out of the answer.
+/// Appended when the one-liner's verdicts filtered picked rows out of the answer.
 pub(crate) fn filtered_picks_note(lang: Lang, count: u32) -> String {
     match (lang, count) {
         (Lang::En, 1) => "1 off-topic row was filtered from the picks.".to_string(),
@@ -840,12 +811,9 @@ mod tests {
         );
     }
 
-    /// The sender-list lead, byte-pinned in both languages including
-    /// the 1-person and 1-day shapes: the lead opens with the window
-    /// and a colon, days pluralize in English, and the French
-    /// singular window drops the numeral. The narrowed window note
-    /// shares the same window phrase, so day 1 agrees on both
-    /// surfaces.
+    /// Byte-pinned in both languages including the 1-person and 1-day shapes: days pluralize in
+    /// English, and the French singular window drops the numeral; the narrowed window note
+    /// shares the same window phrase.
     #[test]
     fn sender_list_lead_and_window_sentences_render_both_languages() {
         assert_eq!(
@@ -928,9 +896,7 @@ mod tests {
         );
     }
 
-    /// The previous-value sentence reads differently from the current
-    /// one in both languages — the two versions must never be
-    /// confusable — and sanitizes its value line the same way.
+    /// The two versions must never be confusable, in both languages.
     #[test]
     fn previous_fact_sentence_is_distinct_from_current() {
         for lang in [Lang::En, Lang::Fr] {
@@ -975,9 +941,8 @@ mod tests {
         assert_eq!(facts_note(Lang::Fr, "hostile\nkind", None, None), "Fait");
     }
 
-    /// The Previous note opens with the history marker in both
-    /// languages, so the provenance line itself distinguishes history
-    /// from the current note, which carries no marker.
+    /// The history marker lets the provenance line itself distinguish history from the current
+    /// note.
     #[test]
     fn facts_previous_note_opens_with_the_history_marker() {
         assert_eq!(
@@ -1044,9 +1009,8 @@ mod tests {
         assert_eq!(automated_counts_line(Lang::En, &[]), None);
     }
 
-    /// Past five names the sentence truncates with a "+K more"
-    /// suffix carrying the hidden senders' message total; a hostile
-    /// display name sanitizes inside its label.
+    /// Past five names the sentence truncates with a "+K more" suffix carrying the hidden
+    /// senders' message total.
     #[test]
     fn automated_counts_line_caps_at_five_with_a_more_suffix() {
         let counts: Vec<_> = (0..7)

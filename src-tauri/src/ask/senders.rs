@@ -1,14 +1,9 @@
-//! Sender classification and the uncapped human-sender rollup for
-//! ask. The classification cascade here is the ONE implementation
-//! shared with the listing path: an effective
-//! sender_class fact outranks the address heuristic, which outranks
-//! the volume-without-replies cadence probe. On top of it, the
-//! `rollup` module gives every distinct human sender in a time window
-//! exactly one row (no cap) while automated senders compress into
-//! counted labels. Plain functions on `&Connection` with
-//! caller-supplied time in unix seconds (the executor ledger
-//! contract). Nothing logs: rows are message-derived data and stay in
-//! the payload.
+//! Sender classification and the uncapped human-sender rollup for ask. The classification
+//! cascade is the ONE implementation shared with the listing path: an effective sender_class
+//! fact outranks the address heuristic, which outranks the volume-without-replies cadence probe.
+//! The rollup gives every distinct human sender in a window exactly one row (no cap) while
+//! automated senders compress into counted labels. Nothing logs: rows are message-derived data
+//! and stay in the payload.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,11 +23,9 @@ pub(crate) enum SenderKind {
     Automated,
 }
 
-/// Decision table for one sender: a live sender_class fact outranks
-/// the address heuristics — "person" is human, the machine vocab is
-/// automated — then the sender's own address declaration, then the
-/// cadence probe. Unknown fact values fall through to the heuristics;
-/// writers only emit the four known ones.
+/// Decision table for one sender: a live sender_class fact outranks the address heuristics
+/// ("person" is human, the machine vocab is automated), then the sender's own address
+/// declaration, then the cadence probe; unknown fact values fall through to the heuristics.
 pub(crate) fn sender_kind(
     fact: Option<&str>,
     address: &str,
@@ -47,10 +40,8 @@ pub(crate) fn sender_kind(
     }
 }
 
-/// Effective sender_class value per message id: the canonical facts
-/// precedence law via `effective_facts_by_kind`, narrowed to the
-/// sender_class predicate. User authority is the STATUS — a promoted
-/// row keeps source='model' and still outranks every model row.
+/// User authority is the STATUS — a promoted row keeps source='model' and still outranks every
+/// model row.
 pub(crate) fn effective_sender_classes(
     conn: &Connection,
 ) -> rusqlite::Result<HashMap<i64, String>> {
@@ -74,12 +65,9 @@ pub(crate) fn contact_name_map(conn: &Connection) -> rusqlite::Result<HashMap<St
         .collect())
 }
 
-/// High-volume, zero-reply senders behave like machines even when the
-/// address reads human: at least CADENCE_VOLUME_MIN messages inside
-/// the trailing CADENCE_WINDOW_DAYS and no own-sent message in any
-/// conversation that also carries one of theirs. Both halves load
-/// set-wide in two queries (senders lowercase everywhere, matching
-/// `is_own`'s case-insensitive own-address matching).
+/// High-volume, zero-reply senders behave like machines even when the address reads human: at
+/// least CADENCE_VOLUME_MIN messages inside the trailing window and no own-sent message in any
+/// conversation that also carries one of theirs. Both halves load set-wide in two queries.
 struct Cadence {
     volume: HashMap<String, i64>,
     replied: HashSet<String>,
@@ -105,9 +93,8 @@ impl Cadence {
                 volume.insert(sender, count);
             }
         }
-        // No own addresses means no sent mail at all: zero reply
-        // evidence by definition (and an empty IN list is not valid
-        // SQL).
+        // No own addresses means no sent mail at all: zero reply evidence by definition (and an
+        // empty IN list is not valid SQL).
         let replied = if own.is_empty() {
             HashSet::new()
         } else {
@@ -141,9 +128,8 @@ impl Cadence {
     }
 }
 
-/// Sender classification: facts come from the preloaded map and the
-/// cadence evidence from set-wide maps loaded once — no per-sender
-/// SQL anywhere on the path.
+/// Facts come from the preloaded map and the cadence evidence from set-wide maps loaded once —
+/// no per-sender SQL anywhere on the path.
 pub(crate) struct SenderClassifier<'a> {
     facts: &'a HashMap<i64, String>,
     own_lower: HashSet<String>,
@@ -172,9 +158,8 @@ impl<'a> SenderClassifier<'a> {
         self.own_lower.contains(&address.to_lowercase())
     }
 
-    /// `ids_newest_first` are the sender's messages in scope: the
-    /// newest message carrying a sender_class fact decides the sender,
-    /// else the heuristics run on the address alone.
+    /// The newest message carrying a sender_class fact decides the sender, else the heuristics
+    /// run on the address alone.
     pub(crate) fn kind(&mut self, address: &str, ids_newest_first: &[i64]) -> SenderKind {
         if let Some(kind) = self.cache.get(address) {
             return *kind;
@@ -211,11 +196,9 @@ pub(crate) mod rollup {
     /// Default sender-list window: the trailing fortnight.
     pub(crate) const DEFAULT_WINDOW_DAYS: u32 = 14;
 
-    /// One human sender as a person-list row: the address for
-    /// identity, the best display name for rendering, and a summary
-    /// of their mail in the window. Deliberately free of mail-only
-    /// vocabulary beyond these fields — a Person form row renders
-    /// from it directly.
+    /// One human sender as a person-list row: the address for identity, the best display name
+    /// for rendering, a summary of their mail in the window — deliberately free of mail-only
+    /// vocabulary, so a Person form row renders from it directly.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub(crate) struct SenderRow {
         pub(crate) address: String,
@@ -223,10 +206,8 @@ pub(crate) mod rollup {
         pub(crate) message_count: u32,
         pub(crate) latest_subject: String,
         pub(crate) latest_date_unix: i64,
-        /// Rows whose normalized display names match share an ordinal
-        /// and sit adjacent: one person across several addresses, or
-        /// two people sharing a name, stand side by side — never
-        /// merged.
+        /// Rows whose normalized display names match share an ordinal and sit adjacent — one
+        /// person across several addresses, or two people sharing a name, never merged.
         pub(crate) group: u32,
     }
 
@@ -252,12 +233,9 @@ pub(crate) mod rollup {
         date_received: i64,
     }
 
-    /// Every live, sender-bearing, non-sent message inside the
-    /// window, newest-first. Uncapped on purpose: the sender list's
-    /// contract is completeness, every distinct human sender gets a
-    /// row, bounded only by the caller's window. An undated row
-    /// (an import may carry no date) reads as epoch
-    /// 0 and lands outside any real window instead of failing the
+    /// Every live, sender-bearing, non-sent message inside the window, newest-first. Uncapped on
+    /// purpose: the sender list's contract is completeness, bounded only by the caller's window.
+    /// An undated row reads as epoch 0 and lands outside any real window instead of failing the
     /// rollup.
     fn fetch_window_messages(
         conn: &Connection,
@@ -286,13 +264,10 @@ pub(crate) mod rollup {
         rows.collect()
     }
 
-    /// Grouping key for adjacency: the case-folded alphanumeric
-    /// content of the display name after Unicode accent folding
-    /// (NFKD, combining marks stripped). Punctuation, whitespace,
-    /// and accent differences do not distinguish two spellings of one
-    /// name. A display that folds to nothing (punctuation-only) falls
-    /// back to the address, so an empty key never groups distinct
-    /// senders.
+    /// Grouping key for adjacency: the case-folded alphanumeric content of the display name
+    /// after Unicode accent folding; punctuation, whitespace, and accent differences do not
+    /// distinguish two spellings of one name. A display that folds to nothing falls back to the
+    /// address, so an empty key never groups distinct senders.
     fn normalized_name_key(display: &str, address: &str) -> String {
         use unicode_normalization::UnicodeNormalization;
 
@@ -315,11 +290,9 @@ pub(crate) mod rollup {
         address.to_string()
     }
 
-    /// Re-order newest-first rows so same-normalized-name senders
-    /// sit adjacent: each name cluster takes the position of its
-    /// newest member and keeps newest-first order inside, and every
-    /// row carries its cluster's ordinal. Same-name rows are never
-    /// merged or deduplicated — only placed side by side.
+    /// Each name cluster takes the position of its newest member and keeps newest-first order
+    /// inside, and every row carries its cluster's ordinal; same-name rows are never merged —
+    /// only placed side by side.
     fn group_adjacent_by_name(rows: &mut Vec<SenderRow>) {
         let mut clusters: Vec<Vec<SenderRow>> = Vec::new();
         let mut cluster_of: HashMap<String, usize> = HashMap::new();
@@ -339,11 +312,9 @@ pub(crate) mod rollup {
         }
     }
 
-    /// Every distinct human sender in the trailing `window_days` gets
-    /// exactly one row, uncapped. Automated senders compress into
-    /// counted labels sorted by volume. Own addresses and sent
-    /// mailboxes never surface. The same message in several mailboxes
-    /// counts once.
+    /// Every distinct human sender in the trailing window gets exactly one row, uncapped;
+    /// automated senders compress into counted labels sorted by volume; own addresses and sent
+    /// mailboxes never surface; the same message in several mailboxes counts once.
     pub(crate) fn sender_rollup(
         conn: &Connection,
         now_unix: i64,
@@ -433,9 +404,7 @@ mod tests {
         conn: Connection,
     }
 
-    /// One inbox message from a@example.test and one sent message
-    /// from b@example.test, both import-written: b@ is the own
-    /// address the rollup must never surface.
+    /// b@ is the own address the rollup must never surface.
     fn synced(tag: &str) -> Harness {
         let dir = scratch(tag);
         let db = dir.join("anymatter.db");
@@ -465,10 +434,8 @@ mod tests {
         Harness { dir, conn }
     }
 
-    /// One day past the newest corpus message (1740000700): a
-    /// 1-day window excludes every base message; the 14-day
-    /// default window still sees the inbox sender
-    /// (a@example.test).
+    /// A 1-day window excludes every base message; the 14-day default window still sees the
+    /// inbox sender.
     const NOW_S: i64 = 1_740_100_000;
 
     #[derive(Default)]
@@ -621,9 +588,8 @@ mod tests {
 
     // ---- rollup ----
 
-    /// Thirty distinct human senders in-window all become rows — no
-    /// cap anywhere — and the row set matches the same predicates run
-    /// as plain SQL (minus the own-address exclusion).
+    /// Thirty distinct human senders in-window all become rows — no cap anywhere — matching the
+    /// same predicates run as plain SQL.
     #[test]
     fn every_human_sender_gets_a_row_beyond_any_cap() {
         let h = synced("rollup-uncapped");
@@ -750,11 +716,8 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// A promoted fact keeps source='model' while carrying a user
-    /// STATUS: the precedence law counts it as a user word (source
-    /// alone would miss it), so it outranks a later model row. The
-    /// user word "person" flips a sender the address heuristic
-    /// itself files as automated.
+    /// A promoted fact keeps source='model' while carrying a user STATUS: the precedence law
+    /// counts it as a user word (source alone would miss it), so it outranks a later model row.
     #[test]
     fn promoted_user_word_flips_a_heuristic_classified_sender() {
         let h = synced("rollup-fact-promoted");
@@ -843,9 +806,7 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// The window is caller-parameterized: a message exactly at the
-    /// cutoff rides the edge (>=), one second older is out, and a
-    /// narrower window drops both.
+    /// A message exactly at the cutoff rides the edge (>=), one second older is out.
     #[test]
     fn window_parameterization_bounds_the_rollup() {
         let h = synced("rollup-window");
@@ -876,10 +837,8 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// Same-name variants sit adjacent with one group ordinal, even
-    /// when a differently-named sender's mail is newer than the
-    /// cluster's older member: adjacency pulls the whole cluster to
-    /// its newest member's position.
+    /// Adjacency pulls the whole cluster to its newest member's position, even when a
+    /// differently-named sender's mail is newer than the cluster's older member.
     #[test]
     fn same_name_variants_sit_adjacent_marked_as_one_group() {
         let h = synced("rollup-adjacent");
@@ -927,9 +886,8 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// Two different people who share a display name stay two rows —
-    /// never merged, never deduped — but side by side under one group
-    /// ordinal.
+    /// Two different people who share a display name stay two rows — never merged — but side by
+    /// side under one group ordinal.
     #[test]
     fn distinct_people_with_the_same_name_stay_separate_rows() {
         let h = synced("rollup-same-name");
@@ -979,9 +937,7 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// Accented and unaccented spellings of one name cluster together:
-    /// the key folds via NFKD, so "Élodie Martin" and "Elodie Martin"
-    /// share a group ordinal and sit adjacent.
+    /// The key folds via NFKD, so "Élodie Martin" and "Elodie Martin" share a group ordinal.
     #[test]
     fn accented_name_variants_cluster_together() {
         let h = synced("rollup-accents");
@@ -1029,9 +985,8 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// A display name that folds to nothing (punctuation-only) falls
-    /// back to the address key: distinct senders with punctuation-only
-    /// names never share one empty-key group.
+    /// A display name that folds to nothing falls back to the address key: distinct senders
+    /// never share one empty-key group.
     #[test]
     fn punctuation_only_names_key_to_unique_groups_by_address() {
         let h = synced("rollup-punct");
@@ -1100,9 +1055,8 @@ mod tests {
         std::fs::remove_dir_all(&h.dir).unwrap();
     }
 
-    /// Display resolution is contact fact > the sender's newest
-    /// non-empty message display name > the bare address — no new
-    /// canonicalization.
+    /// Contact fact > the sender's newest non-empty message display name > the bare address — no
+    /// new canonicalization.
     #[test]
     fn display_prefers_contact_fact_then_message_name() {
         let h = synced("rollup-display");

@@ -1,25 +1,9 @@
-//! The fact-layer lookup for ask: the router picks the kind and the
-//! who/what. This module resolves that subject deterministically at
-//! the finest matched grain (who, then conversation, then matter),
-//! and picks the newest servable fact row of the kind at that grain.
-//! Plain fns on `&Connection`, mirroring the executor style.
-//!
-//! GRAIN ORDER: who (people and organizations: the person book's
-//! display names and name aliases beside the organization book's
-//! display names), then conversation (subject FTS), then matter
-//! (name match). A grain stands down on ambiguity. Two
-//! equally-ranked distinct anchors never guess. Nothing found at any
-//! grain is an honest miss.
-//!
-//! POINT-IN-TIME LAW: Current answers come from the live statuses
-//! only. User-word rows (`user_confirmed`, `user_override`) rank
-//! above model rows (`auto_accepted`). The store's precedence law
-//! (store/facts: user words outrank model rows) already decided that
-//! ordering, and this module must not invent a second one. Within a
-//! rank class the newest validity start wins
-//! (`valid_from_unix_ms DESC NULLS LAST, id DESC`). Superseded rows
-//! are retired history. They never answer Current and are reachable
-//! only as the previous value, newest-first by validity start.
+//! Fact-layer lookup for ask: resolve the subject at the finest matched grain (who →
+//! conversation → matter), then pick the newest servable row of the kind.
+//! A grain stands down on ambiguity — never guesses; nothing found is an honest miss.
+//! POINT-IN-TIME: Current serves live statuses, user words above model rows (the store's
+//! precedence law already decided that; no second ranking here); Previous serves superseded
+//! rows, newest validity first.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use unicode_normalization::UnicodeNormalization;
@@ -27,10 +11,9 @@ use unicode_normalization::UnicodeNormalization;
 use crate::ask::router::FactVersion;
 use crate::store::facts::layer1::TYPED_KINDS;
 
-/// Statuses that speak with the user's own word. The Current servable
-/// set and the precedence CASE in `pick` both build from this list, so
-/// a status added here is a user word in both places — editing the set
-/// alone would silently rank the new status as a model row.
+/// The Current servable set and the precedence CASE in `pick` both build from this list, so a
+/// status added here is a user word in both places — editing the set alone would silently rank
+/// the new status as a model row.
 const USER_WORD_STATUSES: &[&str] = &["user_confirmed", "user_override"];
 /// The model-row class Current serves below the user words.
 const MODEL_STATUSES: &[&str] = &["auto_accepted"];
@@ -74,19 +57,15 @@ pub(crate) struct ResolvedFact {
 pub(crate) struct FactsLookup {
     pub(crate) found: Option<ResolvedFact>,
     pub(crate) grain: Grain,
-    /// The matched grain also holds a `user_rejected` row of the kind
-    /// newer than the served one. Rejections never serve, but the
-    /// answer's note says a newer value was dismissed.
+    /// Rejections never serve, but the answer's note says a newer value was dismissed.
     pub(crate) newer_rejected: bool,
 }
 
-/// Resolve the subject at the finest matched grain and pick the fact.
-/// Under Current a grain whose anchor exists but holds no servable
-/// row of the kind falls through to the next; the first grain that
-/// yields a row wins. Under Previous a matched anchor with no
-/// superseded row stops the search — the subject resolved, there is
-/// simply no history to serve — so a coarser grain's retired rows
-/// never answer for a subject the question did not name.
+/// Under Current a grain whose anchor exists but holds no servable row falls through to the
+/// next; the first grain that yields a row wins.
+/// Under Previous a matched anchor with no superseded row stops the search — the subject
+/// resolved, there is simply no history to serve — so a coarser grain's retired rows never
+/// answer for a subject the question did not name.
 pub(crate) fn lookup_facts(
     conn: &Connection,
     kind: &str,
@@ -168,9 +147,8 @@ pub(crate) fn lookup_facts(
     Ok(miss(Grain::Matter))
 }
 
-/// One fact row as picked: the typed values and the conversation
-/// stamp the source line resolves from. The id and validity start are
-/// the ordering key the rejected-newer check compares against.
+/// The typed values and the conversation stamp the source line resolves from; the id and
+/// validity start are the rejected-newer check's ordering key.
 struct PickedRow {
     id: i64,
     value_date: Option<String>,
@@ -180,10 +158,9 @@ struct PickedRow {
     conversation_id: Option<i64>,
 }
 
-/// The point-in-time pick at one grain scope. Current serves the
-/// live statuses with user words ranked above model rows — the
-/// store's precedence law, not a second one — then newest validity
-/// start; Previous serves only the superseded set, newest first.
+/// Current serves the live statuses with user words ranked above model rows — the store's
+/// precedence law, not a second one — then newest validity start; Previous serves only the
+/// superseded set, newest first.
 fn pick(
     conn: &Connection,
     kind: &str,
@@ -228,10 +205,8 @@ fn pick(
     .optional()
 }
 
-/// Whether the grain scope holds a `user_rejected` row of the kind
-/// newer than the picked one. Newer by the same ordering the pick
-/// used (validity start, then id; NULL validity start is oldest).
-/// Rejections never serve, but the note tells the truth about them.
+/// Newer by the same ordering the pick used; rejections never serve, but the note tells the
+/// truth about them.
 fn newer_rejected_at(
     conn: &Connection,
     kind: &str,
@@ -302,16 +277,11 @@ fn conversation_source(
         .unwrap_or((None, None)))
 }
 
-/// WHO grain: the subject resolves to exactly one person or
-/// organization entity, then the FTS fallback. The ladder is
-/// accent/case-folded name exact, then prefix, over the person
-/// display names and name aliases plus the organization display
-/// names. Both books are bounded, so the fold runs in Rust:
-/// SQLite's lower() is ASCII-only and the app is bilingual.
-/// Organizations mint without alias rows, so their name is the
-/// organizations row's display_name alone. More than one
-/// equally-ranked distinct entity (a person and an organization
-/// sharing the name included) is a no-match at this grain.
+/// WHO grain: the subject resolves to exactly one person or organization entity, then the FTS
+/// fallback. The ladder is accent/case-folded name exact, then prefix, over the person display
+/// names and name aliases plus the organization display names; both books are bounded, so the
+/// fold runs in Rust (SQLite's lower() is ASCII-only, the app is bilingual).
+/// More than one equally-ranked distinct entity is a no-match at this grain.
 fn who_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let needle = fold(subject);
     let mut stmt = conn.prepare(
@@ -359,12 +329,10 @@ fn who_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>>
     who_entity_by_fts(conn, subject)
 }
 
-/// Unicode-aware fold for both sides of a name comparison: SQLite's
-/// lower() is ASCII-only and the app is bilingual. NFD-decompose,
-/// lowercase, then drop the combining marks ("Éco" → "éco" → "eco").
-/// Lowercasing before the strip also catches marks that only appear
-/// after a case change (Turkish İ). An unaccented query matches an
-/// accented name and case never matters.
+/// Unicode-aware fold for both sides of a name comparison: NFD-decompose, lowercase, then drop
+/// the combining marks ("Éco" → "eco") — lowercasing before the strip also catches marks that
+/// only appear after a case change (Turkish İ). An unaccented query matches an accented name;
+/// case never matters.
 fn fold(value: &str) -> String {
     value
         .nfd()
@@ -375,9 +343,7 @@ fn fold(value: &str) -> String {
         .collect()
 }
 
-/// Combining marks worth stripping after NFD decomposition: the
-/// app's Latin-script accents (French diacritics included) all land
-/// in these Unicode combining blocks.
+/// The app's Latin-script accents all land in these Unicode combining blocks.
 fn is_combining_mark(c: char) -> bool {
     matches!(
         c,
@@ -389,22 +355,16 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
-/// How many FTS rows the fallback examines before it stops trusting
-/// the top rank: rows beyond the window may tie it, so a window that
-/// ran out mid-tie is ambiguity, not a winner.
+/// Rows beyond the window may tie the top rank, so a window that ran out mid-tie is ambiguity,
+/// not a winner.
 const FTS_FALLBACK_WINDOW: i64 = 32;
 
-/// The FTS fallback: the subject phrase over the sender columns, top
-/// row's sender resolved through the alias book. Only persons hold
-/// address aliases, so this rung never lands on an organization —
-/// an org the book knows only by name is for the exact/prefix rungs
-/// to find. Ties across distinct entities refuse. A tie is ambiguity
-/// only when it is unobservable —
-/// a top-rank group fully observed (a lower rank appeared, or the
-/// result set ended inside the window) whose every resolved row maps
-/// to the same entity answers; only a window that ran out while the
-/// tail still ties leaves the group unknown, and only rows whose
-/// sender actually resolved to an entity count as tie evidence.
+/// The FTS fallback: the subject phrase over the sender columns, top row's sender resolved
+/// through the alias book. Only persons hold address aliases, so this rung never lands on an
+/// organization.
+/// A tie is ambiguity only when it is unobservable — a top-rank group fully observed whose every
+/// resolved row maps to the same entity answers; only a window that ran out while the tail still
+/// ties leaves the group unknown.
 fn who_entity_by_fts(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let phrase = format!(
         "{{sender sender_name}} : \"{}\"",
@@ -468,9 +428,8 @@ fn entity_by_address(conn: &Connection, address: &str) -> rusqlite::Result<Optio
     .optional()
 }
 
-/// CONVERSATION grain: the subject's words as quoted FTS phrases
-/// (address-like tokens never leak bare FTS syntax), bm25 top-1,
-/// restricted to conversations that hold facts of this kind.
+/// The subject's words as quoted FTS phrases (address-like tokens never leak bare FTS syntax),
+/// bm25 top-1, restricted to conversations that hold facts of this kind.
 fn conversation_anchor(
     conn: &Connection,
     subject: &str,
@@ -499,17 +458,12 @@ fn conversation_anchor(
         .optional()
 }
 
-/// MATTER grain: a ladder of exact → prefix → contains →
-/// name-inside-needle over the matter names, every rung
-/// accent/case-folded in Rust (SQLite's lower() is ASCII-only, the
-/// app is bilingual, matters is a small table). One match wins the
-/// rung. Several matches at exact or prefix stand down. Contains and
-/// the inside rung win only a single match; several refuse rather
-/// than guess. The inside rung matches the corpus shape where the
-/// question names the matter PLUS the key word ("halcyon rebrand
-/// balance" for the Halcyon rebrand matter, "le fascia" for a matter
-/// named fascia): the folded matter name appears inside the folded
-/// needle.
+/// MATTER grain: a ladder of exact → prefix → contains → name-inside-needle over the matter
+/// names, every rung accent/case-folded in Rust. One match wins the rung; several matches at
+/// exact or prefix stand down; contains and the inside rung win only a single match.
+/// The inside rung matches the corpus shape where the question names the matter PLUS the key
+/// word ("halcyon rebrand balance" for the Halcyon rebrand matter): the folded matter name
+/// appears inside the folded needle.
 fn matter_entity(conn: &Connection, subject: &str) -> rusqlite::Result<Option<i64>> {
     let needle = fold(subject);
     let mut stmt = conn.prepare("SELECT entity_id, name FROM matters")?;

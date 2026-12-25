@@ -1,7 +1,6 @@
-//! The Ask panel's empty-state greeting: 2-3 example asks built from
-//! the user's real top contacts, plus one privacy line. Read-only.
-//! Names reach the UI (in-process) and never logs. Error strings are
-//! fixed on purpose.
+//! The Ask panel's empty-state greeting: 2-3 example asks built from the user's real top
+//! contacts, plus one privacy line. Read-only; names reach the UI (in-process) and never logs;
+//! error strings are fixed on purpose.
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -27,11 +26,10 @@ fn generic_examples() -> Vec<String> {
     ]
 }
 
-/// Conversation partners for the example asks: addresses the user
-/// has actually SENT mail to, by sent-to volume. A "conversation
-/// with" someone implies the user writes back to them. Inbound-only
-/// volume (newsletters, service mail) never qualifies, however loud
-/// it is. Own addresses and unnamed contacts don't either.
+/// Conversation partners for the example asks: addresses the user has actually SENT mail to, by
+/// sent-to volume — a "conversation with" someone implies the user writes back to them.
+/// Inbound-only volume never qualifies, however loud it is; own addresses and unnamed contacts
+/// don't either.
 fn top_conversation_partners(
     conn: &Connection,
     directory: &Directory,
@@ -260,9 +258,8 @@ mod tests {
         );
         store
             .with_conn(|conn| {
-                // The top partner carries the user's own first name;
-                // "a conversation with Alex" reads as talking to
-                // yourself, so the next-named partner takes the chip.
+                // "a conversation with Alex" reads as talking to yourself, so the next-named
+                // partner takes the chip.
                 record_aggregate_facts(
                     conn,
                     "test/layer0",

@@ -1,25 +1,18 @@
-//! Identity layer of ask: the contact directory loaded from facts —
-//! correspondent display names plus the user's own personas — and
-//! name→address resolution for router sender/to values. Resolution
-//! folds names with `normalize_for_span`: an exact display-name match
-//! wins, then a bare first name; a collision resolves to every
-//! matching address so the grounding card can say so. Values that
-//! already are addresses, or names with no directory match, pass
-//! through untouched and ride the FTS phrase path as before.
+//! Identity layer of ask: the contact directory loaded from facts, and name→address resolution
+//! for router sender/to values. Resolution folds names with `normalize_for_span`: an exact
+//! display-name match wins, then a bare first name; a collision resolves to every matching
+//! address so the grounding card can say so. Values that already are addresses, or names with no
+//! directory match, pass through untouched.
 
 use rusqlite::Connection;
 
 use crate::store::facts::layer1::normalize_for_span;
 use crate::store::facts::{contact_display_names, own_identities};
 
-/// Senders whose address self-declares that no human reads the
-/// mailbox. The declaration is the sender's own, so it is a reliable
-/// person-vs-machine signal without classification guesswork. Local
-/// parts carry it as a prefix ("noreply@", "service@") or a
-/// transactional word anywhere ("invoice+acct@", "receipts@"), in
-/// English or French. List domains declare it too
-/// ("team@newsletter.example"). Never match bare "info"; humans use
-/// info@ addresses for real correspondence.
+/// Senders whose address self-declares that no human reads the mailbox — a reliable
+/// person-vs-machine signal without classification guesswork. Local parts carry it as a prefix
+/// ("noreply@", "service@") or a transactional word anywhere, in English or French; list domains
+/// declare it too. Never match bare "info": humans use info@ addresses for real correspondence.
 pub(crate) fn automated_sender(address: &str) -> bool {
     let Some((local_raw, domain)) = address.split_once('@') else {
         return false;
@@ -85,10 +78,8 @@ impl Resolution {
     }
 }
 
-/// Articles and email nouns carry no identity semantics, but the
-/// router sometimes emits them anyway ("the zorbia address"). They
-/// are stripped from the EDGES of a scope value only — never between
-/// name tokens.
+/// Articles and email nouns carry no identity semantics, but the router sometimes emits them;
+/// they are stripped from the EDGES of a scope value only — never between name tokens.
 const SCOPE_FILLER: &[&str] = &[
     "the", "a", "an", "this", "that", "my", "email", "mail", "address", "account", "contact",
     "person", "name",
@@ -116,9 +107,8 @@ fn strip_scope_filler(value: &str) -> String {
     tokens.join(" ")
 }
 
-/// "zorbia.address": the router sometimes turns a phrase into a
-/// pseudo-address. A dot-token that IS a filler word ("address",
-/// "email") is not a domain label, so it strips like the word it is.
+/// A dot-token that IS a filler word ("address", "email") is not a domain label, so it strips
+/// like the word it is.
 fn strip_dotted_filler(value: &str) -> String {
     let filler = |token: &str| SCOPE_FILLER.contains(&token.to_lowercase().as_str());
     let mut tokens: Vec<&str> = value.split('.').collect();
@@ -134,8 +124,7 @@ fn strip_dotted_filler(value: &str) -> String {
 impl Directory {
     pub(crate) fn load(conn: &Connection) -> rusqlite::Result<Self> {
         let own = own_identities(conn)?;
-        // The user is never their own correspondent: contact facts on
-        // own addresses ("Alex" resolving to the user) would make
+        // The user is never their own correspondent: contact facts on own addresses would make
         // the user a third party in cards, resolution, and greetings.
         let own_addresses: std::collections::HashSet<String> = own
             .iter()
@@ -156,9 +145,7 @@ impl Directory {
         &self.own
     }
 
-    /// A contact display name that belongs to the USER (an own
-    /// persona, exactly or as its first name). Greeting examples must
-    /// not offer "a conversation with yourself".
+    /// Greeting examples must not offer "a conversation with yourself".
     pub(crate) fn is_own_name(&self, name: &str) -> bool {
         let folded = normalize_for_span(name);
         self.own.iter().any(|(_, persona)| {
@@ -217,10 +204,9 @@ impl Directory {
         }
     }
 
-    /// Filter values for one side of the address equation: every
-    /// resolved address, or the cleaned raw router value when
-    /// resolution found nothing (an address, or a name the FTS phrase
-    /// path handles as before). Empty means the question named no one.
+    /// Every resolved address, or the cleaned raw router value when resolution found nothing (an
+    /// address, or a name the FTS phrase path handles as before); empty means the question named
+    /// no one.
     pub(crate) fn scope_for(&self, value: Option<&str>) -> Vec<String> {
         let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
             return Vec::new();
@@ -236,8 +222,7 @@ impl Directory {
         }
         match self.resolve(&cleaned) {
             Resolution::PassThrough => {
-                // The router sometimes mangles an address with an
-                // internal space ("zor bia.example"). The squashed
+                // The router sometimes mangles an address with an internal space; the squashed
                 // twin phrases and LIKEs correctly, so both ride along.
                 if !cleaned.contains('@') && cleaned.contains('.') && cleaned.contains(' ') {
                     let squashed = cleaned.replace(' ', "");
