@@ -600,8 +600,9 @@ impl fmt::Display for OpenStoreError {
 /// Open (creating if needed) the store. The stamp decides: a fresh
 /// file builds the current schema; a store stamped by another build
 /// is wiped and recreated with it; a matching stamp opens as-is.
-/// Pragmas live outside the creation transaction — they are no-ops
-/// inside it. WAL is persistent in the file header; the rest are
+/// The `PRAGMA user_version` stamp is transactional and set inside
+/// the creation transaction, so a half-built file can never carry
+/// the stamp. WAL is persistent in the file header; the rest are
 /// per-connection.
 pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
     // The vec0 module must exist before any connection opens — the

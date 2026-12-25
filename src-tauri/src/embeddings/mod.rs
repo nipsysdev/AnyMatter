@@ -21,7 +21,7 @@ pub use fastembed_model::{FastEmbedEmbedder, E5_DIMS};
 pub use fetch::{ensure_model, FetchError, FetchOutcome, PINNED_TOTAL_BYTES};
 
 /// The one model home under an app-data root: every current and
-/// future embedder (and the dims-migration story) resolves its cache
+/// future embedder resolves its cache
 /// under this path instead of re-joining "models".
 pub fn models_home(app_data: &std::path::Path) -> std::path::PathBuf {
     app_data.join("models")

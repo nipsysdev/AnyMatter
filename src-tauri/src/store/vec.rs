@@ -439,7 +439,7 @@ mod tests {
     }
 
     /// The dims pin is self-enforcing: a vector of any other width
-    /// rejects at insert, so the migration's float[384] and
+    /// rejects at insert, so the vec0 column's float[384] and
     /// EMBEDDING_DIMS can never drift apart silently.
     #[test]
     fn wrong_width_vector_rejects_at_insert() {

@@ -3,7 +3,7 @@
 //! the capabilities question, an unknown person, the who-is backstop
 //! rescue, the deterministic plain sender list, and a fresh greeting.
 //! Runs ONLY on the dev machine against the LIVE store, opened
-//! strictly read-only: no migrations, no writes, no app launch.
+//! strictly read-only: no schema writes, no writes, no app launch.
 //!
 //! Answers are message-derived (PII): full text goes to artifacts
 //! under the out dir OUTSIDE the repo. Stdout and the JSON snapshot
