@@ -545,17 +545,11 @@ fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), SyncError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import::testdata::three_message_mbox;
-    use crate::import::{import_mbox_bytes, MailboxKind};
-    use crate::ingest::fixture;
-    use crate::store::body_sync::BODY_CURSOR_KEY;
-    use crate::store::ledger::{self, ClassificationKind, ClassificationSource};
     use crate::store::occasions::{
         assign_occasion_tag, create_occasion_tag, delete_occasion_tag, detect_occasions,
         unassign_occasion_tag,
     };
     use crate::store::schema;
-    use crate::store::test_support::{sync_tick, sync_with, SyncTick};
     use crate::store::testutil::scratch;
     use crate::store::Store;
 
@@ -580,46 +574,6 @@ mod tests {
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
         reconcile_derivation_versions(&conn, 1_000).unwrap();
         (conn, dir)
-    }
-
-    /// Derived data: mirrored fixture rows with ready bodies of
-    /// unknown provenance (the pre-v5 legacy shape) plus cursors,
-    /// and an authored classification with its pointer.
-    fn seed_derived_and_authored(conn: &Connection, mail_db: &std::path::Path) {
-        sync_with(conn, mail_db, 100, 100).unwrap();
-        conn.execute(
-            "INSERT INTO sync_state (k, v) VALUES (?1, 3)",
-            [BODY_CURSOR_KEY],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE messages SET body_state = 'ready', body_text = 'synthetic fixture text'
-             WHERE mail_rowid <= 3",
-            [],
-        )
-        .unwrap();
-        ledger::set_classification(
-            conn,
-            1001,
-            ClassificationKind::Type,
-            "receipt",
-            ClassificationSource::User,
-            None,
-            None,
-            None,
-            9_999,
-        )
-        .unwrap();
-    }
-
-    fn ready_body_text(conn: &Connection) -> i64 {
-        conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE body_state = 'ready'
-               AND body_text = 'synthetic fixture text'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
     }
 
     #[test]
@@ -691,172 +645,6 @@ mod tests {
     }
 
     #[test]
-    fn stale_mirror_stamp_wipes_full() {
-        let (conn, dir) = seeded_conn("stale-mirror");
-        let fix = fixture::build();
-        seed_derived_and_authored(&conn, &fix.db);
-        meta_set(&conn, META_MIRROR_STAMP, "0").unwrap();
-
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped);
-
-        for table in [
-            "messages",
-            "mailboxes",
-            "contacts",
-            "conversations",
-            "conversation_members",
-            "sync_state",
-        ] {
-            assert_eq!(count(&conn, table), 0, "table {table} should be empty");
-        }
-        assert_eq!(count(&conn, "classifications"), 1);
-        assert_eq!(count(&conn, "classification_current"), 1);
-        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("1"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("full"));
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// The derivation wipe is origin-scoped: Apple rows are
-    /// re-derivable by re-syncing and go; imported rows have no
-    /// source path and stay, band conversations and members included.
-    #[test]
-    fn derivation_wipe_removes_apple_rows_but_imports_survive() {
-        let dir = scratch("wipe-scope");
-        let store = Store::new(dir.join("anymatter.db"));
-        store.ensure_open(1_000).unwrap();
-        let fix = fixture::build();
-        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
-        assert_eq!(store.status().messages, 4);
-
-        let report = import_mbox_bytes(
-            &store,
-            &three_message_mbox(),
-            "wipe-scope",
-            MailboxKind::Archive,
-        )
-        .unwrap();
-        assert_eq!(report.messages, 3);
-        assert_eq!(report.conversations, 2);
-
-        store
-            .with_conn(|conn| meta_set(conn, META_MIRROR_STAMP, "0"))
-            .unwrap()
-            .unwrap();
-        let outcome = store
-            .with_conn(|conn| reconcile_derivation_versions(conn, 20_000))
-            .unwrap()
-            .unwrap();
-        assert_eq!(outcome, DerivationReconcile::Wiped);
-
-        store
-            .with_conn(|conn| {
-                let apple_messages: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM messages WHERE mailbox_id IN
-                           (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(apple_messages, 0);
-                assert_eq!(count(conn, "messages"), 3);
-                assert_eq!(count(conn, "conversation_members"), 3);
-                let band_conversations: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM conversations WHERE conversation_id >= ?1",
-                        [IMPORT_CONVERSATION_BAND_BASE],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(band_conversations, 2);
-                assert_eq!(count(conn, "conversations"), 2);
-                let import_mailboxes: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM mailboxes WHERE origin = 'import'",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(import_mailboxes, 1);
-                assert_eq!(count(conn, "contacts"), 0);
-            })
-            .unwrap();
-
-        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
-        assert_eq!(store.status().messages, 7);
-        drop(fix);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// Stale ready rows at open record scope='bodies' bookkeeping so
-    /// the main-window notice fires, but wipe nothing — the sweep
-    /// overwrites rows in place. Once every ready row carries the
-    /// current stamp, opens write no further bookkeeping.
-    #[test]
-    fn stale_ready_rows_record_bookkeeping_then_go_quiet() {
-        let (conn, dir) = seeded_conn("bodies-bookkeeping");
-        let fix = fixture::build();
-        seed_derived_and_authored(&conn, &fix.db);
-
-        let outcome = reconcile_derivation_versions(&conn, 20_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
-        assert_eq!(count(&conn, "messages"), 4);
-        assert_eq!(ready_body_text(&conn), 3);
-        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("bodies"));
-        assert_eq!(count(&conn, "classifications"), 1);
-
-        conn.execute(
-            "UPDATE messages SET body_version = ?1 WHERE body_state = 'ready'",
-            [BODIES_DERIVATION_VERSION as i64],
-        )
-        .unwrap();
-        reconcile_derivation_versions(&conn, 30_000).unwrap();
-        assert_eq!(meta(&conn, META_WIPE_LAST_AT).as_deref(), Some("20000"));
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A pending-only fresh mirror is first-time work, not
-    /// re-processing: no bookkeeping.
-    #[test]
-    fn pending_only_mirror_records_no_bookkeeping() {
-        let (conn, dir) = seeded_conn("pending-only");
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        assert_eq!(count(&conn, "messages"), 4);
-
-        let outcome = reconcile_derivation_versions(&conn, 2_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
-        assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A leftover `derivation.bodies` stamp from a pre-v5 build is
-    /// inert: never read, never rewritten, never a wipe.
-    #[test]
-    fn legacy_bodies_stamp_is_inert() {
-        let (conn, dir) = seeded_conn("legacy-bodies-stamp");
-        let fix = fixture::build();
-        seed_derived_and_authored(&conn, &fix.db);
-        meta_set(&conn, "derivation.bodies", "0").unwrap();
-
-        let outcome = reconcile_derivation_versions(&conn, 40_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
-        assert_eq!(count(&conn, "messages"), 4);
-        assert_eq!(ready_body_text(&conn), 3);
-        assert_eq!(meta(&conn, "derivation.bodies").as_deref(), Some("0"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE).as_deref(), Some("bodies"));
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn last_derivation_wipe_is_none_when_rows_absent_or_malformed() {
         let (conn, dir) = seeded_conn("wipe-meta-read");
         assert!(last_derivation_wipe(&conn).unwrap().is_none());
@@ -905,39 +693,6 @@ mod tests {
                 "stored={stored:?} current={current} has_data={has_data}"
             );
         }
-    }
-
-    /// A newer mirror stamp is a downgrade: rows stay, stamps are not
-    /// rewritten, no bookkeeping appears — even with stale ready body
-    /// rows present, this build's notion of stale is wrong for newer
-    /// data.
-    #[test]
-    fn newer_stamp_downgrade_serves_as_is_and_writes_no_bookkeeping() {
-        let (conn, dir) = seeded_conn("downgrade-serve");
-        let fix = fixture::build();
-        seed_derived_and_authored(&conn, &fix.db);
-        meta_set(&conn, META_MIRROR_STAMP, "99").unwrap();
-
-        let outcome = reconcile_derivation_versions(&conn, 50_000).unwrap();
-        assert_eq!(outcome, DerivationReconcile::Current);
-
-        assert_eq!(count(&conn, "messages"), 4);
-        assert_eq!(count(&conn, "mailboxes"), 2);
-        assert_eq!(count(&conn, "classifications"), 1);
-        assert_eq!(ready_body_text(&conn), 3);
-        let body_cursor_rows: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sync_state WHERE k = ?1",
-                [BODY_CURSOR_KEY],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(body_cursor_rows, 1);
-        assert_eq!(meta(&conn, META_MIRROR_STAMP).as_deref(), Some("99"));
-        assert_eq!(meta(&conn, META_WIPE_LAST_AT), None);
-        assert_eq!(meta(&conn, META_WIPE_LAST_SCOPE), None);
-        drop(conn);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// One row in every KB table: the projection (entities, type

@@ -8,9 +8,6 @@
 //! strings only, never message content, never file paths. Message
 //! bodies are derived at import time.
 
-#[cfg(test)]
-pub(crate) mod fixture;
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;

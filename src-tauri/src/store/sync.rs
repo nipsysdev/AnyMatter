@@ -3,8 +3,6 @@
 //! version the open-time heal gate stamps against. The engine's
 //! executable body (attach, bounded ticks, reconciles) left the tree
 //! with the Apple Mail poll loop. Imports write their rows directly.
-//! The test-seeding form of that body lives in `store::test_support`,
-//! compiled only under `cfg(test)`.
 //!
 //! PRIVACY: log lines carry phases and counts only, never
 //! message-derived text.

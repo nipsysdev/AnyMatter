@@ -422,30 +422,53 @@ mod tests {
         sender_rollup, AutomatedSenderCount, SenderRollup, SenderRow, DEFAULT_WINDOW_DAYS,
     };
     use super::*;
-    use crate::ingest::fixture;
+    use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::store::facts::{record_aggregate_facts, record_model_facts, Fact, FactStatus};
     use crate::store::schema;
-    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
+    use crate::store::Store;
 
     struct Harness {
         dir: std::path::PathBuf,
         conn: Connection,
     }
 
+    /// One inbox message from a@example.test and one sent message
+    /// from b@example.test, both import-written: b@ is the own
+    /// address the rollup must never surface.
     fn synced(tag: &str) -> Harness {
         let dir = scratch(tag);
-        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        drop(fix);
+        let db = dir.join("anymatter.db");
+        {
+            let store = Store::new(db.clone());
+            store.ensure_open(1_000).unwrap();
+            let sent = b"From b@example.test Wed Feb 19 23:05:00 2025\n\
+                 From: b@example.test\n\
+                 To: me@x.test\n\
+                 Subject: sent note\n\
+                 Date: Wed, 19 Feb 2025 23:05:00 +0000\n\
+                 Message-ID: <sent-note@x.test>\n\
+                 \n\
+                 Sent body words.\n";
+            import_mbox_bytes(&store, sent, "Sent", MailboxKind::Sent).unwrap();
+            let inbox = b"From a@example.test Wed Feb 19 23:11:40 2025\n\
+                 From: a@example.test\n\
+                 To: me@x.test\n\
+                 Subject: inbox note\n\
+                 Date: Wed, 19 Feb 2025 23:11:40 +0000\n\
+                 Message-ID: <inbox-note@x.test>\n\
+                 \n\
+                 Inbox body words.\n";
+            import_mbox_bytes(&store, inbox, "Inbox", MailboxKind::Archive).unwrap();
+        }
+        let conn = schema::open(&db).unwrap();
         Harness { dir, conn }
     }
 
-    /// One day past the fixture's newest message (1740000700): a
-    /// 1-day window excludes every fixture message; the 14-day
-    /// default window still sees the fixture's one live inbox sender
-    /// (a@example.test via message 1002).
+    /// One day past the newest corpus message (1740000700): a
+    /// 1-day window excludes every base message; the 14-day
+    /// default window still sees the inbox sender
+    /// (a@example.test).
     const NOW_S: i64 = 1_740_100_000;
 
     #[derive(Default)]
@@ -467,8 +490,17 @@ mod tests {
         }
     }
 
-    /// Mailbox 1 is the fixture INBOX, mailbox 2 its Sent Messages —
-    /// sent copies from b@example.test feed own_addresses.
+    /// The imported sent mailbox carries own-address mail; the
+    /// archive mailbox is the rollup's inbox side.
+    fn mailbox_id(conn: &Connection, sent: bool) -> i64 {
+        let sql = if sent {
+            "SELECT mail_rowid FROM mailboxes WHERE kind = 'sent' LIMIT 1"
+        } else {
+            "SELECT mail_rowid FROM mailboxes WHERE kind != 'sent' LIMIT 1"
+        };
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
     fn seed(conn: &Connection, s: Seed<'_>) {
         conn.execute(
             "INSERT INTO messages
@@ -476,7 +508,7 @@ mod tests {
                 date_sent, date_received, read, flagged, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 0, ?7)",
             params![
-                if s.sent { 2 } else { 1 },
+                mailbox_id(conn, s.sent),
                 s.message_id,
                 s.sender,
                 s.sender_name,
@@ -625,8 +657,8 @@ mod tests {
                 .unwrap();
             rows.collect::<rusqlite::Result<_>>().unwrap()
         };
-        // b@example.test owns the sent mailbox via fixture message
-        // 1003 and is excluded as an own address.
+        // b@example.test owns the sent mailbox via the imported sent
+        // message and is excluded as an own address.
         expected.retain(|sender| !sender.eq_ignore_ascii_case("b@example.test"));
         expected.sort();
 
@@ -1033,8 +1065,8 @@ mod tests {
     #[test]
     fn own_addresses_never_become_rows() {
         let h = synced("rollup-own-skip");
-        // b@example.test owns the sent mailbox via fixture message
-        // 1003.
+        // b@example.test owns the sent mailbox via the imported sent
+        // message.
         seed(
             &h.conn,
             Seed {

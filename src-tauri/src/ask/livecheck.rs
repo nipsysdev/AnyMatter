@@ -67,10 +67,25 @@ use crate::ask::router::RouterDecision;
 use crate::mlx::frontdoor::{self, ClaimGuard};
 use crate::mlx::lifecycle::kill_group;
 use crate::mlx::runtime::{FrontDoor, DEFAULT_MODEL};
-use crate::store::test_support::percent_encode_path;
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(1500);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// Percent-encode a filesystem path for a SQLite URI: keep
+/// unreserved characters (and `/`), encode everything else as `%XX`
+/// UTF-8 bytes, e.g. the space in `Envelope Index`.
+fn percent_encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                out.push(*byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
 
 /// The clock-pin file stamped beside a provisioned corpus store by
 /// `corpus` provisioning; carries the manifest's `observed_as_of`.

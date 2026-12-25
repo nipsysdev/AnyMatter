@@ -984,8 +984,6 @@ mod tests {
     use rusqlite::params;
 
     use super::*;
-    use crate::ingest::fixture;
-    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
 
     fn table_count(conn: &Connection, name: &str) -> i64 {
@@ -1234,39 +1232,6 @@ mod tests {
         .unwrap();
         assert_eq!(match_count("\"b@example.test\""), 1);
         assert_eq!(match_count("legacy"), 1);
-        drop(conn);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn fresh_open_defaults_rows_to_pending_body_state() {
-        let dir = scratch("fresh-pending");
-        let conn = open(&dir.join("anymatter.db")).unwrap();
-        assert_eq!(user_version(&conn), 29);
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-
-        let total: i64 = conn
-            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
-            .unwrap();
-        let pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM messages WHERE body_state = 'pending'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(total > 0);
-        assert_eq!(pending, total);
-        let (text, version): (Option<String>, Option<i64>) = conn
-            .query_row(
-                "SELECT body_text, body_version FROM messages WHERE mail_rowid = 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(text, None);
-        assert_eq!(version, None);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }

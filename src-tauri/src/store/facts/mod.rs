@@ -559,10 +559,8 @@ pub(crate) use tests::{live_facts, record_model_facts};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::fixture;
     use crate::store::rebuild::wipe_derived;
     use crate::store::schema;
-    use crate::store::test_support::sync_with;
     use crate::store::testutil::scratch;
     use crate::store::Store;
 
@@ -1595,19 +1593,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The derived wipe leaves import mail rows in place (their
+    /// derivation is not stale by construction) and authored facts and
+    /// extraction bookkeeping survive it untouched.
     #[test]
-    fn facts_and_extractions_survive_mirror_wipe() {
+    fn facts_and_extractions_survive_derived_wipe() {
         let (conn, dir) = opened("wipe-survival");
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+             VALUES (-1, 'import://wipe-survival', 'acct', 'Wipe Survival', 'archive', 'import')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (-1, -1, -1)",
+            [],
+        )
+        .unwrap();
         record_model_facts(
             &conn,
-            1001,
-            Some(1001),
+            -1,
+            Some(-1),
             1,
             Some("gemma-x"),
             None,
-            &[fact("topic", "1001", "topic", "fixture-topic")],
+            &[fact("topic", "-1", "topic", "import-topic")],
             1_000,
         )
         .unwrap();
@@ -1625,7 +1635,7 @@ mod tests {
 
         wipe_derived(&conn).unwrap();
 
-        assert_eq!(count(&conn, "messages"), 0);
+        assert_eq!(count(&conn, "messages"), 1);
         assert_eq!(count(&conn, "facts"), 2);
         assert_eq!(count(&conn, "message_extractions"), 1);
         let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();

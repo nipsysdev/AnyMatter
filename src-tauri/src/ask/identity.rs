@@ -499,11 +499,9 @@ mod tests {
     }
 
     #[test]
-    fn directory_loads_from_a_synced_store_with_facts() {
+    fn directory_loads_from_a_store_with_facts() {
         let dir = crate::store::testutil::scratch("ask-identity");
         let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = crate::ingest::fixture::build();
-        crate::store::test_support::sync_with(&conn, &fix.db, 100, 100).unwrap();
 
         let empty = Directory::load(&conn).unwrap();
         assert_eq!(empty.resolve("Rollo"), Resolution::PassThrough);
@@ -560,7 +558,6 @@ mod tests {
         assert_eq!(loaded.display_name("me@x.test"), None);
         assert_eq!(loaded.resolve("Alex Salinas"), Resolution::PassThrough);
         drop(conn);
-        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

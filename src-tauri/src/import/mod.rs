@@ -10,8 +10,8 @@
 //! Id allocation stays disjoint by construction. Import mail_rowids
 //! and message_ids are strictly negative and continue downward.
 //! The store's watermark and range sweeps operate on positive ranges
-//! only; only the test-seeding sync in `store::test_support` touches
-//! negative rows. Conversation ids live in a reserved high band.
+//! only, so negative import rows can never collide with or be swept
+//! by them. Conversation ids live in a reserved high band.
 //! Downstream code treats any id <= 0 as "unthreaded". Band ids stay
 //! positive and above every conversation id the store holds
 //! otherwise.
@@ -274,7 +274,6 @@ impl ImportIds {
         };
         // SAFETY: import mail_rowids/message_ids are strictly negative,
         // continuing downward — the store's watermark and range sweeps
-        // (only the test-seeding sync in store::test_support remains)
         // operate on positive ranges, so these allocations can never
         // collide with or be swept by them. Conversation ids
         // are the opposite case: consumers treat id <= 0 as "unthreaded",
@@ -796,8 +795,6 @@ pub(crate) mod testdata {
 mod tests {
     use super::testdata::{parity_mbox, two_message_mbox};
     use super::*;
-    use crate::ingest::fixture;
-    use crate::store::test_support::{sync_tick, SyncTick};
     use crate::store::testutil::scratch;
     use rusqlite::OptionalExtension;
     use std::path::PathBuf;
@@ -1633,81 +1630,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The join lookup only ever matches import-origin rows: even an
-    /// apple message carrying the referenced mid keeps its own
-    /// conversation, and the batch lands in a fresh band id.
-    #[test]
-    fn apple_origin_conversations_are_never_joined() {
-        let (store, dir) = store_with("apple-guard");
-        let fix = fixture::build();
-        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
-
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE messages SET rfc_message_id = 'root@example.test'
-                      WHERE message_id = 1001",
-                    [],
-                )
-                .unwrap();
-            })
-            .unwrap();
-        let apple_conversation: Option<i64> = store
-            .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT conversation_id FROM messages WHERE message_id = 1001",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap()
-            })
-            .unwrap();
-
-        let reply = b"From bob@example.test Fri Feb 21 09:00:00 2025\n\
-             From: bob@example.test\n\
-             To: ann@example.test\n\
-             Subject: Re: Root note\n\
-             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
-             Message-ID: <reply@example.test>\n\
-             In-Reply-To: <root@example.test>\n\
-             \n\
-             Reply body.\n";
-        import_mbox_bytes(&store, reply, "late", MailboxKind::Archive).unwrap();
-
-        store
-            .with_conn(|conn| {
-                let apple_now: Option<i64> = conn
-                    .query_row(
-                        "SELECT conversation_id FROM messages WHERE message_id = 1001",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(apple_now, apple_conversation);
-                assert!(apple_conversation.unwrap() < IMPORT_CONVERSATION_BAND_BASE);
-                let imported: Option<i64> = conn
-                    .query_row(
-                        "SELECT conversation_id FROM messages WHERE mail_rowid < 0",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert!(imported.unwrap() >= IMPORT_CONVERSATION_BAND_BASE);
-                assert_ne!(imported, apple_conversation);
-                let apple_members: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM conversation_members WHERE conversation_id = ?1",
-                        [apple_conversation],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(apple_members, 2);
-            })
-            .unwrap();
-
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
     #[test]
     fn same_stem_twice_is_a_store_error() {
         let (store, dir) = store_with("collision");
@@ -1808,80 +1730,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A sender seen in two imports merges into one contact row:
+    /// counts accumulate and the seen window spans both imports.
     #[test]
-    fn second_import_into_synced_store_descends_below_first() {
-        let (store, dir) = store_with("synced-twice");
-        let fix = fixture::build();
-        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
-
-        import_mbox_bytes(&store, &parity_mbox(), "one", MailboxKind::Archive).unwrap();
-        let second =
-            import_mbox_bytes(&store, &parity_mbox(), "two", MailboxKind::Archive).unwrap();
-        assert_eq!(second.mailbox_mail_rowid, -2);
-
-        store
-            .with_conn(|conn| {
-                let import_mailboxes: Vec<i64> = conn
-                    .prepare(
-                        "SELECT mail_rowid FROM mailboxes WHERE origin = 'import'
-                          ORDER BY mail_rowid",
-                    )
-                    .unwrap()
-                    .query_map([], |r| r.get(0))
-                    .unwrap()
-                    .collect::<Result<_, _>>()
-                    .unwrap();
-                assert_eq!(import_mailboxes, vec![-2, -1]);
-                let second_rowids: Vec<i64> = conn
-                    .prepare("SELECT mail_rowid FROM messages WHERE mailbox_id = -2")
-                    .unwrap()
-                    .query_map([], |r| r.get(0))
-                    .unwrap()
-                    .collect::<Result<_, _>>()
-                    .unwrap();
-                assert_eq!(second_rowids, vec![-6, -5, -4]);
-                let apple: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM messages WHERE mailbox_id > 0",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(apple, 4);
-            })
-            .unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// An import sender matching an Apple contact merges into it:
-    /// counts accumulate and seen windows min/max across origins.
-    #[test]
-    fn import_sender_merges_into_existing_apple_contact() {
+    fn import_sender_merges_across_imports() {
         let (store, dir) = store_with("contact-merge");
-        let fix = fixture::build();
-        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
+        import_mbox_bytes(&store, &parity_mbox(), "first", MailboxKind::Archive).unwrap();
 
-        let mbox = b"From a@example.test Fri Feb 21 09:00:00 2025\n\
-                     From: a@example.test\n\
-                     To: x@example.test\n\
-                     Subject: later reply\n\
-                     Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+        let later = b"From bob@example.test Sat Feb 22 09:00:00 2025\n\
+                     From: bob@example.test\n\
+                     To: ann@example.test\n\
+                     Subject: another note\n\
+                     Date: Sat, 22 Feb 2025 09:00:00 +0000\n\
                      Message-ID: <later@example.test>\n\
                      \n\
                      Later body words.\n";
-        import_mbox_bytes(&store, mbox, "merge", MailboxKind::Archive).unwrap();
+        import_mbox_bytes(&store, later, "second", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
                 let (first, last, count): (i64, i64, i64) = conn
                     .query_row(
                         "SELECT first_seen, last_seen, message_count
-                           FROM contacts WHERE address = 'a@example.test'",
+                           FROM contacts WHERE address = 'bob@example.test'",
                         [],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .unwrap();
-                assert_eq!((first, last, count), (1_740_000_300, REPLY_DATE, 2));
+                assert_eq!((first, last, count), (REPLY_DATE, 1_740_214_800, 2));
             })
             .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2005,69 +1881,6 @@ mod tests {
             .unwrap();
         assert!(fts_hits(&store, "xenonflax").is_empty());
         assert_eq!(fts_hits(&store, "headers").len(), 1);
-
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn imported_rows_survive_apple_sync_sweeps() {
-        let (store, dir) = store_with("coexist");
-        let fix = fixture::build();
-        assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
-        assert_eq!(store.status().messages, 4);
-
-        import_mbox_bytes(&store, &parity_mbox(), "coexist", MailboxKind::Archive).unwrap();
-
-        for _ in 0..3 {
-            assert!(matches!(sync_tick(&store, &fix.db), SyncTick::Ran(_)));
-        }
-
-        store
-            .with_conn(|conn| {
-                let imported_mailboxes: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM mailboxes WHERE origin = 'import'",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(imported_mailboxes, 1);
-                let imported_messages: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM messages WHERE mailbox_id IN
-                           (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(imported_messages, 3);
-                let imported_ready: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM messages
-                          WHERE mailbox_id IN
-                            (SELECT mail_rowid FROM mailboxes WHERE origin = 'import')
-                            AND body_state = 'ready'",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(imported_ready, 3);
-                let apple_messages: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM messages WHERE mailbox_id IN
-                           (SELECT mail_rowid FROM mailboxes WHERE origin = 'apple')",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(apple_messages, 4);
-                let conversations: i64 = conn
-                    .query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0))
-                    .unwrap();
-                assert_eq!(conversations, 4);
-            })
-            .unwrap();
-        assert_eq!(store.status().messages, 7);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

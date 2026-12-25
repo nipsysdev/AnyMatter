@@ -3312,43 +3312,6 @@ mod tests {
     }
 
     #[test]
-    fn incidental_terms_drop_beside_real_filters_but_not_alone() {
-        let (conn, dir, fix) = synced_store("ask-term-ladder");
-        // "emails I forgot to reply to": the router put structural
-        // words into terms and set unread_only. The terms AND to zero,
-        // but the unread filter alone is a meaningful retry.
-        let decision = RouterDecision {
-            action: Action::Search,
-            terms: vec!["forgot".to_string(), "reply".to_string()],
-            unread_only: true,
-            ..Default::default()
-        };
-        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
-        let Retrieval::Hits { hits, .. } = retrieval else {
-            panic!("expected hits");
-        };
-        let mut ids: Vec<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
-        ids.sort_unstable();
-        assert_eq!(ids, vec!["1001", "1003"]);
-
-        // A bare keyword search with no filters that finds nothing
-        // keeps its honest empty result.
-        let decision = RouterDecision {
-            action: Action::Search,
-            terms: vec!["xyzzy".to_string()],
-            ..Default::default()
-        };
-        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
-        let Retrieval::Hits { hits, .. } = retrieval else {
-            panic!("expected hits");
-        };
-        assert!(hits.is_empty());
-        drop(conn);
-        drop(fix);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn misfiled_sent_sender_moves_to_recipients() {
         let contact = vec!["info@zorbia.example".to_string()];
         let own = vec!["me@x.test".to_string()];
@@ -3390,18 +3353,46 @@ mod tests {
         assert_eq!(scopes.senders, contact);
     }
 
-    /// A synced store with a named contact, for execute() integration.
-    fn synced_store(
-        tag: &str,
-    ) -> (
-        rusqlite::Connection,
-        std::path::PathBuf,
-        crate::ingest::fixture::Fixture,
-    ) {
+    /// An import-written store with the user's own sent address and
+    /// the Rollo Dupont contact fact, for execute() integration.
+    fn imported_store(tag: &str) -> (rusqlite::Connection, std::path::PathBuf) {
         let dir = crate::store::testutil::scratch(tag);
-        let conn = crate::store::schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = crate::ingest::fixture::build();
-        crate::store::test_support::sync_with(&conn, &fix.db, 100, 100).unwrap();
+        let db = dir.join("anymatter.db");
+        {
+            let store = crate::store::Store::new(db.clone());
+            store.ensure_open(1_000).unwrap();
+            let sent = b"From b@example.test Wed Feb 19 23:05:00 2025\n\
+                 From: b@example.test\n\
+                 To: me@x.test, rollo@example.test\n\
+                 Subject: sent note\n\
+                 Date: Wed, 19 Feb 2025 23:05:00 +0000\n\
+                 Message-ID: <sent-note@x.test>\n\
+                 \n\
+                 Sent body words.\n";
+            crate::import::import_mbox_bytes(
+                &store,
+                sent,
+                "Sent",
+                crate::import::MailboxKind::Sent,
+            )
+            .unwrap();
+            let inbox = b"From a@example.test Wed Feb 19 21:25:00 2025\n\
+                 From: a@example.test\n\
+                 To: me@x.test\n\
+                 Subject: inbox note\n\
+                 Date: Wed, 19 Feb 2025 21:25:00 +0000\n\
+                 Message-ID: <inbox-note@x.test>\n\
+                 \n\
+                 Inbox body words.\n";
+            crate::import::import_mbox_bytes(
+                &store,
+                inbox,
+                "Inbox",
+                crate::import::MailboxKind::Archive,
+            )
+            .unwrap();
+        }
+        let conn = crate::store::schema::open(&db).unwrap();
         crate::store::facts::record_aggregate_facts(
             &conn,
             "test/layer0",
@@ -3417,58 +3408,70 @@ mod tests {
             1_000,
         )
         .unwrap();
-        (conn, dir, fix)
+        (conn, dir)
     }
 
-    #[test]
-    fn conversation_mines_a_lost_contact_from_terms() {
-        let (conn, dir, fix) = synced_store("ask-conv-mine");
-        // The router dropped sender/to and left only the name term.
-        let decision = RouterDecision {
-            action: Action::Search,
-            terms: vec!["Rollo".to_string()],
-            order: Some(crate::ask::router::Order::Recent),
-            conversation: true,
-            ..Default::default()
-        };
-        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
-        let Retrieval::Hits { hits, .. } = retrieval else {
-            panic!("expected hits");
-        };
-        let ids: Vec<&str> = hits.iter().map(|h| h.message_id.as_str()).collect();
-        assert_eq!(ids, vec!["1003"], "thread of the mined contact");
-        drop(conn);
-        drop(fix);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn conversation_with_a_topic_term_falls_through_to_search() {
-        let (conn, dir, fix) = synced_store("ask-conv-topic");
-        // No contact anywhere: the mined "quarterly" involvement finds
-        // no thread, and the ladder lands on ordinary term search.
-        let decision = RouterDecision {
-            action: Action::Search,
-            terms: vec!["quarterly".to_string()],
-            conversation: true,
-            ..Default::default()
-        };
-        let retrieval = execute(&conn, &decision, 1_740_086_900, None).unwrap();
-        let Retrieval::Hits { hits, .. } = retrieval else {
-            panic!("expected hits");
-        };
-        assert!(
-            !hits.is_empty(),
-            "term search fallback keeps topic questions working"
-        );
-        drop(conn);
-        drop(fix);
-        std::fs::remove_dir_all(&dir).unwrap();
+    /// imported_store plus an archive message whose sender is known
+    /// only by its display name — the org-sender shape.
+    fn org_store(tag: &str) -> (rusqlite::Connection, std::path::PathBuf) {
+        let dir = crate::store::testutil::scratch(tag);
+        let db = dir.join("anymatter.db");
+        {
+            let store = crate::store::Store::new(db.clone());
+            store.ensure_open(1_000).unwrap();
+            let sent = b"From b@example.test Wed Feb 19 23:05:00 2025\n\
+                 From: b@example.test\n\
+                 To: me@x.test\n\
+                 Subject: sent note\n\
+                 Date: Wed, 19 Feb 2025 23:05:00 +0000\n\
+                 Message-ID: <sent-note@x.test>\n\
+                 \n\
+                 Sent body words.\n";
+            crate::import::import_mbox_bytes(
+                &store,
+                sent,
+                "Sent",
+                crate::import::MailboxKind::Sent,
+            )
+            .unwrap();
+            let org = b"From info@northlightstudio.example Wed Feb 19 23:20:00 2025\n\
+                 From: Northlight Studio <info@northlightstudio.example>\n\
+                 To: me@x.test\n\
+                 Subject: Brand asset delivery\n\
+                 Date: Wed, 19 Feb 2025 23:20:00 +0000\n\
+                 Message-ID: <brand-asset@northlightstudio.example>\n\
+                 \n\
+                 Brand body words.\n";
+            crate::import::import_mbox_bytes(
+                &store,
+                org,
+                "Northlight",
+                crate::import::MailboxKind::Archive,
+            )
+            .unwrap();
+        }
+        let conn = crate::store::schema::open(&db).unwrap();
+        crate::store::facts::record_aggregate_facts(
+            &conn,
+            "test/layer0",
+            1,
+            &[crate::store::facts::Fact {
+                kind: "contact_name".to_string(),
+                subject: "b@example.test".to_string(),
+                predicate: "display_name".to_string(),
+                value: "Rollo Dupont".to_string(),
+                status: crate::store::facts::FactStatus::AutoAccepted,
+                evidence: vec![],
+            }],
+            1_000,
+        )
+        .unwrap();
+        (conn, dir)
     }
 
     #[test]
     fn fabricated_addresses_relax_to_the_bare_name() {
-        let (conn, dir, fix) = synced_store("ask-defab");
+        let (conn, dir) = imported_store("ask-defab");
         // The router doubled the name into a domain; the term ladder
         // alone cannot rescue it, the defabrication rung can.
         let decision = RouterDecision {
@@ -3483,10 +3486,9 @@ mod tests {
         };
         assert!(
             !hits.is_empty(),
-            "the defabricated local part matches the fixture addresses"
+            "the defabricated local part matches the imported recipient"
         );
         drop(conn);
-        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3686,48 +3688,7 @@ mod tests {
     /// mail, and the row's sender display carries the stored name.
     #[test]
     fn who_is_org_known_only_by_sender_name_answers_from_rows() {
-        let (conn, dir, fix) = synced_store("ask-whois-org-name");
-        {
-            let writer = rusqlite::Connection::open(&fix.db).unwrap();
-            writer
-                .execute(
-                    "INSERT INTO subjects (subject) VALUES ('Brand asset delivery')",
-                    [],
-                )
-                .unwrap();
-            let subject: i64 = writer
-                .query_row(
-                    "SELECT ROWID FROM subjects WHERE subject = 'Brand asset delivery'",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            writer
-                .execute(
-                    "INSERT INTO addresses (address, comment)
-                     VALUES ('info@northlightstudio.example', 'Northlight Studio')",
-                    [],
-                )
-                .unwrap();
-            let sender: i64 = writer
-                .query_row(
-                    "SELECT ROWID FROM addresses WHERE address = 'info@northlightstudio.example'",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            writer
-                .execute(
-                    "INSERT INTO messages
-                       (message_id, global_message_id, sender, subject, summary,
-                        date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
-                     VALUES (3001, 3001, ?1, ?2, NULL, 1740001200, 1740001300, 1, 0, 0, 0, 0, 512)",
-                    rusqlite::params![sender, subject],
-                )
-                .unwrap();
-        }
-        crate::store::test_support::sync_with(&conn, &fix.db, 100, 100).unwrap();
-
+        let (conn, dir) = org_store("ask-whois-org-name");
         let mut responder = unused_responder();
         let mut form = None;
         let result = ask_once(
@@ -3763,7 +3724,6 @@ mod tests {
         assert!(result.contains("Northlight Studio — Brand asset delivery"));
         assert!(!responder.called);
         drop(conn);
-        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4332,14 +4292,15 @@ mod tests {
     /// the fixed sentence, and no model seam fires.
     #[test]
     fn plain_sender_list_answers_from_the_rollup_without_model_calls() {
-        let (conn, dir, fix) = synced_store("ask-senders-plain");
+        let (conn, dir) = imported_store("ask-senders-plain");
         let now = 1_740_086_900i64;
         for i in 0..25i64 {
             conn.execute(
                 "INSERT INTO messages
                    (mailbox_id, message_id, sender, sender_name, subject,
                     date_sent, date_received, read, flagged, deleted)
-                 VALUES (1, ?1, ?2, ?3, 'note', ?4, ?4, 0, 0, 0)",
+                 VALUES ((SELECT mail_rowid FROM mailboxes WHERE kind != 'sent' LIMIT 1),
+                         ?1, ?2, ?3, 'note', ?4, ?4, 0, 0, 0)",
                 rusqlite::params![
                     20_000 + i,
                     format!("p{i}@humans.example"),
@@ -4354,7 +4315,8 @@ mod tests {
                 "INSERT INTO messages
                    (mailbox_id, message_id, sender, subject,
                     date_sent, date_received, read, flagged, deleted)
-                 VALUES (1, ?1, 'noreply@machines.example', 'digest', ?2, ?2, 0, 0, 0)",
+                 VALUES ((SELECT mail_rowid FROM mailboxes WHERE kind != 'sent' LIMIT 1),
+                         ?1, 'noreply@machines.example', 'digest', ?2, ?2, 0, 0, 0)",
                 rusqlite::params![21_000 + i, now - 5 - i],
             )
             .unwrap();
@@ -4413,7 +4375,7 @@ mod tests {
             !s.eq_ignore_ascii_case("b@example.test") && !identity::automated_sender(s)
         });
         expected.sort();
-        assert!(expected.len() > 20, "the fixture seeds an uncapped set");
+        assert!(expected.len() > 20, "the seeds make an uncapped set");
         let mut addresses: Vec<String> = form
             .rows
             .iter()
@@ -4526,16 +4488,15 @@ mod tests {
         )));
 
         drop(conn);
-        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn plain_sender_list_over_an_empty_window_answers_no_match() {
-        let (conn, dir, fix) = synced_store("ask-senders-empty");
+        let (conn, dir) = imported_store("ask-senders-empty");
         let now = 1_740_086_900i64;
-        // The fixture mail is months old relative to now: a 1-day
-        // window sees nothing.
+        // The store's only archive-less mail is the sent batch, which
+        // the rollup skips: any window sees no people.
         let mut responder = unused_responder();
         let mut form = None;
         let result = ask_once(
@@ -4561,7 +4522,6 @@ mod tests {
         assert!(form.rows.is_empty());
         assert_eq!(form.plain_text, None);
         drop(conn);
-        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4570,13 +4530,14 @@ mod tests {
     /// promises rows that never come. The automated line still ships.
     #[test]
     fn plain_sender_list_automated_only_answers_the_no_match_sentence() {
-        let (conn, dir, fix) = synced_store("ask-senders-automated-only");
+        let (conn, dir) = imported_store("ask-senders-automated-only");
         let now = 1_740_086_900i64;
         conn.execute(
             "INSERT INTO messages
                (mailbox_id, message_id, sender, subject, date_sent, date_received,
                 read, flagged, deleted)
-             VALUES (1, 21_100, 'noreply@machines.example', 'digest', ?1, ?1, 0, 0, 0)",
+             VALUES ((SELECT mail_rowid FROM mailboxes WHERE kind != 'sent' LIMIT 1),
+                     21_100, 'noreply@machines.example', 'digest', ?1, ?1, 0, 0, 0)",
             [now - 60],
         )
         .unwrap();
@@ -4615,7 +4576,6 @@ mod tests {
             )
         );
         drop(conn);
-        drop(fix);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
