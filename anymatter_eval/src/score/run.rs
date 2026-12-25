@@ -294,7 +294,6 @@ fn version_stamps(versions: &crate::client::docs::Versions) -> Vec<String> {
         format!("extraction {}", versions.extraction_version),
         format!("layer0 {}", versions.layer0_version),
         format!("bodies {}", versions.bodies_derivation_version),
-        format!("mirror {}", versions.mirror_derivation_version),
         format!("typed {}", versions.typed_facts),
     ]
 }
@@ -742,7 +741,6 @@ mod tests {
                 extraction_version: 3,
                 layer0_version: 2,
                 bodies_derivation_version: 4,
-                mirror_derivation_version: 1,
                 typed_facts: 1,
             },
             messages,
@@ -851,7 +849,7 @@ mod tests {
         assert!(outcome.report.contains("scenario: run-fixture"));
         assert!(outcome
             .report
-            .contains("versions: extraction 3 · layer0 2 · bodies 4 · mirror 1 · typed 1"));
+            .contains("versions: extraction 3 · layer0 2 · bodies 4 · typed 1"));
         assert!(outcome.report.contains("git: abc1234"));
         assert!(
             outcome.report.contains("acc 1.00"),

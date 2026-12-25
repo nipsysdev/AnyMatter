@@ -17,7 +17,6 @@ use crate::store::facts::layer0::LAYER0_VERSION;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
 use crate::store::facts::typed::TYPED_FACTS_VERSION;
 use crate::store::occasions::list_occasion_tags;
-use crate::store::sync::MIRROR_DERIVATION_VERSION;
 use crate::store::Store;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +24,6 @@ pub struct Versions {
     pub extraction_version: u64,
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
-    pub mirror_derivation_version: u64,
     /// Stamp of the typed-facts sweep; older payloads decode with 0.
     #[serde(default)]
     pub typed_facts: u64,
@@ -37,7 +35,6 @@ impl Versions {
             extraction_version: EXTRACTION_VERSION,
             layer0_version: LAYER0_VERSION,
             bodies_derivation_version: BODIES_DERIVATION_VERSION,
-            mirror_derivation_version: MIRROR_DERIVATION_VERSION,
             typed_facts: TYPED_FACTS_VERSION,
         }
     }
@@ -291,9 +288,12 @@ fn matter_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MatterLabe
 }
 
 fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLabel>> {
+    // The import path always inserts the mailbox row, so the origin
+    // fallback only covers an impossible row; 'import' is the honest
+    // neutral value.
     let mut messages_stmt = conn.prepare(
         "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
-                COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
+                COALESCE(mb.origin, 'import'), m.subject, m.sender, m.date_sent,
                 m.body_state, me.state, me.fail_reason,
                 cc.category, cc.source, cg.category, cg.source
            FROM messages m
@@ -452,7 +452,6 @@ mod tests {
                 extraction_version: EXTRACTION_VERSION,
                 layer0_version: LAYER0_VERSION,
                 bodies_derivation_version: BODIES_DERIVATION_VERSION,
-                mirror_derivation_version: MIRROR_DERIVATION_VERSION,
                 typed_facts: TYPED_FACTS_VERSION,
             }
         );

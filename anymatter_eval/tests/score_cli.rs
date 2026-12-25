@@ -208,8 +208,7 @@ fn fixture_record(manifest: &Path, world_hash: &str) -> serde_json::Value {
                 "versions": {
                     "extraction_version": 3,
                     "layer0_version": 2,
-                    "bodies_derivation_version": 4,
-                    "mirror_derivation_version": 1
+                    "bodies_derivation_version": 4
                 },
                 "messages": [
                     {

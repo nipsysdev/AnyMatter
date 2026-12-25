@@ -376,7 +376,6 @@ pub(crate) mod fixture {
                 extraction_version: 3,
                 layer0_version: 2,
                 bodies_derivation_version: 4,
-                mirror_derivation_version: 1,
                 typed_facts: 1,
             },
             messages,

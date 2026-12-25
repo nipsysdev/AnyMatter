@@ -11,7 +11,6 @@ pub struct Versions {
     pub extraction_version: u64,
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
-    pub mirror_derivation_version: u64,
     /// Stamp of the typed-facts sweep; payloads from CLI builds
     /// before the field decode with 0.
     pub typed_facts: u64,
@@ -415,7 +414,7 @@ mod tests {
             r#"{"schema_version":1,
                 "store":{"active":true,"messages":149},
                 "model":{"configured":true,"base_url":"http://127.0.0.1:8787","model":"m","healthy":true,"warming":false},
-                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1},
                 "some_future_field":true}"#,
         )
         .unwrap();
@@ -437,7 +436,7 @@ mod tests {
     fn flattened_pipeline_status_decodes() {
         let doc: PipelineStatusDoc = serde_json::from_str(
             r#"{"schema_version":1,
-                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1},
                 "running":false,"processed":2,"extracted":2,"terminal_failed":0,"retryable":0,
                 "idle_done":true,"last_error":null}"#,
         )
@@ -540,7 +539,7 @@ mod tests {
     fn labels_doc_decodes_message_and_fact_rows() {
         let doc: LabelsDoc = serde_json::from_str(
             r#"{"schema_version":1,
-                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1},
                 "messages":[{ "rfc_message_id":"e001.s@northlightstudio.example","message_id":-1,"mail_rowid":-1,
                               "conversation_id":1,"origin":"import","subject":"S","sender":"a@b.example",
                               "date_sent":100,"body_state":"ready","extraction_state":"extracted",
@@ -684,7 +683,7 @@ mod tests {
         let doc: LabelsDoc = serde_json::from_str(
             r#"{"schema_version":1,
                 "versions":{"extraction_version":3,"layer0_version":1,
-                            "bodies_derivation_version":4,"mirror_derivation_version":1,
+                            "bodies_derivation_version":4,
                             "typed_facts":1},
                 "messages":[],
                 "conversations":[],
