@@ -1,28 +1,44 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import MainPanel from "./MainPanel";
-import { selectPill } from "./StatusPill";
-import { $mlxStatus, type MlxStatus } from "../mlx/store";
+import {
+  $accountStatus,
+  $accountDialog,
+  $accountStatusFailed,
+  initAccount,
+  STATUS_RETRY_DELAYS_MS,
+} from "../account/store";
+import { mboxAccount, noSourceAccount } from "../account/account-test-fixtures";
+import { flush } from "../account/dialog-test-helpers";
+import { $mlxStatus } from "../mlx/store";
 import { readyStatus } from "../mlx/fixtures";
-import { $storeStatus, type StoreStatus } from "../store/store";
-import { storeStatus } from "../store/fixtures";
-import { jobsStatus } from "../jobs/fixtures";
-import { $openMenu } from "./menus";
 import { mockCommands } from "../../testing/mock-commands";
+import type { AccountStatus } from "../account/ipc";
+
+const mboxStatus = mboxAccount("Archive");
+const noSourceStatus = noSourceAccount();
 
 beforeEach(() => {
+  // Reset before the mock install, never after it: the dialog's always-on
+  // progress subscription unlistens during RTL cleanup, and an unlisten
+  // landing on a cleared mock rejects unhandled.
+  clearMocks();
   $mlxStatus.set(null);
-  $storeStatus.set(null);
-  $openMenu.set(null);
+  $accountStatus.set(null);
+  $accountStatusFailed.set(false);
+  $accountDialog.set(null);
 });
 
 afterEach(() => {
-  clearMocks();
+  vi.runOnlyPendingTimers();
+  vi.useRealTimers();
 });
 
-function setup() {
+function setup(account: AccountStatus | null = mboxStatus) {
+  vi.useFakeTimers();
   mockCommands(() => null);
+  $accountStatus.set(account);
 }
 
 describe("MainPanel composition", () => {
@@ -36,33 +52,35 @@ describe("MainPanel composition", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
   });
 
-  it("keeps the toolbar to the title and status pill — no settings gear", () => {
+  it("keeps the toolbar to the title and the source handle — no settings gear", () => {
     setup();
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
     const buttons = within(screen.getByRole("banner")).getAllByRole("button");
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Status"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["Archive - 12,400 messages"]);
   });
 
-  it("shows the mirrored message count in the status pill once ready", () => {
-    setup();
-    $mlxStatus.set(readyStatus);
-    $storeStatus.set(storeStatus({ messages: 3 }));
-    render(<MainPanel />);
-
-    expect(screen.getByText("3 messages")).toBeDefined();
-  });
-
-  it("opens the pill menu", () => {
+  it("opens the switcher dialog from the handle", () => {
     setup();
     $mlxStatus.set(readyStatus);
     render(<MainPanel />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Status" }));
-    expect(
-      screen.getByRole("button", { name: "Status" }).getAttribute("aria-expanded"),
-    ).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Archive - 12,400 messages" }));
+    expect($accountDialog.get()).toEqual({ mode: "switcher" });
+    expect(screen.getByRole("dialog", { name: "Connect a .mbox file" })).toBeDefined();
+  });
+
+  it("blocks with the first-run dialog while no source is set, hiding the main panel", () => {
+    setup(noSourceStatus);
+    const { container } = render(<MainPanel />);
+
+    expect($accountDialog.get()).toEqual({ mode: "first-run" });
+    expect(screen.getByRole("dialog", { name: "Connect a .mbox file" })).toBeDefined();
+    expect(screen.getByText(/Import a mail archive/)).toBeDefined();
+    // container query: the aria-hidden sits on the wrapper the view owns.
+    // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
+    expect(container.querySelector(".main")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("keeps Settings out of the main window — it lives in the menu bar's own window", () => {
@@ -92,45 +110,58 @@ describe("MainPanel composition", () => {
   });
 });
 
-describe("selectPill", () => {
-  it("reports the lifecycle state until the model is ready", () => {
-    expect(selectPill(null, null, null)).toEqual({ state: "loading", label: "Starting" });
-    expect(selectPill({ phase: "failed" } as MlxStatus, null, null)).toEqual({
-      state: "failed",
-      label: "Error",
+describe("fail-closed first run", () => {
+  it("retries the status pull with backoff and opens the dialog on its error step once exhausted", async () => {
+    let statusCalls = 0;
+    mockCommands((cmd) => {
+      if (cmd === "account_status") {
+        statusCalls += 1;
+        throw new Error("store unavailable");
+      }
+      return null;
     });
+    vi.useFakeTimers();
+    initAccount();
+    render(<MainPanel />);
+
+    await flush(STATUS_RETRY_DELAYS_MS[0] + STATUS_RETRY_DELAYS_MS[1]);
+    expect(statusCalls).toBe(3);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await flush(STATUS_RETRY_DELAYS_MS[2]);
+    await flush(0);
+    expect(statusCalls).toBe(4);
+    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(screen.getByText("Something went wrong.")).toBeDefined();
+    expect(
+      screen.getByText("The local archive could not be read."),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
   });
 
-  it("prefers the mirrored message count once ready", () => {
-    const store = storeStatus({ messages: 11732 });
-    expect(selectPill(readyStatus, store, jobsStatus())).toEqual({
-      state: "ready",
-      label: "11732 messages",
+  it("Try again re-pulls and closes the dialog once a source exists", async () => {
+    let healthy = false;
+    mockCommands((cmd) => {
+      if (cmd !== "account_status") return null;
+      if (!healthy) throw new Error("store unavailable");
+      return mboxStatus;
     });
-  });
-
-  it("falls back to Ready with no mirrored messages", () => {
-    const empty: StoreStatus = { ...storeStatus(), messages: 0 };
-    expect(selectPill(readyStatus, empty, jobsStatus())).toEqual({
-      state: "ready",
-      label: "Ready",
+    $accountStatusFailed.set(true);
+    vi.useFakeTimers();
+    render(<MainPanel />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
-    expect(selectPill(readyStatus, null, null)).toEqual({ state: "ready", label: "Ready" });
-  });
 
-  it("tints the pill as failed while a job or the store records an error", () => {
-    expect(
-      selectPill(
-        readyStatus,
-        storeStatus({ messages: 5 }),
-        jobsStatus({ mirror_sync: { phase: "error" } }),
-      ),
-    ).toEqual({ state: "failed", label: "Sync error" });
-    expect(
-      selectPill(readyStatus, storeStatus({ messages: 5, lastSyncError: "boom" }), jobsStatus()),
-    ).toEqual({ state: "failed", label: "Sync error" });
-    expect(
-      selectPill(readyStatus, storeStatus({ messages: 5, lastError: "boom" }), jobsStatus()),
-    ).toEqual({ state: "failed", label: "Sync error" });
+    expect(screen.getByText("Something went wrong.")).toBeDefined();
+    healthy = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect($accountStatusFailed.get()).toBe(false);
   });
 });
+

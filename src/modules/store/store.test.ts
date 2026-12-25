@@ -27,7 +27,7 @@ describe("initStore", () => {
     const refocused = storeStatus({
       messages: 2,
       lastDerivationWipeUnixMs: Date.now(),
-      lastDerivationWipeScope: "full",
+      lastDerivationWipeScope: "bodies",
     });
     let pulls = 0;
     mockWindows("main");

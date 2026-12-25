@@ -38,7 +38,6 @@ mail-parser = "=0.11.8"
 # network fetch at build or runtime (the list ships inside the crate)
 psl = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
-rusqlite_migration = "2.6"
 # vec0 virtual tables for message embeddings; exact pin — pre-1.0, schema
 # may change across versions. Registered via rusqlite auto_extension, never
 # load_extension (no dylib, no version skew with the bundled SQLite).
@@ -49,15 +48,22 @@ serde = { version = "1", features = ["derive"] }
 # claim reads the FIRST To-address from to_names (store/facts/extraction.rs).
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
-tauri = { version = "2", features = ["image-png", "tray-icon"] }
+tauri = { version = "2", features = ["image-png"] }
 ureq = { version = "2", features = ["json"] }
+tauri-plugin-dialog = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[dev-dependencies]
+# The feature-'test' mock runtime + tauri::test::mock_app in
+# account/gating.rs drive the AppHandle-dependent tests, including the
+# account-clear reset.
+tauri = { version = "2", features = ["test"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSMenu", "NSMenuItem", "NSStatusItem"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSMenu", "NSMenuItem"] }
 objc2-foundation = { version = "0.3", features = ["NSString"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

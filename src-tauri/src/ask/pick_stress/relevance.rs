@@ -361,7 +361,7 @@ pub(super) fn replay_rel_fixture(name: &str, raw: &str) {
 }
 
 // ---- instrumented one-liner runner (twin of oneliner::describe_row;
-//      everything above and below is battery scaffolding) ----
+// everything above and below is battery scaffolding) ----
 
 /// Raw replies and verdict of one fused call: same prompts, retry
 /// framing, and parser as the production `describe_row`, but the

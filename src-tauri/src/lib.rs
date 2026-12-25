@@ -1,15 +1,18 @@
+use std::os::unix::fs::PermissionsExt;
+
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
+mod account;
 mod ask;
 mod body;
 pub mod embeddings;
 pub mod headless;
-mod import;
-pub mod ingest;
+pub(crate) mod import;
+mod ingest;
 mod jobs;
 mod mlx;
+mod paths;
 mod store;
 #[cfg(test)]
 mod testhttp;
@@ -22,16 +25,17 @@ fn shutdown(app: &tauri::AppHandle) {
     }
 }
 
-/// CLI counterpart of the app's startup sweep: kill orphaned sidecar
-/// debris (ppid-1 processes executing the exact sidecar binary) before
-/// the front door may spawn a fresh instance. The sweep's job is
-/// old-world and dynamic-port debris only — the crash window between a
-/// consumer's death and its watchdog belongs to the watchdog's idle
-/// reaper, and a candidate whose argv speaks the front-door port is
-/// spared for adoption. The CLI has no bundled resources, so only an
-/// explicit ANYMATTER_MLX_SIDECAR resolves a path; external and
-/// model-less modes never spawn and never sweep. Best-effort — the
-/// result is ignored.
+/// Closing the main window quits the app; called from the window-close path so shutdown still runs.
+fn quit_now(app: &tauri::AppHandle) {
+    shutdown(app);
+    app.exit(0);
+}
+
+/// CLI counterpart of the app's startup sweep: kill orphaned sidecar debris (ppid-1 processes executing the
+/// exact sidecar binary) before the front door may spawn a fresh instance; the crash window between a
+/// consumer's death and its watchdog belongs to the watchdog's idle reaper, and a candidate whose argv speaks
+/// the front-door port is spared for adoption. Only an explicit ANYMATTER_MLX_SIDECAR resolves a path; external
+/// and model-less modes never spawn and never sweep; best-effort — the result is ignored.
 pub fn cli_startup_sweep() {
     if let mlx::runtime::Runtime::Sidecar {
         sidecar: Some(bin), ..
@@ -44,17 +48,12 @@ pub fn cli_startup_sweep() {
 
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
-    shutdown(&app);
-    app.exit(0);
+    quit_now(&app);
 }
 
-/// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
-/// through ExitRequested — so shutdown still runs — and Close Window
-/// (⌘W) lands on our windows as a preventable CloseRequested. The
-/// Edit submenu exists for its key equivalents: WKWebView text
-/// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
-/// Settings… (⌘,) raises the settings window in Rust — no webview
-/// event round-trip.
+/// The Edit submenu exists for its key equivalents: WKWebView text fields have no working
+/// ⌘Z/⌘C/⌘V/⌘A without the menu items. Quit (⌘Q) terminates through ExitRequested, so shutdown
+/// still runs; Settings… (⌘,) raises the settings window in Rust, no webview round-trip.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let app_submenu = Submenu::with_items(
@@ -64,9 +63,8 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         &[
             &PredefinedMenuItem::about(
                 app,
-                // Explicit title and identity: the dev binary's
-                // executable name would otherwise title and fill the
-                // panel lowercase ("About anymatter").
+                // The dev binary's executable name would otherwise title the panel lowercase
+                // ("About anymatter").
                 Some("About AnyMatter"),
                 Some(AboutMetadata {
                     name: Some("AnyMatter".into()),
@@ -115,20 +113,16 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// SF Symbols are unreachable through tauri's menu API (its native
-/// icons are the frozen legacy NSImageName set), so symbol-backed
-/// rows get their glyphs set on the NSMenuItem directly —
-/// template-rendered, matched to the menu text in both appearances.
-/// Re-apply after any future set_menu call replaces the NSMenu.
+/// SF Symbols are unreachable through tauri's menu API (its native icons are the frozen legacy
+/// NSImageName set), so symbol-backed rows get their glyphs set on the NSMenuItem directly —
+/// template-rendered; re-apply after any future set_menu call.
 #[cfg(target_os = "macos")]
 fn set_menu_item_symbols() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{NSSize, NSString};
 
-    // Titles must match the ones used at item construction in
-    // build_app_menu ("Settings…", "About AnyMatter"): itemWithTitle
-    // is a literal match, and drift is visible only through the
+    // itemWithTitle is a literal match, and drift is visible only through the
     // missing-item/symbol log lines below.
     const ITEM_SYMBOLS: &[(&str, &str)] = &[
         ("Settings…", "gearshape"),
@@ -166,7 +160,7 @@ fn set_menu_item_symbols() {
 }
 
 /// ⌘, handler: the settings window is an ordinary window raised in
-/// Rust; a missing window is a no-op (nothing to raise).
+/// Rust. A missing window is a no-op (nothing to raise).
 fn open_settings_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
         ui::main_window::raise(app, &win);
@@ -175,82 +169,76 @@ fn open_settings_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Panic payloads can embed message-derived text (std slicing
-    // panics quote the offending string). Keep the location, drop the
-    // payload — unwinding containment in the body pipeline still
-    // catches the panic itself.
+    // Panic payloads can embed message-derived text (std slicing panics quote the offending
+    // string): keep the location, drop the payload — the body pipeline's unwinding containment
+    // still catches the panic.
     std::panic::set_hook(Box::new(|info| match info.location() {
         Some(loc) => eprintln!("[anymatter] panic at {loc}"),
         None => eprintln!("[anymatter] panic"),
     }));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .on_menu_event(|app, event| {
+            // ⌘,/Settings… raises the settings window in Rust — no webview event round-trip.
+            if event.id().as_ref() == "settings" {
+                open_settings_window(app);
+            }
+        })
         .setup(|app| {
             build_app_menu(app)?;
 
-            // Data dir first: every managed server below needs it.
-            let data_dir = app.path().app_data_dir().unwrap_or_else(|e| {
-                eprintln!("[anymatter] app_data_dir unavailable ({e}); using temp dir");
-                std::env::temp_dir().join("anymatter")
-            });
-            let _ = std::fs::create_dir_all(&data_dir);
-            let toggle = MenuItem::with_id(app, "toggle_main", "Hide Window", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit AnyMatter", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            // Item order matters: ui::tray's delegate retitles item 0
-            // (the state-aware entry) at every menu open.
-            let menu = Menu::with_items(app, &[&toggle, &sep, &quit])?;
-
-            let tray = TrayIconBuilder::with_id(ui::TRAY_ID)
-                .tooltip("AnyMatter")
-                .icon_as_template(true)
-                .icon(tauri::image::Image::from_bytes(include_bytes!(
-                    "../icons/menubar.png"
-                ))?)
-                .menu(&menu)
-                .on_menu_event(|app, ev| {
-                    // Tauri menu events are global: this closure sees
-                    // app-menu-bar items too, not just the tray's own.
-                    if ev.id().as_ref() == "quit" {
-                        shutdown(app);
-                        app.exit(0);
-                    } else if ev.id().as_ref() == "toggle_main" {
-                        ui::main_window::show_or_hide(app);
-                    } else if ev.id().as_ref() == "settings" {
-                        open_settings_window(app);
+            // Data dir first: every managed server below needs it; paths.rs is the only place
+            // allowed to know the base.
+            let data_dir = paths::data_dir(app.handle());
+            match std::fs::create_dir_all(&data_dir) {
+                Ok(()) => {
+                    // A pre-created override dir must not stay world-readable; best-effort — the
+                    // failure is logged and the launch continues.
+                    let private = std::fs::Permissions::from_mode(0o700);
+                    if let Err(error) = std::fs::set_permissions(&data_dir, private) {
+                        eprintln!(
+                            "[anymatter:data] data dir permission set failed ({})",
+                            error.kind()
+                        );
                     }
-                })
-                .build(app)?;
-            #[cfg(target_os = "macos")]
-            ui::tray::install_state_aware_entry(&tray, app.handle().clone());
-            std::mem::forget(tray);
-
-            // Mail ingestion: consent-flag gating for Full Disk Access
-            // (the Envelope Index read). `pub mod` so the
-            // envelope_probe dev bin can reach it.
-            app.manage(ingest::IngestServer::new(data_dir.join("ingest.enabled")));
-
-            // The app-owned store (mail mirror + FTS + classification
-            // ledger) has no flag of its own: ingest start opens it
-            // via store::ensure_enabled. Managed before autostart so
-            // that first call finds it.
+                }
+                Err(error) => {
+                    eprintln!(
+                        "[anymatter:data] data dir creation failed ({})",
+                        error.kind()
+                    );
+                }
+            }
+            // Managed before the loops so that first call finds it.
+            let db_exists = data_dir.join("anymatter.db").exists();
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
 
-            // Aggregated background-job progress: one slot per static
-            // job id, fed by the ingest loops at their tick
-            // boundaries. Managed before autostart spawns them.
+            // A database on disk must be open before anything reads it: a closed store reads as
+            // empty through every registry query, which presents a working account as absent.
+            if let Some(store) = app.try_state::<store::Store>() {
+                if db_exists && store.ensure_open(store::now_unix_ms()).is_err() {
+                    // Error detail can embed the db path; the store surfaces its last_error
+                    // through store_status.
+                    eprintln!("[anymatter:store] startup open failed");
+                }
+            }
+
+            // Managed before autostart spawns them.
             app.manage(jobs::JobsServer::new());
 
             // Cancellation flags for in-flight asks, keyed by the
             // panel's request ids. Managed before the window can send.
             app.manage(ask::AskAborts::default());
 
-            ingest::autostart(app.handle().clone());
+            // The loops are spawn-once guarded and the plan is idempotent — the account_status
+            // read path runs it again after a successful late reopen; the open above is the
+            // plan's unconditional prefix.
+            account::run_startup_plan(app.handle());
 
-            // MLX server lifecycle: acquire the shared SwiftLM sidecar through
-            // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an
-            // external server instead of spawning. The sweep runs first so
-            // orphans from a crashed launch die before a fresh spawn.
+            // Acquire the shared SwiftLM sidecar through the front door; dev override
+            // ANYMATTER_MLX_BASE_URL reuses an external server instead. The sweep runs first so
+            // orphans die before a fresh spawn.
             app.manage(mlx::MlxServer::new());
             mlx::startup_sweep(app.handle());
             mlx::start(app.handle().clone());
@@ -262,13 +250,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit,
+            account::account_status,
+            account::account_import_mbox,
+            account::account_clear,
             ask::ask,
             ask::ask_cancel,
             ask::greeting::ask_greeting,
             mlx::mlx_status,
-            ingest::ingest_status,
-            ingest::ingest_start,
-            ingest::open_full_disk_access_settings,
             jobs::jobs_status,
             store::store_status,
             store::store_reset

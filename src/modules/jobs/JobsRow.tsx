@@ -1,6 +1,7 @@
 import "./JobsRow.css";
 import { useStore } from "@nanostores/react";
 import { useEffect, useState } from "react";
+import { formatCount } from "@/lib/format";
 import { JOB_LABELS } from "./labels";
 import { $jobs, type JobProgress, type JobsStatus } from "./store";
 
@@ -11,8 +12,6 @@ function dotState(phase: JobProgress["phase"]): "loading" | "ready" | "failed" {
   if (phase === "error") return "failed";
   return "loading";
 }
-
-const frNumbers = new Intl.NumberFormat("fr");
 
 export function selectVisibleJob(
   status: JobsStatus,
@@ -66,10 +65,10 @@ function jobLine(job: JobProgress): string {
   const label = JOB_LABELS[job.id];
   if (job.phase === "fetching_model") {
     const percent = modelPercent(job);
-    return percent === null ? label : `${label} ${frNumbers.format(percent)}%`;
+    return percent === null ? label : `${label} ${formatCount(percent)}%`;
   }
   if (job.phase === "running" && job.total > 0) {
-    return `${frNumbers.format(job.processed)} / ${frNumbers.format(job.total)} ${label}`;
+    return `${formatCount(job.processed)} / ${formatCount(job.total)} ${label}`;
   }
   if (job.phase === "done") return `${label} done`;
   if (job.phase === "error") return job.message ?? `${label} error`;
@@ -82,14 +81,10 @@ function JobsRow() {
   // expiry refreshes it so stale filtering re-runs.
   const [now, refreshNow] = useState(() => Date.now());
 
-  // Auto-hide is level-triggered: stale done jobs are filtered at render
-  // time against the mount-seeded `now`, which the timer refreshes at
-  // expiry + 1ms (freshness closes at <= DWELL_MS, so that is the first
-  // instant a job can read stale) until no fresh done job remains — done
-  // jobs landing less than DWELL_MS apart each get their own hide. The
-  // re-arm is timer-driven, and macOS timer throttling while the window is
-  // hidden can delay a refresh by seconds, so stale done jobs may linger
-  // on screen until the refresh fires.
+  // Auto-hide is level-triggered: stale done jobs are filtered at render time against the
+  // mount-seeded `now`. The timer refreshes it at expiry + 1ms until no fresh done job remains;
+  // done jobs landing less than DWELL_MS apart each get their own hide. macOS timer throttling
+  // while the window is hidden can delay a refresh by seconds, so stale done jobs may linger.
   useEffect(() => {
     if (status === null) return;
     const expiry = nextDwellExpiryMs(status, now);

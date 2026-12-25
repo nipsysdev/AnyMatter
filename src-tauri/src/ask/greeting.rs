@@ -1,7 +1,6 @@
-//! The Ask panel's empty-state greeting: 2-3 example asks built from
-//! the user's real top contacts, plus one privacy line. Read-only;
-//! names reach the UI (in-process) and never logs — error strings are
-//! fixed on purpose.
+//! The Ask panel's empty-state greeting: 2-3 example asks built from the user's real top
+//! contacts, plus one privacy line. Read-only; names reach the UI (in-process) and never logs;
+//! error strings are fixed on purpose.
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -27,11 +26,10 @@ fn generic_examples() -> Vec<String> {
     ]
 }
 
-/// Conversation partners for the example asks: addresses the user
-/// has actually SENT mail to, by sent-to volume — a "conversation
-/// with" someone implies the user writes back to them. Inbound-only
-/// volume (newsletters, service mail) never qualifies, however loud
-/// it is; own addresses and unnamed contacts don't either.
+/// Conversation partners for the example asks: addresses the user has actually SENT mail to, by
+/// sent-to volume — a "conversation with" someone implies the user writes back to them.
+/// Inbound-only volume never qualifies, however loud it is; own addresses and unnamed contacts
+/// don't either.
 fn top_conversation_partners(
     conn: &Connection,
     directory: &Directory,
@@ -104,8 +102,7 @@ fn base_greeting(examples: Vec<String>) -> Greeting {
     }
 }
 
-/// A store that was never opened still greets — with generic examples
-/// instead of contact names.
+/// A store that was never opened still greets — with generic examples instead of contact names.
 #[tauri::command]
 pub async fn ask_greeting(app: tauri::AppHandle) -> Result<Greeting, String> {
     let store = app.state::<crate::store::Store>();
@@ -120,13 +117,42 @@ pub async fn ask_greeting(app: tauri::AppHandle) -> Result<Greeting, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::fixture;
+    use crate::import::{import_mbox_bytes, MailboxKind};
     use crate::store::facts::record_aggregate_facts;
     use crate::store::facts::Fact;
     use crate::store::facts::FactStatus;
-    use crate::store::schema;
-    use crate::store::sync::sync_with;
     use crate::store::testutil::scratch;
+    use crate::store::Store;
+
+    /// A store whose only mail is a sent-message batch addressed to
+    /// `tos` — the import-written shape the greeting reads.
+    fn sent_store(tag: &str, tos: &[&str]) -> (Store, std::path::PathBuf) {
+        let dir = scratch(tag);
+        let store = Store::new(dir.join("anymatter.db"));
+        store.ensure_open(1_000).unwrap();
+        if tos.is_empty() {
+            return (store, dir);
+        }
+        let mut mbox = Vec::new();
+        for (n, to) in tos.iter().enumerate() {
+            let hour = 10 + n;
+            mbox.extend_from_slice(
+                format!(
+                    "From me@x.test Thu Feb 20 {hour}:04:05 2025\n\
+                     From: me@x.test\n\
+                     To: {to}\n\
+                     Subject: note {n}\n\
+                     Date: Thu, 20 Feb 2025 {hour}:04:05 +0000\n\
+                     Message-ID: <sent-{n}@x.test>\n\
+                     \n\
+                     Note body {n}.\n"
+                )
+                .as_bytes(),
+            );
+        }
+        import_mbox_bytes(&store, &mbox, "sent", MailboxKind::Sent).unwrap();
+        (store, dir)
+    }
 
     fn contact_name_fact(address: &str, name: &str) -> Fact {
         Fact {
@@ -139,178 +165,122 @@ mod tests {
         }
     }
 
-    /// A message in the sent mailbox addressed TO `address` — the
-    /// signal that the user actually converses with them.
-    fn insert_sent_to(fix_db: &std::path::Path, message_id: i64, address: &str) {
-        let writer = Connection::open(fix_db).unwrap();
-        writer
-            .execute(
-                "INSERT OR IGNORE INTO addresses (address, comment) VALUES (?1, '')",
-                [address],
-            )
-            .unwrap();
-        let rowid: i64 = writer
-            .query_row(
-                "SELECT ROWID FROM addresses WHERE address = ?1",
-                [address],
-                |r| r.get(0),
-            )
-            .unwrap();
-        writer
-            .execute(
-                "INSERT INTO messages
-                   (message_id, global_message_id, sender, subject, summary,
-                    date_sent, date_received, mailbox, flags, read, flagged, deleted, size)
-                 VALUES (?1, ?1, 1, 1, NULL, 1740001200, 1740001300, 2, 0, 0, 0, 0, 512)",
-                [message_id],
-            )
-            .unwrap();
-        let message_rowid: i64 = writer
-            .query_row(
-                "SELECT ROWID FROM messages WHERE message_id = ?1",
-                [message_id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        writer
-            .execute(
-                "INSERT INTO recipients (message, address, type, position)
-                 VALUES (?1, ?2, 0, 0)",
-                rusqlite::params![message_rowid, rowid],
-            )
-            .unwrap();
-        drop(writer);
-    }
-
     #[test]
     fn greeting_prefers_people_the_user_writes_to_over_loud_machines() {
-        let dir = scratch("ask-greeting");
-        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        // The user writes to a@ (fixture 1003) and zz@; a machine
-        // sender is LOUD in the contacts table but never written to.
-        insert_sent_to(&fix.db, 2005, "zz@example.test");
-        insert_sent_to(&fix.db, 2006, "a@example.test");
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        conn.execute(
-            "INSERT INTO contacts (address, first_seen, last_seen, message_count)
-             VALUES ('service@intl.paypal.example', 0, 0, 9999)
-             ON CONFLICT(address) DO UPDATE SET message_count = excluded.message_count",
-            [],
-        )
-        .unwrap();
-        record_aggregate_facts(
-            &conn,
-            "test/layer0",
-            1,
-            &[
-                contact_name_fact("a@example.test", "Alice Ard"),
-                contact_name_fact("zz@example.test", "Zed Zed"),
-                contact_name_fact("service@intl.paypal.example", "PayPal"),
-            ],
-            1_000,
-        )
-        .unwrap();
-
-        let greeting = greeting(&conn).unwrap();
-        assert_eq!(
-            greeting.examples,
-            vec![
-                "What's my latest conversation with Alice Ard about?".to_string(),
-                "What did Zed Zed send me this week?".to_string(),
-                "Who emailed me this week?".to_string(),
-            ]
-        );
-        assert_eq!(greeting.privacy_line, PRIVACY_LINE);
-        drop(conn);
-        drop(fix);
+        let (store, dir) = sent_store("ask-greeting", &["zz@example.test", "a@example.test"]);
+        store
+            .with_conn(|conn| {
+                // A machine sender is LOUD in the contacts table but never written to.
+                conn.execute(
+                    "INSERT INTO contacts (address, first_seen, last_seen, message_count)
+                     VALUES ('service@intl.paypal.example', 0, 0, 9999)
+                     ON CONFLICT(address) DO UPDATE SET message_count = excluded.message_count",
+                    [],
+                )
+                .unwrap();
+                record_aggregate_facts(
+                    conn,
+                    "test/layer0",
+                    1,
+                    &[
+                        contact_name_fact("a@example.test", "Alice Ard"),
+                        contact_name_fact("zz@example.test", "Zed Zed"),
+                        contact_name_fact("service@intl.paypal.example", "PayPal"),
+                    ],
+                    1_000,
+                )
+                .unwrap();
+                let greeting = greeting(conn).unwrap();
+                assert_eq!(
+                    greeting.examples,
+                    vec![
+                        "What's my latest conversation with Alice Ard about?".to_string(),
+                        "What did Zed Zed send me this week?".to_string(),
+                        "Who emailed me this week?".to_string(),
+                    ]
+                );
+                assert_eq!(greeting.privacy_line, PRIVACY_LINE);
+            })
+            .unwrap();
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn greeting_without_named_contacts_falls_back_to_generic() {
-        let dir = scratch("ask-greeting-generic");
-        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-
-        let greeting = greeting(&conn).unwrap();
-        assert_eq!(greeting.examples, generic_examples());
-        assert_eq!(greeting.privacy_line, PRIVACY_LINE);
-        drop(conn);
-        drop(fix);
+        let (store, dir) = sent_store("ask-greeting-generic", &[]);
+        store
+            .with_conn(|conn| {
+                let greeting = greeting(conn).unwrap();
+                assert_eq!(greeting.examples, generic_examples());
+                assert_eq!(greeting.privacy_line, PRIVACY_LINE);
+            })
+            .unwrap();
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn one_named_partner_yields_two_examples() {
-        let dir = scratch("ask-greeting-one");
-        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        // b@ becomes a sent-to partner; a@ is sent-to as well but has
-        // no name fact, so only Bob Bee qualifies.
-        insert_sent_to(&fix.db, 2007, "b@example.test");
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        record_aggregate_facts(
-            &conn,
-            "test/layer0",
-            1,
-            &[contact_name_fact("b@example.test", "Bob Bee")],
-            1_000,
-        )
-        .unwrap();
-
-        let greeting = greeting(&conn).unwrap();
-        assert_eq!(
-            greeting.examples,
-            vec![
-                "What's my latest conversation with Bob Bee about?".to_string(),
-                "Who emailed me this week?".to_string(),
-            ]
-        );
-        drop(conn);
-        drop(fix);
+        let (store, dir) = sent_store("ask-greeting-one", &["b@example.test"]);
+        store
+            .with_conn(|conn| {
+                // b@ is the only sent-to partner with a name fact.
+                record_aggregate_facts(
+                    conn,
+                    "test/layer0",
+                    1,
+                    &[contact_name_fact("b@example.test", "Bob Bee")],
+                    1_000,
+                )
+                .unwrap();
+                let greeting = greeting(conn).unwrap();
+                assert_eq!(
+                    greeting.examples,
+                    vec![
+                        "What's my latest conversation with Bob Bee about?".to_string(),
+                        "Who emailed me this week?".to_string(),
+                    ]
+                );
+            })
+            .unwrap();
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn greeting_skips_partners_sharing_the_users_own_name() {
-        let dir = scratch("ask-greeting-own-name");
-        let conn = schema::open(&dir.join("anymatter.db")).unwrap();
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        // The top partner happens to carry the user's own first name.
-        insert_sent_to(&fix.db, 2008, "cousin@x.test");
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-        record_aggregate_facts(
-            &conn,
-            "test/layer0",
-            1,
-            &[
-                contact_name_fact("cousin@x.test", "Alex"),
-                contact_name_fact("b@example.test", "Bob Bee"),
-                own_identity_fact("me@x.test", "Alex Salinas"),
-            ],
-            1_000,
-        )
-        .unwrap();
-        insert_sent_to(&fix.db, 2009, "b@example.test");
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
-
-        let greeting = greeting(&conn).unwrap();
-        // "Conversation with Alex" would read as talking to yourself;
-        // the next-named partner takes the chip instead.
-        assert_eq!(
-            greeting.examples,
-            vec![
-                "What's my latest conversation with Bob Bee about?".to_string(),
-                "Who emailed me this week?".to_string(),
-            ]
+        let (store, dir) = sent_store(
+            "ask-greeting-own-name",
+            &["cousin@x.test", "b@example.test"],
         );
-        drop(conn);
-        drop(fix);
+        store
+            .with_conn(|conn| {
+                // "a conversation with Alex" reads as talking to yourself, so the next-named
+                // partner takes the chip.
+                record_aggregate_facts(
+                    conn,
+                    "test/layer0",
+                    1,
+                    &[
+                        contact_name_fact("cousin@x.test", "Alex"),
+                        contact_name_fact("b@example.test", "Bob Bee"),
+                        own_identity_fact("me@x.test", "Alex Salinas"),
+                    ],
+                    1_000,
+                )
+                .unwrap();
+                let greeting = greeting(conn).unwrap();
+                assert_eq!(
+                    greeting.examples,
+                    vec![
+                        "What's my latest conversation with Bob Bee about?".to_string(),
+                        "Who emailed me this week?".to_string(),
+                    ]
+                );
+            })
+            .unwrap();
+        drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

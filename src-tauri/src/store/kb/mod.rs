@@ -1,79 +1,12 @@
-//! The KB projection engine: `entities`, `persons`,
-//! `shared_mailboxes`, their aliases, and `person_sightings`,
-//! recomputed from scratch from the mirror, contact-name facts, and
-//! the authored correction ledger (`entity_events`) in one
-//! caller-timed transaction. No model runs here — the seed is
-//! existence by query, and the ledger is replayed as pure row moves.
-//! Matters and action items live in their own modules under the same
-//! laws.
-//!
-//! ALLOCATION LAW: entity ids for canonical addresses (lowercased
-//! sender text) live in the authored `entity_id_assignments` map.
-//! A store's first allocation (empty map) assigns 1,2,3,… in
-//! ascending BINARY lexicographic order — the order events written
-//! before the map existed assume. Thereafter an unseen address takes
-//! one past the largest id below the matter band that the map, the
-//! live projection, or any ledger event column names; the
-//! assignment lands in the seed's transaction and is final — rows
-//! are never deleted, even when the address's mail is gone, so an
-//! id is never offered to a second address. The ledger replays on
-//! top of the map: rebuild determinism is same map + same
-//! observations + same ledger → byte-stable output, and events bind
-//! to stable ids. The split arm may still resurrect a retired id.
-//!
-//! MATTER LAW: matters are LEDGER-DERIVED — a matter exists iff its
-//! event history says so (a `matter_create`, or any filing event
-//! naming it). Matter entity ids allocate ascending from
-//! [`MATTER_ID_BAND_BASE`] in event order, never below the band and
-//! never reused: retire events keep their create event in history, so
-//! the allocation scan never re-offers a retired id. Person ids
-//! allocate below the band; the band keeps the two allocations
-//! disjoint forever.
-//! `matters.status` is the derived view of the authored
-//! `matter_status_events` log. Action items are authored — they
-//! survive rebuilds untouched, and their matter links stay valid
-//! because matters re-materialize at identical band ids from the
-//! identical ledger.
-//!
-//! ORG LAW: organizations are DERIVED, minted after ledger replay so
-//! the bar closes against the corrected person book. A non-freemail
-//! registrable domain mints an org entity exactly when ≥2 distinct
-//! PERSON entities hold an address alias on it; org ids allocate
-//! ascending from [`ORG_ID_BAND_BASE`] ordered by (date the bar was
-//! first met, domain BINARY) — see `orgs` for the full law. The
-//! org band sits above the matter band, so the three id spaces
-//! (persons 1..n, matters, orgs) stay disjoint forever.
-//! Employment `entity_links` are NOT minted here — that is the
-//! authored-correction/extraction layer's job; the links table stays
-//! empty until then.
-//!
-//! PROVENANCE LAW: an alias row points at the message or fact it
-//! came from. Apple-mirrored messages carry no RFC message id, so
-//! their alias rows land with `source_rfc_message_id` NULL and
-//! provenance is date+address-derived (`created_at_unix_ms` from the
-//! source message's date); imported messages always carry the rfc
-//! id. Name aliases always carry `source_fact_id`; the one exception
-//! is override events, whose provenance is the ledger event itself.
-//!
-//! SURVIVORSHIP: `persons.display_name` resolves as user word >
-//! corroborated contact-name fact (layer-0 promotes facts only at
-//! at-least-two distinct-message sightings) > most-recent header
-//! sender_name > smallest bare address. The override event's name
-//! alias (rule `user_override`) is the user tier's pin: recomputes
-//! after merges, splits, and unlinks resolve it before any other
-//! tier, so a pin holds regardless of replay order.
-//! `display_source` records the tier; the bare-address tier records
-//! 'header' — the CHECK admits no fourth value. Ties break to the
-//! later date, then the lexicographically greater value.
-//!
-//! SIGHTINGS cover person entities only. Recipient roles are
-//! best-effort: an address token in `recipients` maps to 'to' when
-//! the to_names JSON carries it, else 'cc'; bcc is never
-//! distinguished at seed time. Direction is 'out' for own addresses
-//! (senders of sent mailboxes), else 'in'.
-//!
-//! PRIVACY: rebuild log lines carry counts only; addresses and
-//! names stay in the store, never in logs or errors.
+//! KB projection engine: entities/persons/shared_mailboxes/aliases/sightings rebuilt from scratch (store +
+//! contact-name facts + authored ledger) in one caller-timed transaction; no model. ALLOCATION LAW: the
+//! address→id map is authored; first allocation is 1,2,3… in binary lexicographic order; ids are never
+//! re-offered so rebuilds are byte-stable. MATTER LAW: matters are ledger-derived; matter ids allocate above
+//! the band, person ids below, never reused; action items are authored and survive rebuilds. ORG LAW: orgs come
+//! matter band — the three id spaces stay disjoint. PROVENANCE: an alias row carries at least one non-null
+//! provenance column (source_rfc_message_id or source_fact_id); writers enforce what SQL cannot — alias rows
+//! point at their source message/fact. SURVIVORSHIP: user word > corroborated fact > header sender_name > bare
+//! address; override pins resolve first. PRIVACY: logs carry counts only.
 
 // The matter/action writer APIs are pinned by tests; the ask and
 // overlay surfaces are their first production consumers.
@@ -91,15 +24,11 @@ use rusqlite::{params, Connection, Transaction};
 
 use crate::store::rebuild::{wipe_kb_in_txn, KB_DERIVATION_VERSION, META_KB_STAMP};
 
-/// Bottom of the reserved matter-entity-id band: matter ids allocate
-/// ascending from here while persons occupy 1..n, so the two PK
-/// spaces never collide.
+/// Matter ids allocate ascending from here while persons occupy 1..n — the two PK spaces never collide.
 #[allow(dead_code)]
 pub(crate) const MATTER_ID_BAND_BASE: i64 = 1 << 40;
 
-/// Bottom of the reserved organization-entity-id band: org ids
-/// allocate ascending from here, above the matter band, so persons,
-/// matters, and orgs never share a PK.
+/// Org ids allocate above the matter band — persons, matters, and orgs never share a PK.
 pub(crate) const ORG_ID_BAND_BASE: i64 = 1 << 50;
 
 /// Row counts of one rebuild — counts only, never message-derived text.
@@ -115,17 +44,11 @@ pub(crate) struct KbCounts {
     pub(crate) events_replayed: u64,
 }
 
-/// Recompute the whole KB projection and stamp `derivation.kb` in
-/// one transaction. Wipes every projection table first (the kb wipe
-/// scope, AUTOINCREMENT sequences included, so rebuilds are
-/// byte-identical); the correction ledger and action items are
-/// authored and never touched. The projection itself is clock-free:
-/// `now_ms` reaches no projection row — every projection timestamp
-/// derives from observations (first-seen dates, bar dates) or ledger
-/// event times, and the differing-clock ratchet pins that. The one
-/// clock-fed write is the occasions hook at the end: a first-time
-/// tag mint's `created_at`, in the occasions tables the ratchet
-/// does not dump.
+/// Recompute the whole KB projection and stamp `derivation.kb` in one transaction; wipe every projection table
+/// first (AUTOINCREMENT sequences included, so rebuilds are byte-identical); the correction ledger and action
+/// items are authored and never touched. The projection is clock-free — every timestamp derives from
+/// observations or ledger events; the one clock-fed write is the occasions hook at the end (a first mint's
+/// created_at).
 pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbCounts> {
     let tx = conn.unchecked_transaction()?;
     let counts = rebuild_kb_in_txn(&tx)?;
@@ -140,14 +63,9 @@ pub(crate) fn rebuild_kb(conn: &Connection, now_ms: u64) -> rusqlite::Result<KbC
         counts.sightings,
         counts.events_replayed
     );
-    // Matters were just rebuilt: re-derive occasion series over the
-    // fresh matter set. The occasions stamp lands FIRST, in its own
-    // committed transaction — the detector owns its single
-    // transaction and cannot share one with the stamp, and a crash
-    // between the two must never leave derived occasion rows
-    // without a stamp (a later open would wipe them as unknown
-    // provenance). Idempotent by construction (mint guard + INSERT
-    // OR IGNORE), so steady-state rebuilds write nothing.
+    // Re-derive occasion series over the fresh matter set; the occasions stamp lands FIRST in
+    // its own committed transaction — a crash between must never leave derived occasion rows
+    // without a stamp. Idempotent by construction, so steady-state rebuilds write nothing.
     crate::store::rebuild::stamp_occasions(conn)?;
     crate::store::rebuild::detect_occasions_logged(conn, now_ms)?;
     Ok(counts)
@@ -170,7 +88,7 @@ fn rebuild_kb_in_txn(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
 
 #[cfg(test)]
 pub(crate) mod testkit {
-    //! Shared fixtures for the kb module tree's tests: crafted mirror
+    //! Shared fixtures for the kb module tree's tests: crafted message
     //! rows, ledger events, and deterministic table dumps.
 
     use rusqlite::types::Value as SqlValue;
@@ -196,8 +114,8 @@ pub(crate) mod testkit {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (2, 'imap://t/Sent', 'acct', 'Sent Messages', 'sent')",
+                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                     VALUES (2, 'imap://t/Sent', 'acct', 'Sent Messages', 'sent', 'import')",
                     [],
                 )
                 .unwrap();
@@ -350,8 +268,7 @@ pub(crate) mod testkit {
         }
     }
 
-    /// The person row carrying one address alias: id, display,
-    /// source.
+    /// The person row carrying one address alias: id, display, source.
     pub(crate) fn person_display(conn: &Connection, address: &str) -> (i64, String, String) {
         conn.query_row(
             "SELECT p.entity_id, p.display_name, p.display_source
@@ -411,10 +328,8 @@ mod tests {
     use crate::store::Store;
     use rusqlite::{params, Connection};
 
-    /// A mixed fixture: crafted mirror rows (no rfc ids — the Apple
-    /// shape), contact facts, a user word, a shared sender, a sent
-    /// message for the own address, one merge event, and an import
-    /// with rfc ids and band conversations.
+    /// A mixed fixture: legacy rows without rfc ids, contact facts, a user word, a shared
+    /// sender, a sent message, one merge event, and an import with band conversations.
     fn rich_fixture(k: &Kb) {
         k.store
             .with_conn(|conn| {
@@ -517,9 +432,7 @@ mod tests {
         ]
     }
 
-    /// Two from-scratch rebuilds over identical observations — persons,
-    /// matters, filings, status flips, and a birth-matter action item
-    /// included — produce byte-identical tables at identical ids.
+    /// Two from-scratch rebuilds over identical observations produce byte-identical tables at identical ids.
     #[test]
     fn rebuild_twice_from_scratch_is_byte_identical() {
         use crate::store::kb::actions::{record_action_item, ActionItemIn};
@@ -621,8 +534,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Growing observations keep old entity ids in place and hand
-    /// new addresses ids never used before.
+    /// Growing observations keep old entity ids in place and hand new addresses ids never used before.
     #[test]
     fn rebuild_after_new_mail_keeps_old_ids_and_gives_fresh_ones() {
         let k = kbh("kb-growing");
@@ -674,11 +586,9 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A newly observed address that sorts BINARY-before an existing
-    /// one takes a fresh id instead of renumbering the map, so a
-    /// merge event written earlier keeps binding the same two
-    /// people — and a second rebuild of the extended map is
-    /// byte-identical.
+    /// A newly observed address sorting BINARY-before an existing one takes a fresh id instead
+    /// of renumbering the map, so an earlier merge event keeps binding the same two people — and
+    /// a second rebuild of the extended map is byte-identical.
     #[test]
     fn front_inserted_address_keeps_ids_and_merge_binding() {
         let k = kbh("kb-front-insert");
@@ -787,10 +697,8 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Shrinking observations removes a person's projection rows but
-    /// not their id assignment: the id stays reserved, a later
-    /// address never takes it, and the merge event naming it no-ops
-    /// without binding anyone.
+    /// Shrinking observations removes projection rows but not the id assignment — the id stays
+    /// reserved and the merge event naming it no-ops.
     #[test]
     fn shrunk_observations_keep_ids_reserved_and_merge_no_ops() {
         let k = kbh("kb-shrink");
@@ -830,8 +738,7 @@ mod tests {
             .unwrap();
         rebuild(&k);
 
-        // Carol's mail leaves; the merge event stays behind naming
-        // an entity the seed no longer creates.
+        // Carol's mail leaves; the merge event stays behind naming an entity the seed no longer creates.
         k.store
             .with_conn(|conn| {
                 conn.execute("DELETE FROM messages WHERE mail_rowid = 11", [])
@@ -915,9 +822,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Existence never depends on extraction: with zero fact rows the
-    /// person still lands — and removing a message's facts cannot
-    /// un-person it.
+    /// Existence never depends on extraction: with zero fact rows the person still lands.
     #[test]
     fn person_exists_without_any_extraction_facts() {
         let k = kbh("kb-no-facts");
@@ -959,9 +864,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The deterministic carve-out: noreply-style addresses seed as
-    /// shared_mailbox entities with their own address column, no
-    /// person row, and no sightings.
+    /// Noreply-style addresses seed as shared_mailbox entities — no person row, no sightings.
     #[test]
     fn automated_address_seeds_as_shared_mailbox() {
         let k = kbh("kb-shared");
@@ -1035,8 +938,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A stale kb stamp at open wipes the projection and rebuilds it
-    /// immediately, recording the kb wipe scope.
+    /// A stale kb stamp at open wipes the projection and rebuilds it immediately, recording the kb wipe scope.
     #[test]
     fn stale_kb_stamp_wipes_and_rebuilds_on_open() {
         let k = kbh("kb-stale-stamp");
@@ -1069,7 +971,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// An empty projection over a non-empty mirror is unprojected,
+    /// An empty projection over non-empty mail is unprojected,
     /// not authored emptiness: open heals it by rebuilding.
     #[test]
     fn empty_projection_with_mail_heals_on_open() {
@@ -1101,10 +1003,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Sightings pin roles, directions, and conversation passthrough:
-    /// sender→from, to_names membership→to, remaining
-    /// recipient tokens→cc, own addresses→out, everything else→in;
-    /// NULL conversations stay NULL.
+    /// Sightings pin roles, directions, and conversation passthrough; NULL conversations stay NULL.
     #[test]
     fn sightings_pin_roles_directions_and_conversation_passthrough() {
         let k = kbh("kb-sightings");
@@ -1194,9 +1093,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Imported rows project like mirror rows: rfc provenance on the
-    /// alias, negative message ids in sightings, and band
-    /// conversation ids passing through untouched.
+    /// Imported rows project like any other rows.
     #[test]
     fn import_rows_seed_with_rfc_provenance_and_negative_message_ids() {
         let k = kbh("kb-import");
@@ -1249,10 +1146,8 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The survivorship rule table, one address per tier: user word
-    /// beats a corroborated fact, the fact beats header names, header
-    /// recency picks its winner (date, then lexicographic), and no
-    /// names at all falls back to the bare address.
+    /// The survivorship rule table, one address per tier; header recency picks its winner (date,
+    /// then lexicographic).
     #[test]
     fn survivorship_user_beats_signature_beats_header_beats_bare() {
         let k = kbh("kb-survivorship");
@@ -1359,9 +1254,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A user merge event folds two persons into the winner: one
-    /// entity keeps both aliases and all sightings, the loser id
-    /// disappears, and a later address never takes it.
+    /// A merge folds two persons into the winner; the loser id disappears and a later address never takes it.
     #[test]
     fn merge_event_folds_two_persons_and_retires_loser_id() {
         let k = kbh("kb-merge");
@@ -1445,9 +1338,6 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Three addresses and two name variants become one person
-    /// through chained merges, display resolved by the survivorship
-    /// rule over the merged alias set.
     #[test]
     fn audrey_three_addresses_merge_to_one_person() {
         let k = kbh("kb-audrey");
@@ -1517,8 +1407,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A split resurrects a retired id and moves the listed address
-    /// aliases back to it.
+    /// A split resurrects a retired id and moves the listed address aliases back to it.
     #[test]
     fn split_event_resurrects_old_id_and_moves_aliases() {
         let k = kbh("kb-split");
@@ -1582,8 +1471,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// An unlink event drops the listed address alias; the person
-    /// survives with recomputed display.
+    /// An unlink event drops the listed address alias; the person survives with recomputed display.
     #[test]
     fn unlink_event_drops_address_alias() {
         let k = kbh("kb-unlink");
@@ -1698,10 +1586,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The override pin is replay-order-independent: with the
-    /// override before or after the merge in the ledger, the merged
-    /// person's display stays the pinned user word — the pin's alias
-    /// row is the tier recomputes resolve first.
+    /// The override pin is replay-order-independent — the pin's alias row is the tier recomputes resolve first.
     #[test]
     fn override_pin_survives_merge_in_any_replay_order() {
         let pin_and_merge = |tag: &str, override_first: bool| {
@@ -1784,12 +1669,8 @@ mod tests {
         );
     }
 
-    /// A retype moves an entity between person and shared_mailbox
-    /// keeping its aliases and sightings, the shared row carrying the
-    /// canonical address; replay rebuilds the same end state and the
-    /// writer rejects unknown ids, unknown types, and the
-    /// organization direction (the domain mint owns org rows) with
-    /// fixed strings.
+    /// A retype keeps aliases and sightings; replay rebuilds the same end state and the writer
+    /// rejects unknown ids, unknown types, and the organization direction with fixed strings.
     #[test]
     fn retype_moves_between_person_and_shared_mailbox_with_history() {
         use crate::store::kb::matters::KbSource;
@@ -1930,9 +1811,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A historical retype→organization event replays as a no-op: the
-    /// entity keeps its person rows, no organizations row appears,
-    /// and the domain mint keeps owning the org book.
+    /// A historical retype→organization event replays as a no-op; the domain mint keeps owning the org book.
     #[test]
     fn historical_org_retype_replays_as_no_op() {
         let k = kbh("kb-retype-org-noop");
@@ -1980,10 +1859,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Person allocation refuses at the matter band: an id map that
-    /// has consumed every id below the band makes the next
-    /// allocation error with the fixed string instead of leaking a
-    /// person id into the matter band.
+    /// Person allocation refuses at the matter band with the fixed string instead of leaking into it.
     #[test]
     fn person_allocation_refuses_at_the_matter_band() {
         let k = kbh("kb-person-band-guard");
@@ -2021,9 +1897,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The seed's allocation loop stops at the band too: with one id
-    /// left below the band and two unseen addresses, the second
-    /// assignment refuses with the same fixed string.
+    /// The seed's allocation loop stops at the band too.
     #[test]
     fn person_allocation_loop_stops_at_the_matter_band() {
         let k = kbh("kb-person-band-loop");
@@ -2165,7 +2039,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A pre-populated mirror projects on the first open: no stale
+    /// Pre-existing mail projects on the first open: no stale
     /// gap between mail landing and the projection catching up.
     #[test]
     fn preexisting_mail_projects_on_first_open() {
@@ -2174,8 +2048,8 @@ mod tests {
         let writer = schema::open(&db).unwrap();
         writer
             .execute(
-                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                 VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                 VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
                 [],
             )
             .unwrap();
@@ -2199,10 +2073,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The differing-clock ratchet: the same store rebuilt at two
-    /// wildly different NOWs produces byte-identical projection
-    /// dumps with nothing masked — rebuild wall time never reaches a
-    /// row.
+    /// The differing-clock ratchet: two wildly different NOWs produce byte-identical projection
+    /// dumps — rebuild wall time never reaches a row.
     #[test]
     fn rebuild_is_clock_free_at_different_nows() {
         let k = kbh("kb-clock-free");
@@ -2249,11 +2121,8 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The seed's scale bound: 500 senders × 5,000 messages rebuild in
-    /// roughly 50 ms on the dev Mac Mini (M4) with the set-based
-    /// passes and the lower(sender) index; the bound keeps ample CI
-    /// headroom while tripping the per-address full-scan shape, which
-    /// extrapolates to minutes on a ten-year store.
+    /// 500 senders × 5,000 messages rebuild in ~50 ms on the dev Mac Mini; the bound trips the
+    /// per-address full-scan shape, which extrapolates to minutes on a ten-year store.
     #[test]
     fn seed_at_scale_completes_within_bound() {
         let k = kbh("kb-scale");
@@ -2302,9 +2171,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A split moves name aliases whose contact fact belongs to a
-    /// moved address back with it, so the split person keeps their
-    /// own corroborated names.
+    /// A split moves name aliases whose contact fact belongs to a moved address back with it.
     #[test]
     fn split_moves_name_aliases_with_their_provenance_address() {
         let k = kbh("kb-split-names");
@@ -2392,10 +2259,8 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A split with no payload conversation list derives the
-    /// sighting moves from the moved addresses' message footprint:
-    /// the split person's conversations go with them, the winner's
-    /// stay put.
+    /// A split with no payload conversation list derives sighting moves from the moved
+    /// addresses' message footprint.
     #[test]
     fn split_derives_conversation_moves_from_moved_addresses() {
         let k = kbh("kb-split-conv");
@@ -2467,9 +2332,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A split drops a pre-split user_override pin on both resulting
-    /// entities — displays recompute to their tier-derived values and
-    /// the user can re-pin either side.
+    /// A split drops pre-split user_override pins on both resulting entities.
     #[test]
     fn split_drops_pre_split_override_pins_on_both_entities() {
         let k = kbh("kb-split-override");
@@ -2570,9 +2433,7 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// A merge re-points open and completed action items at the
-    /// winner, so an authored to-do never dangles off the retired
-    /// loser id.
+    /// A merge re-points open and completed action items at the winner.
     #[test]
     fn merge_repoints_action_items_to_the_winner() {
         use crate::store::kb::actions::{record_action_item, ActionItemIn};
@@ -2642,10 +2503,8 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// The retire guard: while OPEN action items name the entity as
-    /// assignee or matter, the writer refuses with the fixed string
-    /// and writes nothing; once the items are completed, the retire
-    /// lands and replay rebuilds the same deletions.
+    /// The retire guard: OPEN action items naming the entity refuse the write with the fixed
+    /// string; completed items let it land.
     #[test]
     fn retire_with_open_action_items_refuses_with_zero_writes() {
         use crate::store::kb::actions::{record_action_item, ActionItemIn};
@@ -2748,9 +2607,8 @@ mod tests {
         std::fs::remove_dir_all(k.dir).unwrap();
     }
 
-    /// Candidate-status contact facts never reach display: the
-    /// signature tier accepts only corroborated (auto_accepted)
-    /// model rows plus user words, and no name alias lands.
+    /// Candidate-status contact facts never reach display; the signature tier accepts only
+    /// corroborated model rows plus user words.
     #[test]
     fn candidate_contact_facts_never_reach_display_or_aliases() {
         use crate::store::facts::FactStatus;

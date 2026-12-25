@@ -1,9 +1,7 @@
-//! The scoring pipeline entry point: loads a run record plus the
-//! manifest's truth, fingerprint-checks them against each other, runs
-//! the oracle self-test, scores every ok repeat, optionally compares a
-//! second run version with paired re-draws, and renders + writes the
-//! plain-text report card. Deterministic: no clock, and the only
-//! randomness is the fixed comparison seed.
+//! The scoring pipeline entry point: loads a run record plus the manifest's truth, fingerprint-checks them
+//! against each other, runs the oracle self-test, scores every ok repeat, optionally compares a second run
+//! version with paired re-draws, and renders + writes the plain-text report card. Deterministic: no clock, and
+//! the only randomness is the fixed comparison seed.
 
 use std::path::{Path, PathBuf};
 
@@ -11,8 +9,7 @@ use super::metrics::{adjusted_mutual_information, adjusted_rand_index};
 use super::{dims, model, oracle, predicted, report, stats, truth};
 use crate::record::RunRecord;
 
-/// Fixed seed for the paired comparison so the same inputs always
-/// produce the same report, byte for byte.
+/// Fixed seed for the paired comparison so the same inputs always produce the same report, byte for byte.
 const COMPARE_SEED: u64 = 0x5EED_000C;
 
 pub struct ScoreOptions {
@@ -63,8 +60,7 @@ pub enum ScoreError {
     },
 }
 
-/// One scored repeat: the card plus the per-question ask verdicts the
-/// card's counters aggregate.
+/// One scored repeat: the card plus the per-question ask verdicts the card's counters aggregate.
 pub struct ScoredRepeat {
     /// The repeat's index inside the run record.
     pub index: usize,
@@ -72,11 +68,9 @@ pub struct ScoredRepeat {
     pub ask_verdicts: Vec<dims::AskVerdict>,
 }
 
-/// A run scored against its manifest, as typed data: the loaded
-/// record, one card per scoreable ok repeat, the oracle verdict, and
-/// the version stamps + predictions of the first scoreable repeat.
-/// The text card renderer and the JSON readers both build from this
-/// so their numbers cannot drift.
+/// The loaded record, one card per scoreable ok repeat, the oracle verdict, and the version
+/// stamps + predictions of the first scoreable repeat. The text card renderer and the JSON
+/// readers both build from this so their numbers cannot drift.
 pub struct ScoredRun {
     pub run: RunRecord,
     pub repeats: Vec<ScoredRepeat>,
@@ -88,9 +82,7 @@ pub struct ScoredRun {
     pub first_predictions: model::Predictions,
 }
 
-/// Load a run record, verify it against the manifest, run the oracle
-/// self-test, and score every ok repeat. No rendering, no writes —
-/// the structured half of [`score_run`].
+/// No rendering, no writes — the structured half of [`score_run`].
 pub fn score_run_structured(
     record_path: &Path,
     manifest_path: &Path,
@@ -113,9 +105,8 @@ pub fn score_run_structured(
             skipped_repeats += 1;
             continue;
         };
-        // The French-language pin is a hard gate, not a graded line: a
-        // wrong tag is a live regression, so scoring fails before any
-        // report could soften it.
+        // The French-language pin is a hard gate, not a graded line: a wrong tag is a live
+        // regression, so scoring fails before any report could soften it.
         if let Some(got) = dims::french_lang_pin_failure(&predictions.asks) {
             return Err(ScoreError::FrenchLangPin {
                 repeat: repeat.index,
@@ -154,9 +145,8 @@ pub fn score_run_structured(
     })
 }
 
-/// Load a run record, verify it against the manifest, run the oracle
-/// self-test, score every ok repeat, optionally compare versions, render
-/// the report, and write it next to the run record (or `out_path`).
+/// Load, verify, self-test, score, optionally compare versions, render the report, and write it
+/// next to the run record (or `out_path`).
 pub fn score_run(
     record_path: &Path,
     manifest_path: &Path,
@@ -259,11 +249,10 @@ fn verify_fingerprints(run: &RunRecord, truth: &model::Truth) -> Result<(), Scor
 
 fn oracle_passes(card: &dims::Card, truth: &model::Truth) -> bool {
     let perfect = |value: f64| (value - 1.0).abs() < 1e-9;
-    // Extraction's ceiling is not perfection: shared name forms fan
-    // out to every same-form entity (the locked D3 rule), so the
-    // oracle's F1 tops out below 1 whenever a shared form carries
-    // in-text gold. Perfect recall, zero traps, and F1 exactly at
-    // the fan-out bound is the pass line.
+    // Extraction's ceiling is not perfection: shared name forms fan out to every same-form
+    // entity (the locked D3 rule), so the oracle's F1 tops out below 1 whenever a shared form
+    // carries in-text gold; perfect recall, zero traps, and F1 exactly at the fan-out bound is
+    // the pass line.
     let gold = card.extraction.n_gold;
     let bound = oracle::fanout_spurious_bound(truth) as f64;
     let expected_f1 = if gold == 0 {
@@ -294,14 +283,12 @@ fn version_stamps(versions: &crate::client::docs::Versions) -> Vec<String> {
         format!("extraction {}", versions.extraction_version),
         format!("layer0 {}", versions.layer0_version),
         format!("bodies {}", versions.bodies_derivation_version),
-        format!("mirror {}", versions.mirror_derivation_version),
         format!("typed {}", versions.typed_facts),
     ]
 }
 
-/// Floor context for the threading numbers: how the laziest clusterings
-/// would score over all truth emails — (singletons AMI, one-cluster
-/// ARI). None when truth is too small to mean anything.
+/// How the laziest clusterings would score over all truth emails — (singletons AMI, one-cluster
+/// ARI); None when truth is too small to mean anything.
 pub fn baselines(truth: &model::Truth) -> Option<(f64, f64)> {
     if truth.emails.len() < 2 {
         return None;
@@ -331,16 +318,14 @@ fn baseline_note(truth: &model::Truth) -> String {
     }
 }
 
-/// `foo.json` → `foo.report.txt` (the extension is replaced, so the
-/// report never shadows the record).
+/// `foo.json` → `foo.report.txt` (the extension is replaced, so the report never shadows the record).
 fn default_report_path(record_path: &Path) -> PathBuf {
     let mut path = record_path.to_path_buf();
     path.set_extension("report.txt");
     path
 }
 
-/// Atomic write mirroring the run-record pattern: write a temp file
-/// beside the target, then rename over it.
+/// Atomic write mirroring the run-record pattern: write a temp file beside the target, then rename over it.
 fn write_report(path: &Path, text: &str) -> Result<(), ScoreError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -485,8 +470,7 @@ mod tests {
             )
             .unwrap();
         }
-        // Gold mentions come only from email_mentions: p1 in-text on
-        // two surfaces, the trap p2 header-only.
+        //  Gold mentions come only from email_mentions: p1 in-text on two surfaces, the trap p2 header-only.
         for (email_id, entity_id, surface) in [
             ("E1", "p1", "prose"),
             ("E2", "p1", "greeting"),
@@ -545,9 +529,7 @@ mod tests {
         ids.into_iter().map(str::to_owned).collect()
     }
 
-    /// The truth `load_truth` returns for the manifest fixture above,
-    /// built in code so the record's predictions derive from it without
-    /// touching I/O (oracle.rs fixture style).
+    /// Built in code so the record's predictions derive from it without touching I/O.
     fn fixture_truth(manifest_path: &Path) -> model::Truth {
         let none = model::Flags {
             is_mailing_list: false,
@@ -670,11 +652,9 @@ mod tests {
         }
     }
 
-    /// A run record whose one ok repeat mirrors the oracle's perfect
-    /// predictions, serialized through the record types the way the app
-    /// writes them: classes go out as app-vocabulary categories (the
-    /// adapter's inverse), so the scored record is as perfect as the
-    /// vocabulary allows — gold spam flags can never round-trip.
+    /// Serialized through the record types the way the app writes them: classes go out as
+    /// app-vocabulary categories (the adapter's inverse), so the scored record is as perfect as
+    /// the vocabulary allows — gold spam flags can never round-trip.
     fn record_for(truth: &model::Truth) -> RunRecord {
         let predictions = oracle::truth_as_predictions(truth);
         let internal_of_rfc: std::collections::HashMap<&str, i64> = predictions
@@ -742,7 +722,6 @@ mod tests {
                 extraction_version: 3,
                 layer0_version: 2,
                 bodies_derivation_version: 4,
-                mirror_derivation_version: 1,
                 typed_facts: 1,
             },
             messages,
@@ -851,7 +830,7 @@ mod tests {
         assert!(outcome.report.contains("scenario: run-fixture"));
         assert!(outcome
             .report
-            .contains("versions: extraction 3 · layer0 2 · bodies 4 · mirror 1 · typed 1"));
+            .contains("versions: extraction 3 · layer0 2 · bodies 4 · typed 1"));
         assert!(outcome.report.contains("git: abc1234"));
         assert!(
             outcome.report.contains("acc 1.00"),
@@ -1000,9 +979,7 @@ mod tests {
         assert!(!dir.join("labels-less.report.txt").exists());
     }
 
-    /// A French-query form tagged anything but "fr" fails scoring
-    /// outright: the pin is a hard gate, so no report is written to
-    /// soften the regression.
+    /// The pin is a hard gate, so no report is written to soften the regression.
     #[test]
     fn french_lang_pin_fails_a_wrongly_tagged_repeat() {
         let (dir, _record_path, manifest, truth) = setup("fr-pin-fail");
@@ -1056,9 +1033,7 @@ mod tests {
         );
     }
 
-    /// A French-query form with no lang field (a record stored before
-    /// the additive field existed) passes the pin and scores normally:
-    /// only a present-but-wrong tag is a regression.
+    /// Only a present-but-wrong tag is a regression; an absent lang field passes the pin and scores normally.
     #[test]
     fn french_lang_pin_tolerates_a_form_without_lang() {
         let (dir, _record_path, manifest, truth) = setup("fr-pin-absent");

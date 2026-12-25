@@ -1,11 +1,7 @@
-//! sqlite-vec vec0 support for `message_vectors`: process-global
-//! module registration plus the thin write/search seam — the embed
-//! sweep writes through it, and the ask stage's hybrid search reads
-//! KNN through it. Registration is an SQLite auto-extension — it
-//! applies to connections opened AFTER it runs, so every entry point
-//! that constructs a store connection (schema::open, the raw read-only
-//! openers) registers first, and pre-existing connections never gain
-//! the module.
+//! sqlite-vec vec0 support: process-global module registration plus the thin write/search seam.
+//! Registration is an SQLite auto-extension — it applies to connections opened AFTER it runs, so
+//! every entry point that constructs a store connection registers first, and pre-existing
+//! connections never gain the module.
 
 use std::ffi::{c_char, c_int};
 use std::sync::Once;
@@ -15,14 +11,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::store::schema::{EMBEDDING_DIMS, EMBEDDING_VERSION};
 
-// The link name repeats the sqlite-vec crate's directive on purpose:
-// its own declaration is never referenced, so rustc drops the native
-// library unless a referencing crate re-declares it.
+// The link name repeats the sqlite-vec crate's directive on purpose: its own declaration is
+// never referenced, so rustc drops the native library unless a referencing crate re-declares it.
 #[link(name = "sqlite_vec0")]
 extern "C" {
-    // The crate declares this entry point with no arguments, which
-    // cannot be called; redeclared with the signature SQLite invokes
-    // so it passes to register_auto_extension untouched.
+    // The crate declares this entry point with no arguments, which cannot be called; redeclared
+    // with the signature SQLite invokes.
     fn sqlite3_vec_init(
         db: *mut ffi::sqlite3,
         pz_err_msg: *mut *mut c_char,
@@ -30,14 +24,12 @@ extern "C" {
     ) -> c_int;
 }
 
-/// Make every connection this process opens from now on resolve the
-/// vec0 module. Idempotent.
+/// Make every connection this process opens from now on resolve the vec0 module. Idempotent.
 pub(crate) fn ensure_vec0_registered() {
     static REGISTERED: Once = Once::new();
     REGISTERED.call_once(|| {
-        // SAFETY: sqlite3_vec_init only registers SQL functions and the
-        // vec0 module on each new connection handle; it opens no
-        // databases and never touches the auto-extension list itself.
+        // SAFETY: sqlite3_vec_init only registers SQL functions and the vec0 module on each new
+        // connection handle; it opens no databases and never touches the auto-extension list.
         unsafe {
             rusqlite::auto_extension::register_auto_extension(sqlite3_vec_init)
                 .expect("sqlite-vec auto extension registration");
@@ -53,9 +45,7 @@ pub(crate) struct EmbeddingsStamp {
     pub(crate) dims: usize,
 }
 
-/// Read the embeddings layer stamp. Stored stamps are hand-editable
-/// text: a missing or unparseable row reads as None so the sweep
-/// re-stamps it.
+/// Stored stamps are hand-editable text: a missing or unparseable row reads as None so the sweep re-stamps it.
 pub(crate) fn embeddings_meta_get(conn: &Connection) -> rusqlite::Result<Option<EmbeddingsStamp>> {
     let stored: Option<String> = conn
         .query_row(
@@ -89,11 +79,8 @@ pub(crate) fn embeddings_meta_set(conn: &Connection, model_hash: &str) -> rusqli
     Ok(())
 }
 
-/// Replace every embedding row for one message in a single
-/// transaction: stale chunk vectors delete first, then bookkeeping and
-/// vec0 rows land together — a crash leaves the old or the new set,
-/// never a mix. Sweeps batch through the caller-owned-transaction
-/// form below; this standalone wrapper serves one-off writes.
+/// Replace every embedding row for one message in a single transaction — a crash leaves the old
+/// or the new set, never a mix. Sweeps batch through the caller-owned-transaction form below.
 #[allow(dead_code)]
 pub(crate) fn upsert_embeddings_for_message(
     conn: &Connection,
@@ -173,15 +160,13 @@ pub(crate) fn upsert_embeddings_for_message_tx(
 #[derive(Debug)]
 pub(crate) struct KnnHit {
     pub(crate) message_id: i64,
-    /// Tests pin chunk-level ordering; ask-stage fusion collapses
-    /// chunks and reads only the distance.
+    /// Tests pin chunk-level ordering; ask-stage fusion collapses chunks and reads only the distance.
     #[allow(dead_code)]
     pub(crate) chunk_index: i64,
     pub(crate) distance: f32,
 }
 
-/// Brute-force KNN over every chunk vector, nearest first. The
-/// optional conversation filter rides vec0 metadata columns, applied
+/// Brute-force KNN, nearest first; the optional conversation filter rides vec0 metadata columns
 /// inside the scan, so k counts only matching rows.
 pub(crate) fn knn_search(
     conn: &Connection,
@@ -215,9 +200,7 @@ pub(crate) fn knn_search(
     Ok(rows)
 }
 
-/// One message's stored chunk vectors in chunk order. A message with
-/// no stored rows (not yet backfilled, or wiped) reads as an empty
-/// list — callers degrade, never fail.
+/// A message with no stored rows reads as an empty list — callers degrade, never fail.
 pub(crate) fn message_chunk_vectors(
     conn: &Connection,
     message_id: i64,
@@ -233,8 +216,7 @@ pub(crate) fn message_chunk_vectors(
     rows.collect()
 }
 
-/// vec0 takes float vectors as little-endian f32 bytes; a wrong-length
-/// blob (dims mismatch) rejects at insert.
+/// vec0 takes float vectors as little-endian f32 bytes; a wrong-length blob (dims mismatch) rejects at insert.
 fn vector_blob(vector: &[f32]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(vector.len() * 4);
     for f in vector {
@@ -291,10 +273,8 @@ mod tests {
         );
     }
 
-    /// Roundtrip the write/search seam: two chunks for one message,
-    /// one chunk for an imported (negative-id) message, nearest-first
-    /// cosine ordering, and the conversation metadata filter scoping
-    /// KNN without starving k.
+    /// Roundtrip the write/search seam: nearest-first cosine ordering, and the conversation
+    /// filter scoping KNN without starving k.
     #[test]
     fn upsert_then_knn_orders_by_cosine_and_filters_by_conversation() {
         let (conn, dir) = seeded("vec-knn");
@@ -341,9 +321,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A message's own chunks read back in chunk order, byte-exact
-    /// with what the writer landed; an unbackfilled message reads as
-    /// an empty list, not an error.
+    /// A message's own chunks read back byte-exact in chunk order; an unbackfilled message reads
+    /// as empty, not an error.
     #[test]
     fn message_chunk_vectors_roundtrip_chunk_order() {
         let (conn, dir) = seeded("vec-readback");
@@ -367,9 +346,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Re-embedding a message replaces its chunks wholesale: old chunk
-    /// rows are gone, the new set lands, and bookkeeping tracks the
-    /// new count and model.
+    /// Re-embedding replaces chunks wholesale; bookkeeping tracks the new count and model.
     #[test]
     fn re_upsert_replaces_chunks_and_updates_bookkeeping() {
         let (conn, dir) = seeded("vec-reupsert");
@@ -413,8 +390,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The livecheck shape: a plain read-only rusqlite Connection, not
-    /// schema::open, resolves vec0 and answers KNN — registration is
+    /// A plain read-only rusqlite Connection resolves vec0 and answers KNN — registration is
     /// process-global, so any connection opened after it works.
     #[test]
     fn raw_read_only_connection_runs_knn() {
@@ -438,9 +414,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The dims pin is self-enforcing: a vector of any other width
-    /// rejects at insert, so the migration's float[384] and
-    /// EMBEDDING_DIMS can never drift apart silently.
+    /// The dims pin is self-enforcing: a wrong-width vector rejects at insert.
     #[test]
     fn wrong_width_vector_rejects_at_insert() {
         let (conn, dir) = seeded("vec-wrong-dims");

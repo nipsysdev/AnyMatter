@@ -1,7 +1,6 @@
-//! Client-side mirrors of anymatter-cli's tool result documents.
-//! `#[serde(default)]` on every struct: the CLI's evolution policy is
-//! additive fields at a fixed `schema_version`, so unknown or new
-//! fields must decode instead of breaking the eval client.
+//! Client-side mirrors of anymatter-cli's tool result documents. `#[serde(default)]` on every
+//! struct: the CLI's evolution policy is additive fields at a fixed `schema_version`, so unknown
+//! or new fields must decode instead of breaking the eval client.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,9 +10,7 @@ pub struct Versions {
     pub extraction_version: u64,
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
-    pub mirror_derivation_version: u64,
-    /// Stamp of the typed-facts sweep; payloads from CLI builds
-    /// before the field decode with 0.
+    /// Stamp of the typed-facts sweep; payloads from CLI builds before the field decode with 0.
     pub typed_facts: u64,
 }
 
@@ -34,8 +31,7 @@ pub struct ModelHealth {
     pub warming: bool,
 }
 
-/// HealthDoc has no `ready` field: readiness is
-/// `configured && !warming && healthy`.
+/// HealthDoc has no `ready` field: readiness is `configured && !warming && healthy`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HealthDoc {
@@ -68,9 +64,7 @@ pub struct StartedDoc {
     pub started: bool,
 }
 
-/// seed_sender_facts result: resolved/unknown counts plus the
-/// unresolved Message-IDs (a harness mismatch to surface, not a
-/// failure).
+/// Resolved/unknown counts plus the unresolved Message-IDs (a harness mismatch to surface, not a failure).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SeedDoc {
@@ -80,10 +74,8 @@ pub struct SeedDoc {
     pub unknown_mids: Vec<String>,
 }
 
-/// Filing-stage counts; JSON from CLI builds before the stage decodes
-/// with zeros. `tags_only` records gate declines — without it, stored
-/// run records cannot prove how many conversations the gate turned
-/// away.
+/// `tags_only` records gate declines — without it, stored run records cannot prove how many
+/// conversations the gate turned away.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineFilingDoc {
@@ -93,9 +85,8 @@ pub struct PipelineFilingDoc {
     pub failed: u64,
 }
 
-/// Embeddings-stage counts; `skipped_no_model` records a graceful
-/// no-model no-op so stored records can prove whether the semantic
-/// layer ran.
+/// `skipped_no_model` records a graceful no-model no-op so stored records can prove whether the
+/// semantic layer ran.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineEmbeddingsDoc {
@@ -104,21 +95,15 @@ pub struct PipelineEmbeddingsDoc {
     pub elapsed_ms: u64,
 }
 
-/// Progress of the current drain phase: done against the live
-/// denominator, the whole-phase-average rate over active time
-/// (ask-priority pause windows excluded), wall-clock elapsed
-/// (pauses included), and an eta that stays null through the
-/// warm-up window.
+/// Done against the live denominator, the whole-phase-average rate over active time, wall-clock
+/// elapsed (pauses included), and an eta that stays null through the warm-up window.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineProgressDoc {
     pub done: u64,
     pub total: u64,
     pub rate_per_sec: f64,
-    /// Additive: wall-clock milliseconds since the current phase
-    /// began, ask-priority pause windows included — only the rate
-    /// uses active time. JSON from CLI builds before the field
-    /// decodes with 0.
+    /// Wall-clock milliseconds since the phase began, pauses included — only the rate uses active time.
     #[serde(default)]
     pub elapsed_ms: u64,
     /// Null until the CLI's warm-up window passes.
@@ -134,8 +119,7 @@ pub struct LastEmailDoc {
     pub subject: String,
 }
 
-/// One row of the live fact tail: the facts the pipeline has landed,
-/// oldest to newest.
+/// One row of the live fact tail: the facts the pipeline has landed, oldest to newest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FactTailDoc {
@@ -145,12 +129,10 @@ pub struct FactTailDoc {
     pub value: String,
 }
 
-/// PipelineStatusDoc arrives FLATTENED: the pipeline state machine's
-/// fields sit next to schema_version/versions. Terminal ⟺ `!running`;
-/// success ⟺ `idle_done && last_error.is_none()`. `filing`,
-/// `embeddings`, `phase`, `progress`, and the live-fact mirrors are
-/// additive: JSON from CLI builds before each field decodes with
-/// defaults (zeros / null).
+/// PipelineStatusDoc arrives FLATTENED: the pipeline state machine's fields sit next to
+/// schema_version/versions. Terminal ⟺ `!running`; success ⟺ `idle_done &&
+/// last_error.is_none()`. `filing`, `embeddings`, `phase`, `progress`, and the live-fact mirrors
+/// are additive and decode with defaults.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineStatusDoc {
@@ -169,11 +151,9 @@ pub struct PipelineStatusDoc {
     /// future CLI phase must decode, not break the client.
     pub phase: Option<String>,
     pub progress: Option<PipelineProgressDoc>,
-    /// Live-fact mirrors the runner tees onto the run card: the last
-    /// completed email with its facts, the matter last filed into
-    /// with the subjects it received, and the run-long counters the
-    /// GUI renders as its count badges. JSON from CLI builds before
-    /// each field decodes with None / an empty vec / 0.
+    /// Live-fact mirrors the runner tees onto the run card: the last completed email with its
+    /// facts, the matter last filed into with the subjects it received, and the run-long
+    /// counters.
     pub last_email: Option<LastEmailDoc>,
     pub email_facts: Vec<FactTailDoc>,
     pub facts_total: u64,
@@ -210,8 +190,7 @@ pub struct MessageLabel {
     pub extraction_state: Option<String>,
     pub fail_reason: Option<String>,
     pub classification: Option<ClassificationLabel>,
-    /// Additive gesture-kind label; payloads from CLI builds before
-    /// the field decode with None.
+    /// Additive gesture-kind label; payloads from CLI builds before the field decode with None.
     pub gesture: Option<ClassificationLabel>,
 }
 
@@ -237,16 +216,13 @@ pub struct FactLabel {
     pub message_id: Option<i64>,
     pub evidence: Option<serde_json::Value>,
     pub created_at_unix_ms: i64,
-    /// Additive typed payloads (deadline → ISO date, amount →
-    /// canonical decimal text); payloads from CLI builds before the
-    /// fields decode with None.
+    /// Payloads from CLI builds before the fields decode with None.
     pub value_date: Option<String>,
     pub value_number: Option<String>,
 }
 
-/// One KB person-book entry, mirrored for evidence preservation (the
-/// resolver's scoring arrives with the person book; records carry the
-/// payload regardless).
+/// Mirrored for evidence preservation: the resolver's scoring arrives with the person book;
+/// records carry the payload regardless.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersonLabel {
@@ -256,11 +232,9 @@ pub struct PersonLabel {
     pub addresses: Vec<String>,
 }
 
-/// One KB matter with its member conversations. `conversation_ids`
-/// match `MessageLabel.conversation_id` for threaded conversations;
-/// unthreaded singletons file under the pipeline's `-|message_id|`
-/// key, which resolves to either id space (imports are negative,
-/// mirrored ids positive).
+/// `conversation_ids` match `MessageLabel.conversation_id` for threaded conversations;
+/// unthreaded singletons file under the pipeline's `-|message_id|` key, which resolves to either
+/// id space.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MatterLabel {
@@ -270,9 +244,7 @@ pub struct MatterLabel {
     pub conversation_ids: Vec<i64>,
 }
 
-/// One governed occasion tag, mirrored for evidence preservation
-/// (occasion scoring arrives later; records carry the payload
-/// regardless).
+/// Mirrored for evidence preservation; records carry the payload regardless.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OccasionTagMirror {
@@ -304,8 +276,7 @@ pub struct LabelsDoc {
     pub messages: Vec<MessageLabel>,
     pub conversations: Vec<ConversationLabel>,
     pub facts: Vec<FactLabel>,
-    /// Additive KB sections. `None` means the CLI payload predates the
-    /// field (missing evidence, the card's dash); an empty vec is a
+    /// `None` means the CLI payload predates the field (missing evidence); an empty vec is a
     /// real "the pipeline produced none" result.
     pub persons: Option<Vec<PersonLabel>>,
     pub kb_matters: Option<Vec<MatterLabel>>,
@@ -314,16 +285,13 @@ pub struct LabelsDoc {
     pub occasions: Option<OccasionsMirror>,
 }
 
-/// The typed answer form the CLI attaches to ask envelopes. Only the
-/// fields scoring reads are mirrored (outcome, lang, rows'
-/// senderDisplay, counts.total, the typed answer value); tool, notes,
-/// and future additive fields decode as unknown and drop.
+/// Only the fields scoring reads are mirrored; tool, notes, and future additive fields decode as
+/// unknown and drop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AskFormDoc {
     pub outcome: String,
-    /// The routed language tag ("en"/"fr") the answer rendered in —
-    /// additive; older forms decode without it.
+    /// The routed language tag ("en"/"fr") the answer rendered in — additive; older forms decode without it.
     pub lang: Option<String>,
     pub rows: Vec<AskFormRowDoc>,
     pub counts: Option<AskFormCountsDoc>,
@@ -335,8 +303,7 @@ pub struct AskFormDoc {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AskFormValueDoc {
-    /// "date" | "number" | "text"; exactly the matching payload is
-    /// present on a valid envelope.
+    /// "date" | "number" | "text"; exactly the matching payload is present on a valid envelope.
     pub kind: Option<String>,
     pub date: Option<String>,
     pub number: Option<f64>,
@@ -355,9 +322,8 @@ pub struct AskFormCountsDoc {
     pub total: i64,
 }
 
-/// The router decision trace newer app builds attach to ask
-/// envelopes. Only the action — the shape the answer came from — is
-/// mirrored; the rest of the trace decodes as unknown and drops.
+/// Only the action — the shape the answer came from — is mirrored; the rest of the trace decodes
+/// as unknown and drops.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AskRouterDoc {
@@ -382,11 +348,9 @@ pub struct AskEnvelope {
 }
 
 impl AskEnvelope {
-    /// The tool-ish label a card's last-answered pair carries: the
-    /// router's action when the envelope carries a decision, else a
-    /// shape label from the form (its typed value, else the
-    /// outcome), else the plain text answer. Never fails on a
-    /// missing field.
+    /// The tool-ish label a card's last-answered pair carries: the router's action when the
+    /// envelope carries a decision, else a shape label from the form, else the plain text
+    /// answer. Never fails on a missing field.
     pub fn ask_tool_label(&self) -> String {
         if let Some(action) = self
             .router
@@ -415,14 +379,13 @@ mod tests {
             r#"{"schema_version":1,
                 "store":{"active":true,"messages":149},
                 "model":{"configured":true,"base_url":"http://127.0.0.1:8787","model":"m","healthy":true,"warming":false},
-                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1},
                 "some_future_field":true}"#,
         )
         .unwrap();
         assert!(doc.ready());
         assert_eq!(doc.store.messages, 149);
-        // configured stays true throughout warming — only ready() is
-        // the correct readiness signal.
+        //  configured stays true throughout warming — only ready() is the correct readiness signal.
         let warming: HealthDoc = serde_json::from_str(
             r#"{"schema_version":1,"store":{"active":true,"messages":0},
                 "model":{"configured":true,"healthy":false,"warming":true},
@@ -437,7 +400,7 @@ mod tests {
     fn flattened_pipeline_status_decodes() {
         let doc: PipelineStatusDoc = serde_json::from_str(
             r#"{"schema_version":1,
-                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1},
                 "running":false,"processed":2,"extracted":2,"terminal_failed":0,"retryable":0,
                 "idle_done":true,"last_error":null}"#,
         )
@@ -540,7 +503,7 @@ mod tests {
     fn labels_doc_decodes_message_and_fact_rows() {
         let doc: LabelsDoc = serde_json::from_str(
             r#"{"schema_version":1,
-                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1,"mirror_derivation_version":1},
+                "versions":{"extraction_version":1,"layer0_version":1,"bodies_derivation_version":1},
                 "messages":[{ "rfc_message_id":"e001.s@northlightstudio.example","message_id":-1,"mail_rowid":-1,
                               "conversation_id":1,"origin":"import","subject":"S","sender":"a@b.example",
                               "date_sent":100,"body_state":"ready","extraction_state":"extracted",
@@ -563,9 +526,7 @@ mod tests {
         );
     }
 
-    /// kb_matters/persons decode through the mirror so run records
-    /// keep the payload as evidence; payloads predating the fields
-    /// decode with None, not an empty vec.
+    /// Payloads predating the fields decode with None, not an empty vec.
     #[test]
     fn labels_doc_decodes_kb_matters_and_persons_additively() {
         let doc: LabelsDoc = serde_json::from_str(
@@ -598,9 +559,7 @@ mod tests {
         assert_eq!(old.kb_matters, None, "absent ≠ empty: evidence is missing");
     }
 
-    /// gesture + occasions decode through the mirror for evidence
-    /// preservation, with the same absent-vs-empty rule as the KB
-    /// sections. Decode only — scoring arrives later.
+    /// Decode only — scoring arrives later; same absent-vs-empty rule as the KB sections.
     #[test]
     fn labels_doc_decodes_gesture_and_occasions_additively() {
         let doc: LabelsDoc = serde_json::from_str(
@@ -676,15 +635,13 @@ mod tests {
         );
     }
 
-    /// Typed facts decode additively: value_date/value_number ride
-    /// through for fact grading, and payloads predating the fields
-    /// decode with None.
+    /// Typed facts decode additively: value_date/value_number ride through for fact grading.
     #[test]
     fn labels_doc_decodes_typed_facts_additively() {
         let doc: LabelsDoc = serde_json::from_str(
             r#"{"schema_version":1,
                 "versions":{"extraction_version":3,"layer0_version":1,
-                            "bodies_derivation_version":4,"mirror_derivation_version":1,
+                            "bodies_derivation_version":4,
                             "typed_facts":1},
                 "messages":[],
                 "conversations":[],
@@ -764,9 +721,8 @@ mod tests {
 
     #[test]
     fn ask_envelope_tolerates_the_router_trace_field() {
-        // Newer CLI builds add an optional router trace; the eval
-        // client reads answer/status only and must keep decoding —
-        // and the card's tool label now survives the parse.
+        // Newer CLI builds add an optional router trace; the eval client reads answer/status
+        // only and must keep decoding.
         let envelope: AskEnvelope = serde_json::from_str(
             r#"{"schema_version":1,"answer":"ok text","status":"ok","model":"m","extraction_version":1,
                 "router":{"action":"search","sender":"Jean Perron","to":null,"mailbox":"any",
@@ -831,9 +787,8 @@ mod tests {
         assert!(form.rows.is_empty());
     }
 
-    /// The typed answer value decodes with its kind and exactly the
-    /// matching payload; forms stored before the field existed decode
-    /// with None.
+    /// The typed answer value decodes with its kind and exactly the matching payload; forms
+    /// stored before the field existed decode with None.
     #[test]
     fn ask_form_value_decodes_per_kind_and_old_forms_stay_formless() {
         let decode = |value_json: &str| {
@@ -881,9 +836,7 @@ mod tests {
         assert_eq!(rows[1].sender_display, None);
     }
 
-    /// Person rows carry messageCount and group; the mirror drops
-    /// both (scoring reads senderDisplay only) but must keep
-    /// decoding rows that carry them.
+    /// The mirror drops both (scoring reads senderDisplay only) but must keep decoding rows that carry them.
     #[test]
     fn ask_form_rows_decode_and_drop_message_count_and_group() {
         let envelope: AskEnvelope = serde_json::from_str(

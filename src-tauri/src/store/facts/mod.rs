@@ -1,26 +1,9 @@
-//! Facts store: extracted knowledge as (kind, subject, predicate,
-//! value) rows with provenance, plus per-message extraction
-//! bookkeeping. Plain functions on `&Connection` — callers supply
-//! time so everything stays deterministic and testable without
-//! Tauri.
-//!
-//! Rows carry no foreign key into the mirror (keyed on the stable
-//! mail message_id, never mail_rowid) so knowledge survives mirror
-//! wipes; only a full store reset deletes it.
-//!
-//! PRECEDENCE LAW: user decisions are final. A model write never
-//! supersedes or modifies a row carrying user authority (source='user'
-//! or a user status), and the effective view resolves any user word
-//! above every model row for the same (kind, subject, predicate).
-//! Supersede scopes are narrow on purpose: message-level extraction
-//! retires only rows whose evidence cites that message, aggregate
-//! layers retire only their own model_id's rows — layers mining the
-//! same key never clobber each other. 'superseded' rows stay as the
-//! audit trail, never deleted.
-//!
-//! PRIVACY: `value` and evidence spans are message-derived text —
-//! they live in the store and never reach logs, errors, or events;
-//! extraction `fail_reason` is a fixed code string only.
+//! Facts store: (kind, subject, predicate, value) rows with provenance, keyed on the stable mail message_id, no
+//! FK into the message store; only a full store reset deletes. PRECEDENCE LAW: user decisions are final — a
+//! model write never supersedes a user row; the effective view resolves user words above model rows; supersede
+//! scopes are narrow (message-level retires only rows citing that message; aggregate layers retire only their
+//! own model_id's rows); superseded rows stay as audit trail. PRIVACY: `value` and evidence spans never reach
+//! logs, errors, or events; `fail_reason` is a fixed code string.
 
 use std::fmt;
 use std::str::FromStr;
@@ -35,16 +18,13 @@ pub(crate) mod layer0;
 pub(crate) mod layer1;
 pub(crate) mod typed;
 
-/// Statuses a user decision may land on; the rest belong to the
-/// extraction pipeline.
+/// Statuses a user decision may land on; the rest belong to the extraction pipeline.
 const USER_STATUSES: &str = "'user_confirmed','user_rejected','user_override'";
 /// Statuses a model row may hold while still displacement-eligible.
 const MODEL_LIVE_STATUSES: &str = "'candidate','auto_accepted'";
 
-/// The per-message supersede scope, shared by the message-extraction
-/// write and the verified-fact seam: prior live model rows for the
-/// same key retire only when their evidence cites the message or
-/// their `message_id` stamp names it.
+/// The per-message supersede scope: prior live model rows for the same key retire only when
+/// their evidence cites the message or their `message_id` stamp names it.
 pub(crate) const SUPERSEDE_MESSAGE_SCOPED_SQL: &str = "UPDATE facts SET status = 'superseded'
    WHERE kind = ?1 AND subject = ?2 AND predicate = ?3
      AND source = 'model'
@@ -184,8 +164,7 @@ pub(crate) struct FactOutcome {
     pub(crate) temporal_status: String,
 }
 
-/// One full fact row by id — the read-back shape for write paths
-/// that must return exactly what landed.
+/// One full fact row by id — the read-back shape for write paths that must return exactly what landed.
 pub(crate) fn fact_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<FactOutcome>> {
     conn.query_row(
         "SELECT id, kind, subject, predicate, value, status, source, model_id,
@@ -198,22 +177,10 @@ pub(crate) fn fact_by_id(conn: &Connection, id: i64) -> rusqlite::Result<Option<
     .optional()
 }
 
-/// Land one message's model-extracted facts in a single transaction.
-/// Supersede scope: prior live model rows for the same key whose
-/// evidence cites THIS message or whose `message_id` stamp names it —
-/// empty-evidence rows (meta/topic/transaction) retire via the stamp —
-/// so re-extracting message X retires only X's own rows,
-/// mention-shaped facts from different messages coexist, and other
-/// layers' rows survive. `source_message_id` is the stamp's source:
-/// the extraction write path passes the message it extracted, None
-/// stamps nothing and disables the stamp leg of the supersede.
-/// User-touched rows are never modified (the precedence law).
-/// Incoming rows insert as source='model' at `version`, and the
-/// message's extraction bookkeeping lands state='extracted' with
-/// [`record_model_facts_tx`] on a caller-owned transaction is the
-/// write path; the extraction tick lands its facts and advances its
-/// cursor atomically, so a crash between the two can neither skip nor
-/// double-process a message.
+/// Land one message's model facts in a single transaction. Supersede scope: live model rows whose evidence
+/// cites THIS message or whose message_id stamp names it; mention-shaped facts from other messages coexist;
+/// source_message_id=None disables the stamp leg; user-touched rows never modified. The tick lands facts and
+/// cursor atomically — a crash between the two can neither skip nor double-process a message.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_model_facts_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -262,11 +229,9 @@ pub(crate) fn record_model_facts_tx(
     Ok(())
 }
 
-/// Stamp a message's extraction as terminally failed: state
-/// 'terminal_failed' plus a FIXED-CODE `fail_reason` ('parse',
-/// 'length', or 'transport') and the raw output for audit. Contrast
-/// with retryable failures, which deliberately write NOTHING — with no
-/// row, the message stays claimable by a later pass.
+/// Stamp a message's extraction terminally failed with a FIXED-CODE `fail_reason` and the raw
+/// output for audit; retryable failures deliberately write NOTHING — no row means the message
+/// stays claimable.
 pub(crate) fn mark_extraction_terminal(
     conn: &Connection,
     message_id: i64,
@@ -297,14 +262,10 @@ pub(crate) fn mark_extraction_terminal(
     Ok(())
 }
 
-/// Land a deterministic/aggregate layer's facts: same insert shape as
-/// message-level extraction but with no per-message bookkeeping, and a
-/// layer-scoped supersede — only live model rows carrying THIS
-/// model_id retire, so re-running the layer is idempotent while a
-/// different layer (or message extraction) writing the same key leaves
-/// these rows alone. All facts land in one transaction; rows sharing a
-/// key within the batch coexist as live rows (multi-value facts such
-/// as several display-name personas for one address).
+/// Land a deterministic/aggregate layer's facts: no per-message bookkeeping, layer-scoped
+/// supersede — only live model rows carrying THIS model_id retire, so re-runs are idempotent and
+/// other layers never clobber these rows. Rows sharing a key within the batch coexist as live
+/// rows.
 pub(crate) fn record_aggregate_facts(
     conn: &Connection,
     model_id: &str,
@@ -377,10 +338,8 @@ fn insert_model_rows(
     Ok(())
 }
 
-/// The effective view for every subject of a kind at once: the
-/// precedence law resolved per (subject, predicate) by the canonical
-/// SQL — the batch shape for callers classifying whole kinds, so the
-/// law never gets re-implemented at the call site.
+/// The precedence law resolved per (subject, predicate) by the canonical SQL — the batch shape,
+/// so the law never gets re-implemented at the call site.
 pub(crate) fn effective_facts_by_kind(
     conn: &Connection,
     kind: &str,
@@ -390,9 +349,8 @@ pub(crate) fn effective_facts_by_kind(
     rows.collect()
 }
 
-/// Knowledge view over kind='contact_name': each address with its best
-/// display name — a user word first, else the newest live model row;
-/// addresses whose newest user word is a rejection are absent.
+/// Knowledge view over contact_name: each address with its best display name, a user word first,
+/// else the newest live model row; rejections absent.
 pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut facts = effective_facts_by_kind(conn, "contact_name")?;
     // One predicate per address is the shape; if more ever appear,
@@ -414,11 +372,8 @@ pub(crate) fn contact_display_names(conn: &Connection) -> rusqlite::Result<Vec<(
     Ok(names)
 }
 
-/// Own-identity personas across every own address, kind-wide: the
-/// newest user persona per address, or — when no user word exists —
-/// every live model persona (a mailbox with several signatures stays
-/// multi-name). Superseded rows and addresses whose newest user word
-/// is a rejection are absent.
+/// Own-identity personas: the newest user persona per address, else every live model persona (a
+/// mailbox with several signatures stays multi-name); superseded rows and rejections are absent.
 pub(crate) fn own_identities(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT f.subject, f.value FROM facts f
@@ -462,10 +417,8 @@ fn user_word(fact: &FactOutcome) -> bool {
     )
 }
 
-/// The precedence law as one SELECT. `kind` is always bound (?1);
-/// subject (?2) and predicate (?3) bind on demand. A row surfaces
-/// when it is the newest user word for its predicate, or — when no
-/// user word exists at all — the newest live model row.
+/// The precedence law as one SELECT: a row surfaces when it is the newest user word for its
+/// predicate, or, when no user word exists at all, the newest live model row.
 fn effective_sql(bind_subject: bool, bind_predicate: bool) -> String {
     let subject_filter = if bind_subject {
         " AND f.subject = ?2"
@@ -559,10 +512,8 @@ pub(crate) use tests::{live_facts, record_model_facts};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::fixture;
     use crate::store::rebuild::wipe_derived;
     use crate::store::schema;
-    use crate::store::sync::sync_with;
     use crate::store::testutil::scratch;
     use crate::store::Store;
 
@@ -648,8 +599,7 @@ mod tests {
         rows.collect()
     }
 
-    /// The effective view narrowed to one subject, composed from the
-    /// kind-wide production read.
+    /// The effective view narrowed to one subject, composed from the kind-wide production read.
     fn effective_for_subject(
         conn: &Connection,
         kind: &str,
@@ -661,8 +611,7 @@ mod tests {
             .collect())
     }
 
-    /// Turn an existing row into a user word: exactly the status and
-    /// recency stamp a user decision carries.
+    /// Turn an existing row into a user word: exactly the status and recency stamp a user decision carries.
     fn set_user_status(conn: &Connection, fact_id: i64, status: FactStatus, now_unix_ms: u64) {
         let changed = conn
             .execute(
@@ -673,8 +622,7 @@ mod tests {
         assert_eq!(changed, 1);
     }
 
-    /// A user-authored row as it exists in the store: source='user',
-    /// no model, no extraction version.
+    /// A user-authored row as it exists in the store: source='user', no model, no extraction version.
     fn insert_user_fact(conn: &Connection, fact: &Fact, status: FactStatus, now_unix_ms: u64) {
         conn.execute(
             "INSERT INTO facts
@@ -778,9 +726,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Two messages writing the same key coexist as live rows; a
-    /// re-extraction of one message retires only that message's own
-    /// prior rows — the per-message supersede scope.
+    /// Two messages writing the same key coexist; a re-extraction retires only its own message's rows.
     #[test]
     fn per_message_supersede_two_messages_coexist() {
         let (conn, dir) = opened("per-message-supersede");
@@ -844,10 +790,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Meta/topic/transaction facts carry empty evidence: a
-    /// re-extraction of the same message retires the old generation
-    /// via the `message_id` stamp, so a version bump leaves no live
-    /// ghosts in the raw-material view.
+    /// Empty-evidence facts retire via the `message_id` stamp, so a version bump leaves no live ghosts.
     #[test]
     fn re_extraction_retires_empty_evidence_rows_via_message_id_stamp() {
         let (conn, dir) = opened("stamp-supersede");
@@ -892,11 +835,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Aggregate layers supersede only their own model_id's rows: a
-    /// different layer writing the same key coexists, a re-run of the
-    /// layer retires exactly its prior rows, and a message-level
-    /// extraction retires aggregate rows only when their evidence
-    /// cites that message.
+    /// Aggregate layers supersede only their own model_id's rows; a message-level extraction
+    /// retires aggregate rows only when their evidence cites that message.
     #[test]
     fn aggregate_supersede_is_layer_scoped() {
         let (conn, dir) = opened("aggregate-layer-scoped");
@@ -1034,10 +974,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Re-landing the same version's extraction supersedes the
-    /// displaced rows and inserts fresh ones: the table keeps every
-    /// generation as the audit trail, and the effective view stays
-    /// deduplicated.
+    /// Re-landing the same extraction supersedes the displaced rows and inserts fresh ones; the
+    /// table keeps every generation as the audit trail.
     #[test]
     fn identical_rewrite_keeps_effective_view_deduplicated() {
         let (conn, dir) = opened("identical-rewrite");
@@ -1325,8 +1263,7 @@ mod tests {
             ]
         );
 
-        // A user rejection hides one address; a user word on another
-        // replaces its model personas.
+        // A user rejection hides one address; a user word on another replaces its model personas.
         set_user_status(
             &conn,
             sole_id(&conn, "Ghost"),
@@ -1519,8 +1456,7 @@ mod tests {
             )
         );
 
-        // Upserts an earlier successful extraction: the terminal stamp
-        // wins, preserving created_at.
+        // Upserts an earlier successful extraction: the terminal stamp wins, preserving created_at.
         record_model_facts(
             &conn,
             1002,
@@ -1557,15 +1493,15 @@ mod tests {
     }
 
     #[test]
-    fn migration_creates_facts_tables_with_check_constraints() {
-        let (conn, dir) = opened("migration-v6");
+    fn fresh_schema_creates_facts_tables_with_check_constraints() {
+        let (conn, dir) = opened("facts-checks");
         for table in ["facts", "message_extractions"] {
             assert_eq!(count(&conn, table), 0, "table {table} exists");
         }
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            28
+            schema::SCHEMA_VERSION
         );
         assert!(conn
             .execute(
@@ -1595,19 +1531,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The derived wipe leaves import mail rows in place; authored facts and extraction
+    /// bookkeeping survive untouched.
     #[test]
-    fn facts_and_extractions_survive_mirror_wipe() {
+    fn facts_and_extractions_survive_derived_wipe() {
         let (conn, dir) = opened("wipe-survival");
-        let fix = fixture::build();
-        sync_with(&conn, &fix.db, 100, 100).unwrap();
+        conn.execute(
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+             VALUES (-1, 'import://wipe-survival', 'acct', 'Wipe Survival', 'archive', 'import')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (-1, -1, -1)",
+            [],
+        )
+        .unwrap();
         record_model_facts(
             &conn,
-            1001,
-            Some(1001),
+            -1,
+            Some(-1),
             1,
             Some("gemma-x"),
             None,
-            &[fact("topic", "1001", "topic", "fixture-topic")],
+            &[fact("topic", "-1", "topic", "import-topic")],
             1_000,
         )
         .unwrap();
@@ -1625,7 +1572,7 @@ mod tests {
 
         wipe_derived(&conn).unwrap();
 
-        assert_eq!(count(&conn, "messages"), 0);
+        assert_eq!(count(&conn, "messages"), 1);
         assert_eq!(count(&conn, "facts"), 2);
         assert_eq!(count(&conn, "message_extractions"), 1);
         let effective = effective_for_subject(&conn, "contact_name", "a@example.test").unwrap();

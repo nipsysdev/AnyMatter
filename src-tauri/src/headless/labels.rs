@@ -1,14 +1,8 @@
-//! The eval labels snapshot: a versioned, all-rows view of the store
-//! (messages with type/gesture classifications, conversations,
-//! facts, KB persons and matters, occasion tags) for the synthetic
-//! eval harness to grade against. Plain SQL over one connection;
-//! nothing here writes or calls the model.
-//! `schema_version` bumps ONLY on breaking shape change — additive
-//! fields keep the version.
-//!
-//! PRIVACY: this document is the deliberate exception to the
-//! never-emit-PII rule — it leaves the process only inside the eval
-//! harness's own tool channel, never logs. Errors stay fixed codes.
+//! The eval labels snapshot: a versioned, all-rows view of the store for the synthetic eval harness to grade
+//! against; plain SQL over one connection, nothing writes or calls the model. `schema_version` bumps ONLY on
+//! breaking shape change — additive fields keep the version. PRIVACY: this document is the deliberate exception
+//! to the never-emit-PII rule — it leaves the process only inside the eval harness's own tool channel, never
+//! logs; errors stay fixed codes.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +11,6 @@ use crate::store::facts::layer0::LAYER0_VERSION;
 use crate::store::facts::layer1::EXTRACTION_VERSION;
 use crate::store::facts::typed::TYPED_FACTS_VERSION;
 use crate::store::occasions::list_occasion_tags;
-use crate::store::sync::MIRROR_DERIVATION_VERSION;
 use crate::store::Store;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +18,6 @@ pub struct Versions {
     pub extraction_version: u64,
     pub layer0_version: u64,
     pub bodies_derivation_version: u64,
-    pub mirror_derivation_version: u64,
     /// Stamp of the typed-facts sweep; older payloads decode with 0.
     #[serde(default)]
     pub typed_facts: u64,
@@ -37,7 +29,6 @@ impl Versions {
             extraction_version: EXTRACTION_VERSION,
             layer0_version: LAYER0_VERSION,
             bodies_derivation_version: BODIES_DERIVATION_VERSION,
-            mirror_derivation_version: MIRROR_DERIVATION_VERSION,
             typed_facts: TYPED_FACTS_VERSION,
         }
     }
@@ -62,9 +53,7 @@ pub struct MessageLabel {
     pub body_state: String,
     pub extraction_state: Option<String>,
     pub fail_reason: Option<String>,
-    /// The type-kind classification; `gesture` is the gesture-kind
-    /// one. Each is None when the message holds no effective row of
-    /// that kind. Additive: older recorded docs predate `gesture`.
+    /// `gesture` is the gesture-kind one; each is None when the message holds no effective row of that kind.
     pub classification: Option<ClassificationLabel>,
     #[serde(default)]
     pub gesture: Option<ClassificationLabel>,
@@ -90,18 +79,15 @@ pub struct FactLabel {
     pub message_id: Option<i64>,
     pub evidence: Option<serde_json::Value>,
     pub created_at_unix_ms: i64,
-    /// Additive typed payloads (deadline → ISO date, amount →
-    /// canonical decimal text); facts predating the columns
-    /// serialize null and decode as None.
+    /// Facts predating the columns serialize null and decode as None.
     #[serde(default)]
     pub value_date: Option<String>,
     #[serde(default)]
     pub value_number: Option<String>,
 }
 
-/// One KB person-book entry: a person or a shared mailbox with its
-/// address aliases. Organizations stay out — they are domain-derived
-/// and carry no message-derived text beyond what the aliases hold.
+/// Organizations stay out — they are domain-derived and carry no message-derived text beyond
+/// what the aliases hold.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersonLabel {
     pub entity_id: i64,
@@ -134,8 +120,7 @@ pub struct MatterOccasionLabel {
     pub occasion_tag_id: i64,
 }
 
-/// The occasion section: the tag vocabulary plus the matter
-/// assignments, both in store order.
+/// The occasion section: the tag vocabulary plus the matter assignments, both in store order.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OccasionsDoc {
     pub tags: Vec<OccasionTagLabel>,
@@ -155,8 +140,7 @@ pub struct LabelsDoc {
     pub persons: Vec<PersonLabel>,
     #[serde(default)]
     pub kb_matters: Vec<MatterLabel>,
-    /// Additive occasion section, same rule: current builds always
-    /// emit it; older payloads decode as empty.
+    /// Additive occasion section, same rule: current builds always emit it; older payloads decode as empty.
     #[serde(default)]
     pub occasions: OccasionsDoc,
 }
@@ -227,9 +211,8 @@ fn build(conn: &rusqlite::Connection) -> rusqlite::Result<LabelsDoc> {
     })
 }
 
-/// The person book as labels: person and shared-mailbox entities in
-/// entity-id order, each with its display name (the bare address for
-/// shared mailboxes) and its address aliases in value order.
+/// Person and shared-mailbox entities in entity-id order, each with its display name and address
+/// aliases in value order.
 fn person_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<PersonLabel>> {
     let mut entities_stmt = conn.prepare(
         "SELECT e.entity_id, e.type, COALESCE(p.display_name, sm.address, '')
@@ -291,9 +274,10 @@ fn matter_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MatterLabe
 }
 
 fn message_labels(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MessageLabel>> {
+    // The origin fallback only covers an impossible row; 'import' is the honest neutral value.
     let mut messages_stmt = conn.prepare(
         "SELECT m.rfc_message_id, m.message_id, m.mail_rowid, m.conversation_id,
-                COALESCE(mb.origin, 'apple'), m.subject, m.sender, m.date_sent,
+                COALESCE(mb.origin, 'import'), m.subject, m.sender, m.date_sent,
                 m.body_state, me.state, me.fail_reason,
                 cc.category, cc.source, cg.category, cg.source
            FROM messages m
@@ -452,7 +436,6 @@ mod tests {
                 extraction_version: EXTRACTION_VERSION,
                 layer0_version: LAYER0_VERSION,
                 bodies_derivation_version: BODIES_DERIVATION_VERSION,
-                mirror_derivation_version: MIRROR_DERIVATION_VERSION,
                 typed_facts: TYPED_FACTS_VERSION,
             }
         );
@@ -539,10 +522,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A stored typed fact rides the wire: the deadline's ISO date and
-    /// the amount's canonical decimal surface as value_date /
-    /// value_number, the versions block carries the typed-facts stamp,
-    /// and the schema_version stays untouched.
+    /// A stored typed fact rides the wire: the deadline's ISO date and the amount's canonical
+    /// decimal surface as value_date / value_number.
     #[test]
     fn snapshot_surfaces_typed_fact_values_additively() {
         let (store, dir) = crafted("labels-typed-facts");
@@ -659,8 +640,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A terminal extraction surfaces both its state and its
-    /// fail_reason on the message label.
+    /// A terminal extraction surfaces both its state and its fail_reason on the message label.
     #[test]
     fn terminal_extraction_surfaces_state_and_fail_reason() {
         let (store, dir) = labeled_store("labels-fail-reason");
@@ -706,9 +686,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The additive gesture + occasions fields: a gesture row rides
-    /// beside the type row without multiplying messages, and the
-    /// occasion vocabulary and assignments surface with all fields.
+    /// A gesture row rides beside the type row without multiplying messages.
     #[test]
     fn snapshot_carries_gesture_and_occasions_additively() {
         let (store, dir) = labeled_store("labels-gesture");
@@ -847,10 +825,8 @@ mod tests {
         assert!(doc.messages.is_empty());
     }
 
-    /// The additive KB fields: persons (with shared mailboxes) and
-    /// filed matters populate from the kb tables, round-trip through
-    /// serde JSON with their shapes intact, and leave the pinned
-    /// schema_version untouched.
+    /// Persons and filed matters populate from the kb tables, round-trip through serde JSON with
+    /// their shapes intact.
     #[test]
     fn snapshot_carries_kb_persons_and_matters_additively() {
         use crate::store::kb::matters::{create_matter, file_matter, KbSource};

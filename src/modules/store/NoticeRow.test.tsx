@@ -35,17 +35,29 @@ describe("NoticeRow", () => {
     expect(screen.queryByText(NOTICE_TEXT)).toBeNull();
   });
 
-  it("shows the static notice line for a recent full wipe", () => {
+  it("shows the static notice line for a recent bodies wipe", () => {
     $storeStatus.set(
       storeStatus({
         lastDerivationWipeUnixMs: Date.now(),
-        lastDerivationWipeScope: "full",
+        lastDerivationWipeScope: "bodies",
       }),
     );
     render(<NoticeRow />);
 
     expect(screen.getByText("AnyMatter update: re-processing your mail"))
       .toBeDefined();
+  });
+
+  it("shows the same static notice line for a recent kb wipe", () => {
+    $storeStatus.set(
+      storeStatus({
+        lastDerivationWipeUnixMs: Date.now(),
+        lastDerivationWipeScope: "kb",
+      }),
+    );
+    render(<NoticeRow />);
+
+    expect(screen.getByText(NOTICE_TEXT)).toBeDefined();
   });
 
   it("shows the same static notice line for a recent bodies wipe", () => {
@@ -64,7 +76,7 @@ describe("NoticeRow", () => {
     $storeStatus.set(
       storeStatus({
         lastDerivationWipeUnixMs: Date.now() - (NOTICE_WINDOW_MS + 1),
-        lastDerivationWipeScope: "full",
+        lastDerivationWipeScope: "bodies",
       }),
     );
     render(<NoticeRow />);
@@ -77,7 +89,7 @@ describe("NoticeRow", () => {
     $storeStatus.set(
       storeStatus({
         lastDerivationWipeUnixMs: Date.now(),
-        lastDerivationWipeScope: "full",
+        lastDerivationWipeScope: "bodies",
       }),
     );
     render(<NoticeRow />);

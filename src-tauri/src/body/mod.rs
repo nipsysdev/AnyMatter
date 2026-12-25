@@ -1,48 +1,26 @@
-//! Extract and clean message bodies from Apple Mail `.emlx` files.
-//!
-//! Pipeline: framing split → MIME parse → prefer a genuine `text/plain`
-//! part (never `body_text`, which fabricates text from HTML; the
-//! reverse also holds — `body_html` fabricates HTML from plain, so the
-//! plain branch must run first) → else DOM-cut `body_html(0)` and
-//! convert with html2text → strip quoted replies and signatures.
-//!
-//! Privacy contract: text handled here is message-derived. It lands in
-//! the store DB only — never in logs, errors, or events. Log counts,
-//! phases, and row ids exclusively.
+//! Extract and clean message bodies from raw RFC 5322 bytes: MIME parse → a genuine `text/plain` part when
+//! present → else DOM-cut `body_html(0)` converted with html2text → strip quoted replies and signatures; the
+//! plain branch must run first; `body_text` fabricates text from HTML, `body_html` fabricates HTML from plain.
+//! PRIVACY: text handled here is message-derived — it lands in the store DB only, never in logs, errors, or
+//! events.
 
 pub(crate) mod domcut;
-pub(crate) mod framing;
 pub(crate) mod reply;
 
 use mail_parser::{ContentType, Message, MessageParser, MimeHeaders};
 
-/// Stored bodies are capped: beyond this the tail is noise for search,
-/// grounding, and extraction alike.
+/// Stored bodies are capped: beyond this the tail is noise for search, grounding, and extraction alike.
 const MAX_BODY_CHARS: usize = 100_000;
 
-/// html2text renders recursively; hostile nesting deeper than this
-/// would overflow the stack (which no catch_unwind survives). Deeply
-/// nested mail falls back to mail-parser's flat converter instead.
+/// html2text renders recursively; hostile nesting deeper than this would overflow the stack
+/// (which no catch_unwind survives) — deeply nested mail falls back to mail-parser's flat
+/// converter.
 const MAX_DOM_DEPTH: usize = 512;
 
-/// Extract and clean a message body from raw `.emlx` bytes.
-/// None = no usable body (malformed framing, unparseable MIME, or
-/// blank body) — callers record a terminal "unavailable" state,
-/// never an error.
-///
-/// SAFETY: html2text 0.17.1 has input-driven slicing panics (multibyte
-/// characters at wrap boundaries). A poison message unwinds to None
-/// here instead of killing the backfill thread.
-pub(crate) fn extract_clean_body(emlx: &[u8]) -> Option<String> {
-    let message_bytes = framing::split(emlx).ok()?;
-    clean_message_bytes(message_bytes)
-}
-
-/// Extract and clean a body from raw RFC 5322 message bytes (no emlx
-/// length prefix) — the seam non-Apple ingestion providers share with
-/// the `.emlx` path.
-///
-/// SAFETY: same poison-message containment as [`extract_clean_body`].
+/// The import path's single body derivation. None = no usable body: unparseable MIME, or blank
+/// body — callers record a terminal "unavailable" state, never an error.
+/// SAFETY: html2text 0.17.1 has input-driven slicing panics from multibyte characters at wrap
+/// boundaries; a poison message unwinds to None here instead of killing the import.
 pub(crate) fn clean_message_bytes(raw: &[u8]) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let message = MessageParser::default().parse(raw)?;
@@ -61,11 +39,8 @@ fn truncate_chars(text: String) -> String {
     }
 }
 
-/// Text of the first `text/plain` part carrying non-whitespace
-/// content. Parts marked as attachments are skipped — a `notes.txt`
-/// attached to an HTML mail is not the body. A missing Content-Type
-/// header defaults to text/plain (RFC 2045), which mail-parser honors
-/// when classifying bare RFC5322 bodies as text.
+/// Parts marked as attachments are skipped — a `notes.txt` attached to an HTML mail is not the
+/// body. A missing Content-Type header defaults to text/plain (RFC 2045).
 fn first_plain_text(message: &Message) -> Option<String> {
     message
         .parts
@@ -93,12 +68,10 @@ fn is_plain_text(content_type: Option<&ContentType>) -> bool {
     }
 }
 
-/// HTML branch: cut client quote structures in the DOM, then convert
-/// the surviving markup to text. Hostile nesting beyond
-/// [`MAX_DOM_DEPTH`] uses mail-parser's flat converter (naive but
-/// non-recursive) rather than risk html2text's stack. A conversion
-/// failure yields empty text, which the final blank check turns into
-/// None.
+/// Cut client quote structures in the DOM, then convert the surviving markup to text; hostile
+/// nesting beyond [`MAX_DOM_DEPTH`] uses mail-parser's flat converter rather than risk
+/// html2text's stack. A conversion failure yields empty text, which the final blank check turns
+/// into None.
 fn html_body_text(message: &Message) -> Option<String> {
     let html = message.body_html(0)?;
     let kept = domcut::cut(&html).html;
@@ -137,39 +110,28 @@ fn non_blank(text: String) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_clean_body;
-    use crate::body::framing::build_emlx;
-
-    const PLIST: &[u8] = b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict></dict></plist>";
-
-    fn emlx(message: &str) -> Vec<u8> {
-        build_emlx(message.as_bytes(), PLIST)
-    }
+    use super::clean_message_bytes;
 
     #[test]
     fn plain_text_message_cleans_to_body() {
-        let file = emlx(
-            "Content-Type: text/plain; charset=utf-8\r\n\
+        let raw = b"Content-Type: text/plain; charset=utf-8\r\n\
             \r\n\
             Thanks!\r\n\
             \r\n\
             On Sun wrote:\r\n\
-            > quote\r\n",
-        );
-        assert_eq!(extract_clean_body(&file), Some("Thanks!".to_string()));
+            > quote\r\n";
+        assert_eq!(clean_message_bytes(raw), Some("Thanks!".to_string()));
     }
 
     #[test]
     fn html_message_cuts_quote_and_converts() {
-        let file = emlx(
-            "Content-Type: text/html; charset=utf-8\r\n\
+        let raw = b"Content-Type: text/html; charset=utf-8\r\n\
             \r\n\
             <html><body><p>Thanks for the review, I pushed the fix.</p>\
             <div class=\"gmail_quote\"><div class=\"gmail_attr\">On Tuesday, Alice wrote:</div>\
             <blockquote class=\"gmail_quote\"><p>Please update the config file.</p></blockquote>\
-            </div></body></html>",
-        );
-        let body = extract_clean_body(&file);
+            </div></body></html>";
+        let body = clean_message_bytes(raw);
         assert_eq!(
             body.as_deref(),
             Some("Thanks for the review, I pushed the fix.")
@@ -178,8 +140,7 @@ mod tests {
 
     #[test]
     fn multipart_alternative_prefers_plain_part() {
-        let file = emlx(
-            "Content-Type: multipart/alternative; boundary=BOUND\r\n\
+        let raw = b"Content-Type: multipart/alternative; boundary=BOUND\r\n\
             \r\n\
             --BOUND\r\n\
             Content-Type: text/plain; charset=utf-8\r\n\
@@ -189,17 +150,15 @@ mod tests {
             Content-Type: text/html; charset=utf-8\r\n\
             \r\n\
             <p>HTML MARKER</p>\r\n\
-            --BOUND--\r\n",
-        );
-        let body = extract_clean_body(&file).expect("plain branch used");
+            --BOUND--\r\n";
+        let body = clean_message_bytes(raw).expect("plain branch used");
         assert!(body.contains("PLAIN MARKER"), "{body}");
         assert!(!body.contains("HTML MARKER"), "{body}");
     }
 
     #[test]
     fn text_plain_attachment_is_not_the_body() {
-        let file = emlx(
-            "Content-Type: multipart/mixed; boundary=BOUND\r\n\
+        let raw = b"Content-Type: multipart/mixed; boundary=BOUND\r\n\
             \r\n\
             --BOUND\r\n\
             Content-Type: text/html; charset=utf-8\r\n\
@@ -210,9 +169,8 @@ mod tests {
             Content-Disposition: attachment; filename=notes.txt\r\n\
             \r\n\
             ATTACHED NOTES MARKER\r\n\
-            --BOUND--\r\n",
-        );
-        let body = extract_clean_body(&file).expect("html body used");
+            --BOUND--\r\n";
+        let body = clean_message_bytes(raw).expect("html body used");
         assert!(body.contains("The real body lives here."), "{body}");
         assert!(!body.contains("ATTACHED NOTES MARKER"), "{body}");
     }
@@ -228,62 +186,55 @@ mod tests {
             html.push_str("</div>");
         }
         html.push_str("</body></html>");
-        let file = emlx(&format!(
-            "Content-Type: text/html; charset=utf-8\r\n\r\n{html}"
-        ));
-        let body = extract_clean_body(&file).expect("fallback conversion used");
+        let raw = format!("Content-Type: text/html; charset=utf-8\r\n\r\n{html}");
+        let body = clean_message_bytes(raw.as_bytes()).expect("fallback conversion used");
         assert!(body.contains("innermost text"), "{body}");
     }
 
     #[test]
     fn oversized_body_is_truncated_on_a_char_boundary() {
         let body_text = "é".repeat(super::MAX_BODY_CHARS + 500);
-        let file = emlx(&format!(
-            "Content-Type: text/plain; charset=utf-8\r\n\r\n{body_text}"
-        ));
-        let cleaned = extract_clean_body(&file).expect("parses");
+        let raw = format!("Content-Type: text/plain; charset=utf-8\r\n\r\n{body_text}");
+        let cleaned = clean_message_bytes(raw.as_bytes()).expect("parses");
         assert_eq!(cleaned.chars().count(), super::MAX_BODY_CHARS);
         assert!(cleaned.ends_with('é'));
     }
 
     #[test]
     fn headers_only_returns_none() {
-        let file = emlx("Subject: sync test\r\nFrom: a@example.org\r\n");
-        assert_eq!(extract_clean_body(&file), None);
+        let raw = b"Subject: sync test\r\nFrom: a@example.org\r\n";
+        assert_eq!(clean_message_bytes(raw), None);
     }
 
     #[test]
     fn empty_body_returns_none() {
-        let file = emlx("Subject: sync test\r\nContent-Type: text/plain\r\n\r\n");
-        assert_eq!(extract_clean_body(&file), None);
+        let raw = b"Subject: sync test\r\nContent-Type: text/plain\r\n\r\n";
+        assert_eq!(clean_message_bytes(raw), None);
     }
 
     #[test]
     fn garbage_bytes_return_none() {
-        assert_eq!(extract_clean_body(b"\x00\x01\x02garbage-no-newline"), None);
-        assert_eq!(extract_clean_body(b"xyz\nnot-a-length-line"), None);
+        assert_eq!(clean_message_bytes(b"\x00\x01\x02garbage-no-newline"), None);
+        assert_eq!(clean_message_bytes(b"xyz\nnot-a-message"), None);
     }
 
     #[test]
     fn crlf_plain_text_normalized() {
-        let file = emlx(
-            "Content-Type: text/plain; charset=utf-8\r\n\
+        let raw = b"Content-Type: text/plain; charset=utf-8\r\n\
             \r\n\
             Line one.\r\n\
             Line two.\r\n\
             \r\n\
             On Sun wrote:\r\n\
-            > q\r\n",
-        );
-        let body = extract_clean_body(&file).expect("parses");
+            > q\r\n";
+        let body = clean_message_bytes(raw).expect("parses");
         assert_eq!(body, "Line one.\nLine two.");
         assert!(!body.contains('\r'));
     }
 
     #[test]
     fn whitespace_plain_part_falls_back_to_html() {
-        let file = emlx(
-            "Content-Type: multipart/alternative; boundary=BOUND\r\n\
+        let raw = b"Content-Type: multipart/alternative; boundary=BOUND\r\n\
             \r\n\
             --BOUND\r\n\
             Content-Type: text/plain; charset=utf-8\r\n\
@@ -293,9 +244,8 @@ mod tests {
             Content-Type: text/html; charset=utf-8\r\n\
             \r\n\
             <p>HTML body here.</p>\r\n\
-            --BOUND--\r\n",
-        );
-        let body = extract_clean_body(&file).expect("html fallback used");
+            --BOUND--\r\n";
+        let body = clean_message_bytes(raw).expect("html fallback used");
         assert!(body.contains("HTML body here."), "{body}");
     }
 }

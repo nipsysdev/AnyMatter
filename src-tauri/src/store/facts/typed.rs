@@ -1,39 +1,10 @@
-//! The typed-facts pass: one focused model call per body-ready
-//! message finds all four fact kinds (deadline / amount / promise /
-//! status) in a single array reply; CODE types each value (dates
-//! through the store's date grammar, amounts through
-//! [`super::amount::parse_amount`], promise/status clauses
-//! normalized) and every candidate lands through
-//! `record_verified_fact_tx` — the evidence gate and both supersede
-//! scopes run there and are never bypassed. Unparseable values and
-//! evidence misses are counted and store nothing: precision over
-//! recall.
-//!
-//! Claiming follows the body-backfill law at a one-message cadence: a
-//! rotating `mail_rowid` cursor (its own `sync_state` keys) walks the
-//! mirror newest-first, an empty claim rotates above the max, and the
-//! per-message `messages.typed_facts_version` stamp makes a processed
-//! message unclaimable — so already-mirrored mail is swept
-//! incrementally and a version bump needs no wipe. Completion stamps
-//! even with zero candidates; a terminal model failure (parse ladder
-//! exhausted, length truncation) stamps the same way so a poison
-//! message cannot re-claim forever — the layer-1 terminal's audit
-//! columns have no typed counterpart, the stamp is the whole record.
-//! Transport-retryable failures stamp nothing: the message stays
-//! claimable and a streak counter trips a transport terminal after
-//! [`TYPED_MAX_RETRYABLE`] consecutive retryables, mirroring the
-//! extraction tick's circuit breaker.
-//!
-//! The subject of every typed fact is the message's sender, resolved
-//! to its person entity through the alias book — a reply moving a
-//! deadline supersedes the earlier fact via the entity-scoped typed
-//! supersede in `record_verified_fact_tx`. Messages whose sender has
-//! no entity yet are not claimable: no model call is spent on a fact
-//! that cannot land, and the sweep reaches them once the book
-//! catches up.
-//!
-//! PRIVACY: outcomes, telemetry, and errors are fixed codes and counts
-//! only — never message text, names, addresses, or model raw output.
+//! Typed-facts pass: one model call per body-ready message finds all four fact kinds; values are CODE-typed
+//! (date grammar, amount parser) and land through record_verified_fact_tx — the evidence gate and supersede
+//! scopes are never bypassed; unparseable values and evidence misses count and store nothing (precision over
+//! recall). Claiming: rotating cursor, per-message typed_facts_version stamp (bumps need no wipe); a terminal
+//! model failure stamps too, so a poison message cannot re-claim forever; retryable failures stamp nothing — a
+//! streak counter trips a transport terminal after TYPED_MAX_RETRYABLE. Subject = the sender through the alias
+//! book; senderless messages are unclaimable. PRIVACY: codes and counts only.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -57,9 +28,7 @@ pub(crate) const TYPED_FACTS_VERSION: u64 = 1;
 const TYPED_CURSOR_KEY: &str = "typed_facts_cursor";
 const TYPED_RETRY_STREAK_MSG_KEY: &str = "typed_facts_retry_streak_msg";
 const TYPED_RETRY_STREAK_COUNT_KEY: &str = "typed_facts_retry_streak_count";
-/// Consecutive retryable LLM attempts on one message before the tick
-/// gives up on it — the extraction tick's circuit breaker at the
-/// typed pass's own keys.
+/// The extraction tick's circuit breaker at the typed pass's own keys.
 const TYPED_MAX_RETRYABLE: i64 = 3;
 
 /// What one typed tick did. `Stamped` covers a completed message —
@@ -74,8 +43,7 @@ pub(crate) enum TypedTickOutcome {
     Idle,
 }
 
-/// Counts-only typed-pass telemetry; `line()` output is fixed labels
-/// and integers only (the PII rule).
+/// Counts-only typed-pass telemetry; `line()` output is fixed labels and integers only (the PII rule).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TypedFactsTelemetry {
     pub(crate) candidates: u64,
@@ -136,15 +104,10 @@ struct ClaimedMessage {
     date_unix_ms: i64,
 }
 
-/// One candidate fully typed: everything `VerifiedFactIn` needs.
-/// Entity-scoped supersession keys on (subject entity, kind,
-/// predicate); the composed predicate carries both model labels, so a
-/// reply reusing the earlier labels supersedes the earlier fact. A
-/// deadline also lands its verbatim date, so the supersede moves a
-/// real validity boundary (day-precision windows), not a NULL one.
-/// For a promise or status the fact value is the whitespace-normalized
-/// `value_text` (the span stays the evidence); for a deadline or
-/// amount the typed canonicalization composes it.
+/// One candidate fully typed: entity-scoped supersession keys on (subject entity, kind, predicate), and the
+/// composed predicate carries both model labels, so a reply reusing them supersedes the earlier fact. A
+/// deadline also lands its verbatim date, so the supersede moves a real validity boundary, not a NULL one;
+/// promise/status values are the whitespace-normalized `value_text`.
 struct TypedPlan {
     kind: String,
     predicate: String,
@@ -155,10 +118,8 @@ struct TypedPlan {
     span: String,
 }
 
-/// The message-scoped inputs every candidate of one tick shares: the
-/// fact's subject address, the model provenance, the evidence anchor,
-/// the message date (the anchor for year-less until-forms), and the
-/// candidates themselves.
+/// The message-scoped inputs every candidate of one tick shares: subject address, model
+/// provenance, evidence anchor, message date, and the candidates.
 struct TypedWriteInputs<'a> {
     sender: Option<&'a str>,
     model_id: Option<&'a str>,
@@ -167,10 +128,9 @@ struct TypedWriteInputs<'a> {
     candidates: &'a [TypedCandidate],
 }
 
-/// The network adapter for the typed pass: assemble the prompt from
-/// layer1's typed pieces (the prompt contract lives there, never in
-/// callers) and translate the completion outcome through the noted
-/// mapping so finish anomalies stay countable.
+/// The typed pass's network adapter; assemble the prompt from layer1's typed pieces (the
+/// contract lives there, never in callers) and translate the outcome so finish anomalies stay
+/// countable.
 pub(crate) fn call_typed_facts_llm(
     agent: &ureq::Agent,
     base_url: &str,
@@ -237,9 +197,7 @@ pub(crate) fn typed_facts_tick(
             handle_retryable(store, message_id, mail_rowid, telemetry)
         }
         TypedExtractionResult::Fatal(LlmCallError::Terminal) => {
-            // finish_reason=length, detected by the network adapter:
-            // the truncated text is never parser input. The stamp is
-            // the whole terminal record (see module docs).
+            // finish_reason=length, detected by the network adapter; the truncated text is never parser input.
             write_terminal(store, message_id, mail_rowid)?;
             telemetry.terminal_length += 1;
             Ok(TypedTickOutcome::TerminalLength)
@@ -276,11 +234,9 @@ pub(crate) fn typed_facts_tick(
     }
 }
 
-/// The transport circuit breaker, the extraction tick's shape at the
-/// typed pass's own `sync_state` keys: a retryable writes no decision
-/// and the streak climbs; at [`TYPED_MAX_RETRYABLE`] the message
-/// stamps terminal (never re-claims) and the cursor frees the rest of
-/// the mirror.
+/// The transport circuit breaker at the typed pass's own sync_state keys: a retryable writes no
+/// decision and the streak climbs; at TYPED_MAX_RETRYABLE the message stamps terminal and the
+/// cursor frees the rest.
 fn handle_retryable(
     store: &Store,
     message_id: i64,
@@ -323,10 +279,8 @@ fn reset_retry_streak(conn: &Connection) -> Result<(), SyncError> {
     state_set(conn, TYPED_RETRY_STREAK_COUNT_KEY, 0)
 }
 
-/// The one predicate: a body-ready message below the stamp is
-/// claimable when its sender resolves through the alias book — the
-/// pass writes entity-scoped facts, so an unbooked sender is not yet
-/// work (and spends no model call).
+/// The one predicate: body-ready below the stamp AND sender resolves through the alias book — an
+/// unbooked sender is not yet work and spends no model call.
 fn claimable_predicate() -> String {
     format!(
         "m.body_state = 'ready'
@@ -346,11 +300,9 @@ fn claimable_exists(conn: &Connection) -> Result<bool, SyncError> {
     conn.query_row(&sql, [], |r| r.get(0))
 }
 
-/// Claim the single newest claimable row below the rotating cursor.
-/// Cursor semantics copied from the extraction tick: 0 means start
-/// above the max; an empty claim rotates above the max. The cursor is
-/// NOT advanced here — only the outcome writes do that, atomically
-/// with their decision.
+/// Claim the single newest claimable row below the rotating cursor (0 starts above the max; an
+/// empty claim rotates above it). The cursor is NOT advanced here — only the outcome writes do
+/// that.
 fn claim_one(conn: &Connection) -> Result<Option<ClaimedMessage>, SyncError> {
     let tx = conn.unchecked_transaction()?;
     let mut cursor = state_get(&tx, TYPED_CURSOR_KEY)?;
@@ -398,10 +350,8 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Kind-dispatch typing — code, never the model. A `None` is a parse
-/// refusal: the candidate's value does not type out (yearless date,
-/// unparseable amount). Canonicalization guarantees the label, span,
-/// and value_text fields are present, so only the value parses here.
+/// Kind-dispatch typing — code, never the model. A `None` is a parse refusal: the candidate's
+/// value does not type out (yearless date, unparseable amount).
 fn plan_candidate(candidate: &TypedCandidate) -> Option<TypedPlan> {
     let value_text = candidate.value_text.as_deref()?;
     let span = normalize_ws(candidate.span.as_deref()?);
@@ -466,16 +416,11 @@ fn normalize_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The invented-value gate: the model's value phrase must occur in
-/// its own span — whitespace-normalized on both sides, compared
-/// case-insensitively (digits cannot fold, so folding letters loses
-/// no precision) — with flanks that neither continue an alphanumeric
-/// word nor slice into a larger numeral: digits joined through the
-/// numeral separators (thousands `,`, decimal `.`, straight and
-/// typographic apostrophe — NBSP variants are already folded to plain
-/// space by normalization) form one numeral run, so "840.00" refuses
-/// inside "$1,840.00" while "980" never reads out of "4980" and a
-/// standalone token passes.
+/// The invented-value gate: the model's value phrase must occur in its own span — whitespace-normalized on both
+/// sides, case-insensitive — with flanks that neither continue an alphanumeric word nor slice into a larger
+/// numeral. Digits joined through the numeral separators (thousands comma, decimal dot, straight and
+/// typographic apostrophe) form one numeral run, so "840.00" refuses inside "$1,840.00" while "980" never reads
+/// out of "4980" and a standalone token passes.
 fn value_occurs_in_span(span: &str, value_text: &str) -> bool {
     let span = normalize_ws(span).to_lowercase();
     let value = normalize_ws(value_text).to_lowercase();
@@ -500,10 +445,8 @@ fn numeral_separator(ch: char) -> bool {
     matches!(ch, ',' | '.' | '\'' | '\u{2019}')
 }
 
-/// Whether the flank at the edge of the match sits inside a run of
-/// word or numeral characters: an adjacent alphanumeric continues a
-/// word; separators are transparent, and a digit beyond them means
-/// the match is a slice of a larger numeral.
+/// An adjacent alphanumeric continues a word; separators are transparent, and a digit beyond
+/// them means the match slices a larger numeral.
 fn inside_numeral_run(flank: impl Iterator<Item = char>) -> bool {
     let mut skipped_separator = false;
     for ch in flank {
@@ -520,12 +463,9 @@ fn inside_numeral_run(flank: impl Iterator<Item = char>) -> bool {
     false
 }
 
-/// Land the candidates, the stamp, and the cursor advance in one
-/// transaction. Each candidate passes the invented-value gate, then
-/// types, then goes through `record_verified_fact_tx`: a gate miss
-/// counts as a value refusal, a typing miss as a parse refusal, a
-/// write refusal as the evidence gate (or a grounding race) — all
-/// store nothing. The stamp covers every mailbox row of the message.
+/// Land the candidates, the stamp, and the cursor advance in one transaction: a gate miss counts
+/// as a value refusal, a typing miss as a parse refusal, a write refusal as the evidence gate —
+/// all store nothing. The stamp covers every mailbox row of the message.
 fn write_typed(
     store: &Store,
     inputs: TypedWriteInputs<'_>,
@@ -583,9 +523,7 @@ fn write_typed(
     Ok(())
 }
 
-/// The completion stamp: every mailbox row of the message lands at
-/// [`TYPED_FACTS_VERSION`] so the sweep never re-claims it — the
-/// per-pass counterpart of the extraction decision row.
+/// The completion stamp covers every mailbox row of the message so the sweep never re-claims it.
 fn stamp_message(conn: &Connection, message_id: i64) -> Result<(), SyncError> {
     conn.execute(
         "UPDATE messages SET typed_facts_version = ?1 WHERE message_id = ?2",
@@ -637,8 +575,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
     const PROMISE: &str = r#"{"kind":"promise","subject":"annual-report","predicate":"delivery","span":"The annual-report draft will be delivered by 8 May 2026.","value_text":"8 May 2026"}"#;
     const DEADLINE_JSON: &str = "[{\"kind\":\"deadline\",\"subject\":\"annual-report\",\"predicate\":\"delivery-date\",\"span\":\"The annual-report draft will be delivered by 8 May 2026.\",\"value_text\":\"8 May 2026\"}]";
 
-    /// A body-ready row whose sender the KB book holds, so the tick
-    /// can claim it and land entity-scoped facts.
+    /// A body-ready row whose sender the KB book holds, so the tick can claim it and land entity-scoped facts.
     fn booked_row(store: &Store, rowid: i64, message_id: i64, body: &str) {
         ready_row(store, rowid, message_id, body);
         store
@@ -717,9 +654,6 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             .unwrap();
     }
 
-    /// Happy path: one deadline plus one amount candidate on a body
-    /// that carries both spans — both facts land typed, the message
-    /// stamps, and the counters reconcile.
     #[test]
     fn deadline_and_amount_candidates_store_typed_and_stamp() {
         let (store, dir) = crafted("typed-happy");
@@ -776,9 +710,8 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A promise carries a TEXT value only: the fact value is the
-    /// whitespace-normalized `value_text`, and no `value_date` is
-    /// typed even when the phrase itself parses as a date.
+    /// A promise carries a TEXT value only — no `value_date` typed even when the phrase itself
+    /// parses as a date.
     #[test]
     fn promise_stores_text_value_only_and_never_types_a_date() {
         let (store, dir) = crafted("typed-promise");
@@ -836,9 +769,8 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A fabricated value under a REAL body span refuses at the
-    /// invented-value gate with zero rows — the evidence gate alone
-    /// cannot catch it, because the span itself is genuine.
+    /// A fabricated value under a REAL body span refuses at the invented-value gate — the
+    /// evidence gate alone cannot catch it.
     #[test]
     fn fabricated_value_with_real_span_refuses() {
         let (store, dir) = crafted("typed-value-gate");
@@ -864,9 +796,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The boundary rule: a value cut out of a larger numeral —
-    /// "980" inside "4980" — refuses even though the digits occur;
-    /// a standalone token passes.
+    /// A value cut out of a larger numeral refuses even though the digits occur; a standalone token passes.
     #[test]
     fn value_embedded_in_a_larger_numeral_refuses() {
         let (store, dir) = crafted("typed-value-boundary");
@@ -887,10 +817,8 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The gate's boundary rule directly: standalone tokens pass,
-    /// digits inside larger runs refuse, a currency-marked value
-    /// matches at punctuation boundaries, a partial slice through a
-    /// numeral separator refuses, and letter case folds.
+    /// Standalone tokens pass, digits inside larger runs refuse, currency-marked values match at
+    /// punctuation boundaries, and case folds.
     #[test]
     fn value_gate_boundaries() {
         assert!(value_occurs_in_span("the balance is 980 today", "980"));
@@ -915,8 +843,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             "The outstanding balance is $1,840.00.",
             "1,840.00"
         ));
-        // The CHF apostrophe seam behaves the same, straight and
-        // typographic.
+        // The CHF apostrophe seam behaves the same, straight and typographic.
         assert!(!value_occurs_in_span("CHF 2'300 total", "300"));
         assert!(value_occurs_in_span("CHF 2'300 total", "2'300"));
         assert!(!value_occurs_in_span("CHF 2\u{2019}300 total", "300"));
@@ -925,9 +852,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             "2\u{2019}300"
         ));
 
-        // Currency signs and trailing sentence punctuation are not
-        // seams: symbol-prefixed, FR-formatted, and period-suffixed
-        // values pass.
+        // Currency signs and trailing sentence punctuation are not seams.
         assert!(value_occurs_in_span("we received €980 today", "980"));
         assert!(value_occurs_in_span(
             "the total is 1 250,50 € today",
@@ -946,11 +871,9 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         ));
     }
 
-    /// Two same-key candidates inside ONE message: the last candidate
-    /// in the array wins and the earlier one supersedes — the
-    /// entity-scoped supersede keys on the inserted row, not the
-    /// message, so a correction in the same body retires its
-    /// predecessor. Both rows are kept.
+    /// Two same-key candidates inside ONE message: the last candidate wins and the earlier
+    /// supersedes — the entity-scoped supersede keys on the inserted row, not the message; both
+    /// rows are kept.
     #[test]
     fn same_message_candidates_supersede_last_wins() {
         let (store, dir) = crafted("typed-same-message");
@@ -992,8 +915,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A yearless deadline value refuses at typing — nothing stored,
-    /// the rest of the array still lands.
+    /// A yearless deadline value refuses at typing — nothing stored, the rest of the array still lands.
     #[test]
     fn unparseable_deadline_value_refuses_as_parse() {
         let (store, dir) = crafted("typed-parse-refusal");
@@ -1019,9 +941,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The stamp gates the claim: a message at the current version is
-    /// never re-claimed; the sweep picks the next unstamped row and
-    /// an empty claim rotates the cursor above the max.
+    /// The stamp gates the claim; an empty claim rotates the cursor above the max.
     #[test]
     fn stamped_messages_never_reclaim_and_the_cursor_rotates() {
         let (store, dir) = crafted("typed-stamp-gate");
@@ -1058,10 +978,8 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Supersession through the real tick path: two messages in one
-    /// thread, the later reply moves the deadline — the earlier fact
-    /// supersedes, both rows stay, and the boundary moves to the new
-    /// fact's valid_from.
+    /// Supersession through the real tick path: the later reply moves the deadline, both rows
+    /// stay, and the boundary moves to the new fact's valid_from.
     #[test]
     fn later_reply_supersedes_the_earlier_deadline() {
         let (store, dir) = crafted("typed-supersede");
@@ -1079,8 +997,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         let earlier = r#"[{"kind":"deadline","subject":"draft","predicate":"delivery-date","span":"The draft will be delivered by 30 April 2026.","value_text":"30 April 2026"}]"#;
         let later = r#"[{"kind":"deadline","subject":"draft","predicate":"delivery-date","span":"the draft moves to 8 May 2026.","value_text":"8 May 2026"}]"#;
 
-        // The earlier message settles first: pin the cursor below its
-        // rowid (claims walk newest-first).
+        // The earlier message settles first: pin the cursor below its rowid (claims walk newest-first).
         set_cursor(&store, 2);
         let mut llm = |_: &ExtractionInput, _: Option<&str>| Ok(llm_ok(earlier));
         let (outcome, _) = tick_with(&store, &mut llm);
@@ -1134,9 +1051,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The parse ladder: one malformed reply then a valid one still
-    /// succeeds with the retry counted; permanently malformed output
-    /// stamps terminal so the message never re-claims.
+    /// One malformed reply then a valid one still succeeds with the retry counted.
     #[test]
     fn malformed_once_retries_and_permanent_garbage_is_terminal() {
         let (store, dir) = crafted("typed-ladder");
@@ -1163,9 +1078,6 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             Some(TYPED_FACTS_VERSION as i64)
         );
 
-        // The next message's model is permanently broken: the ladder
-        // exhausts, the message stamps terminal, and no later tick
-        // re-claims it.
         let mut calls = 0;
         let mut llm = |_: &ExtractionInput, _: Option<&str>| {
             calls += 1;
