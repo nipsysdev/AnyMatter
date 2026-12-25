@@ -552,7 +552,7 @@ mod tests {
             "wire shape: {wire}"
         );
 
-        //  Same error twice emits nothing; a later plain update clears the message.
+        // Same error twice emits nothing; a later plain update clears the message.
         assert!(apply_slot_with_message(
             &mut slots,
             JobId::EmbeddingBackfill,

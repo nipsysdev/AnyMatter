@@ -486,7 +486,7 @@ impl PhaseReporter {
         if !due {
             return;
         }
-        //  A failed denominator read skips the line entirely — no fabricated "N/0" totals.
+        // A failed denominator read skips the line entirely — no fabricated "N/0" totals.
         if let Some(progress) = run.progress(store) {
             (self.sink)(&progress_line_text(run, &progress));
         }
@@ -723,7 +723,7 @@ fn drain(
                 match BusyClaim::try_claim(door) {
                     Some(claim) => Some(claim),
                     None => {
-                        //  Another background call holds the model — retry shortly.
+                        // Another background call holds the model — retry shortly.
                         thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
                         continue 'extraction;
                     }
@@ -946,7 +946,7 @@ fn drain_typed_facts(
             }
         }
     }
-    //  Counts only — safe under the PII rule; a drain that claimed nothing prints no telemetry line.
+    // Counts only — safe under the PII rule; a drain that claimed nothing prints no telemetry line.
     if telemetry != TypedFactsTelemetry::default() {
         eprintln!(
             "[anymatter:cli] typed facts telemetry ({})",
@@ -1000,7 +1000,7 @@ fn drain_filing(
             match BusyClaim::try_claim(door) {
                 Some(claim) => Some(claim),
                 None => {
-                    //  Another background call holds the model — retry shortly.
+                    // Another background call holds the model — retry shortly.
                     thread::sleep(ASK_PRIORITY_SKIP_PAUSE);
                     continue;
                 }
@@ -1090,7 +1090,7 @@ fn drain_filing(
                     "[anymatter:cli] filing drained (filed={} tags_only={} pending={} failed={})",
                     filing.filed, filing.tags_only, filing.pending, filing.failed
                 );
-                //  Embeddings resolution and the layer-0 pass run phase-less until the embeddings phase begins.
+                // Embeddings resolution and the layer-0 pass run phase-less until the embeddings phase begins.
                 report.end();
                 let embeddings_ok = drain_embeddings(store, state, stop, embedder, report);
                 if !embeddings_ok {
@@ -1103,7 +1103,7 @@ fn drain_filing(
                 return true;
             }
         }
-        //  Any non-defer tick ended the wedge: the next defer starts its clock fresh.
+        // Any non-defer tick ended the wedge: the next defer starts its clock fresh.
         idle_since = None;
         refresh_filing_counts(store, state);
         if transport_streak >= TRANSPORT_STREAK_LIMIT {
@@ -1209,7 +1209,7 @@ fn drain_embeddings(
             }
         }
     }
-    //  The final bookkeeping, the layer-0 pass, and the idle landing run phase-less while running stays true.
+    // The final bookkeeping, the layer-0 pass, and the idle landing run phase-less while running stays true.
     report.end();
     let embedded = embedding_state_counts(store, &model_hash)
         .map(|counts| counts.embedded)
@@ -1384,7 +1384,7 @@ mod tests {
         })
     }
 
-    /// The drain reprojections the entity book at sweep start, so every crafted-store sender
+    /// The drain reprojects the entity book at sweep start, so every crafted-store sender
     /// resolves; tests that don't drive typed facts answer with an empty candidate list.
     fn typed_idle_fake() -> Box<PipelineLlm> {
         Box::new(|_, _: Option<&str>| -> Result<LlmOk, LlmCallError> { Ok(llm_ok("[]")) })
@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     /// Nothing in a single CLI session builds the entity book the typed claim predicate needs;
-    /// the drain reprojections once before its first claim — a deadline candidate against a
+    /// the drain therefore reprojects once before its first claim — a deadline candidate against a
     /// book-less store still lands its typed fact.
     #[test]
     fn drain_typedsweep_reprojects_the_entity_book_and_lands_facts() {
@@ -1500,7 +1500,7 @@ mod tests {
                     if !*seen_in_fake.lock().unwrap() {
                         *seen_in_fake.lock().unwrap() = true;
                         let _ = sweep_seen_tx.send(());
-                        //  Hold the sweep open until the main thread has asserted on the status.
+                        // Hold the sweep open until the main thread has asserted on the status.
                         let _ = release_rx.recv();
                     }
                     Ok(llm_ok("[]"))
@@ -1605,7 +1605,7 @@ mod tests {
             .unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        //  The lens must hold exactly one email's rows — one shared subject, the two message_meta rows.
+        // The lens must hold exactly one email's rows — one shared subject, the two message_meta rows.
         let subjects = state
             .email_facts
             .iter()
@@ -2217,7 +2217,7 @@ mod tests {
             .unwrap();
         let state = wait_until_done(&runner);
         assert!(state.idle_done);
-        //  Each message is its own singleton conversation: two filing calls, two filed rows, nothing pending.
+        // Each message is its own singleton conversation: two filing calls, two filed rows, nothing pending.
         assert_eq!(state.filing.filed, 2);
         assert_eq!(state.filing.pending, 0);
         assert_eq!(state.filing.failed, 0);
@@ -2386,7 +2386,7 @@ mod tests {
     fn human_duration_left_covers_the_boundaries() {
         assert_eq!(human_duration_left(59_000), "~59sec left");
         assert_eq!(human_duration_left(60_000), "~60sec left");
-        //  The seconds→minutes threshold: 99s stays seconds, 100s rounds up to two minutes.
+        // The seconds→minutes threshold: 99s stays seconds, 100s rounds up to two minutes.
         assert_eq!(human_duration_left(99_000), "~99sec left");
         assert_eq!(human_duration_left(100_000), "~2min left");
         assert_eq!(human_duration_left(150_000), "~3min left");
@@ -2509,7 +2509,7 @@ mod tests {
         assert_eq!(wall_only.rate_per_sec, 0.5);
         assert_eq!(wall_only.eta_ms, Some(180_000));
 
-        //  Resume folds the window into `excluded`; the rate returns to an unpaused run's numbers.
+        // Resume folds the window into `excluded`; the rate returns to an unpaused run's numbers.
         run.resumed();
         assert!(run.excluded >= Duration::from_secs(10));
         run.started = Instant::now() - Duration::from_secs(30);
@@ -2751,7 +2751,7 @@ mod tests {
         assert!(first.contains("pending_total=1"), "{first}");
         assert!(first.contains("conversation=-101"), "{first}");
         assert!(first.contains("idle=0:00"), "{first}");
-        //  Ticks keep repeating every FILING_DEFER_PAUSE; the 2s throttle must swallow them all.
+        // Ticks keep repeating every FILING_DEFER_PAUSE; the 2s throttle must swallow them all.
         thread::sleep(Duration::from_millis(1_200));
         assert_eq!(
             lines.lock().unwrap().len(),
@@ -2857,7 +2857,7 @@ mod tests {
     fn healthy_filing_drain_never_prints_a_stall_line() {
         let (store, dir) = crafted_arc("pipeline-filing-stall-healthy");
         ready_row(&store, 1, 101, "Hello,\n\nOne.");
-        //  Extraction settled before filing claims, matching the real drain order.
+        // Extraction settled before filing claims, matching the real drain order.
         store
             .with_conn(|conn| {
                 conn.execute(
@@ -2917,7 +2917,7 @@ mod tests {
             101,
             "Hello,\n\nA body extraction has not decided.",
         );
-        //  Extraction settled before filing claims, matching the real drain order.
+        // Extraction settled before filing claims, matching the real drain order.
         store
             .with_conn(|conn| {
                 conn.execute(

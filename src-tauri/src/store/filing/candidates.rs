@@ -221,7 +221,7 @@ fn vector_matters_try(
     already: &HashSet<i64>,
 ) -> rusqlite::Result<Vec<i64>> {
     let own: HashSet<i64> = snapshot.message_ids.iter().copied().collect();
-    //  Members are date-ascending with mailbox multiplicity — dedup, then query newest-member-first.
+    // Members are date-ascending with mailbox multiplicity — dedup, then query newest-member-first.
     let mut members = snapshot.message_ids.clone();
     members.dedup();
     members.reverse();

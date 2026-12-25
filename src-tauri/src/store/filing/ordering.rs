@@ -253,7 +253,7 @@ mod tests {
         ];
         let mut state = SchedulerState::default();
         let picked = drain(&mut cards, ANCHOR, &mut state);
-        //  Legacy ids (including the negative unthreaded band) sort below the import band, so they win ties.
+        // Legacy ids (including the negative unthreaded band) sort below the import band, so they win ties.
         assert_eq!(picked, vec![-9, 7, import_base + 1, import_base + 2]);
     }
 

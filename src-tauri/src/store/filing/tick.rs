@@ -3,10 +3,11 @@
 //! and wait counters live in sync_state — a mail rebuild wipes them and aging restarts deterministically.
 //! Transport breaker mirrors extraction; defer budget: first-sync backlog never creates a window, any other
 //! undecided send-back ages past FILING_DEFER_BUDGET to defer terminals (keys pruned with the claimable set).
-//! Singleton key law: unthreaded messages key as -ABS(message_id), uncollidable. Ledger: matters move only
-//! through kb writer APIs; a user unfile beats a later model file and the pipeline never re-asks. PRIVACY:
-//! codes and counts; the one storage-error log line is message-free only because search() discards the
-//! content-bearing MATCH error.
+//! Singleton key law: unthreaded messages key as -ABS(message_id), uncollidable — the kb ledger stores that
+//! same key, so replay reproduces the membership. Ledger: matters move only through kb writer APIs; a user
+//! unfile beats a later model file and the pipeline never re-asks; the model's single-message mentions
+//! deliberately do not feed the contact-name survivorship tiers. PRIVACY: codes and counts; the one
+//! storage-error log line is message-free only because search() discards the content-bearing MATCH error.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
@@ -146,7 +147,7 @@ pub(crate) fn filing_tick_with_budget(
         Some(Ok(PromptOutcome::Defer(cause))) => {
             return handle_defer(store, &claimed, cause, defer_budget, now_unix_ms);
         }
-        //  A closed store never anchors: the same treatment as the ensure_open and claim paths above.
+        // A closed store never anchors: the same treatment as the ensure_open and claim paths above.
         None => return Ok(FilingOutcome::Idle { deferred: None }),
         // An internal error must never read as a clean empty claim:
         // defer exactly as before, but leave the one-line trace.
@@ -3198,7 +3199,7 @@ mod tests {
                 m
             })
             .unwrap();
-        //  Lineage still points at the matter (bookkeeping), so the model is offered it and files it.
+        // Lineage still points at the matter (bookkeeping), so the model is offered it and files it.
         mark_filed(&store, 1_000, matter);
         let outcome = tick_with(&store, &mut |_| Ok(file_payload(matter)));
         assert_eq!(

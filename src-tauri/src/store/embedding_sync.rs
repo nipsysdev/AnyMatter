@@ -496,7 +496,7 @@ mod tests {
     /// Enough ticks for any batch split plus the rotation ticks.
     fn drain(store: &Store, embedder: &mut dyn Embedder) {
         for _ in 0..25 {
-            //  An Err here fails the test: the sweep must never error on a healthy store.
+            // An Err here fails the test: the sweep must never error on a healthy store.
             embedding_backfill_tick(store, embedder, 10_000).unwrap();
         }
     }

@@ -197,7 +197,7 @@ pub(crate) fn typed_facts_tick(
             handle_retryable(store, message_id, mail_rowid, telemetry)
         }
         TypedExtractionResult::Fatal(LlmCallError::Terminal) => {
-            //  finish_reason=length, detected by the network adapter; the truncated text is never parser input.
+            // finish_reason=length, detected by the network adapter; the truncated text is never parser input.
             write_terminal(store, message_id, mail_rowid)?;
             telemetry.terminal_length += 1;
             Ok(TypedTickOutcome::TerminalLength)
@@ -843,7 +843,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
             "The outstanding balance is $1,840.00.",
             "1,840.00"
         ));
-        //  The CHF apostrophe seam behaves the same, straight and typographic.
+        // The CHF apostrophe seam behaves the same, straight and typographic.
         assert!(!value_occurs_in_span("CHF 2'300 total", "300"));
         assert!(value_occurs_in_span("CHF 2'300 total", "2'300"));
         assert!(!value_occurs_in_span("CHF 2\u{2019}300 total", "300"));
@@ -997,7 +997,7 @@ The outstanding balance is $1,840.00. We will send the final invoice next week.\
         let earlier = r#"[{"kind":"deadline","subject":"draft","predicate":"delivery-date","span":"The draft will be delivered by 30 April 2026.","value_text":"30 April 2026"}]"#;
         let later = r#"[{"kind":"deadline","subject":"draft","predicate":"delivery-date","span":"the draft moves to 8 May 2026.","value_text":"8 May 2026"}]"#;
 
-        //  The earlier message settles first: pin the cursor below its rowid (claims walk newest-first).
+        // The earlier message settles first: pin the cursor below its rowid (claims walk newest-first).
         set_cursor(&store, 2);
         let mut llm = |_: &ExtractionInput, _: Option<&str>| Ok(llm_ok(earlier));
         let (outcome, _) = tick_with(&store, &mut llm);

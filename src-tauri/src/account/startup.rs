@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn startup_plan_without_an_active_source_is_empty() {
-        //  No database file reads as no active source, so nothing runs and the first-run dialog blocks.
+        // No database file reads as no active source, so nothing runs and the first-run dialog blocks.
         assert_eq!(startup_plan(None), StartupPlan::default());
     }
 

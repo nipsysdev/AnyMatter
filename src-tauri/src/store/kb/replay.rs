@@ -397,7 +397,8 @@ fn apply_unlink(
     recompute_person_display(tx, tiers, headers, winner, at_ms)
 }
 
-/// Pin the display name as the user tier: a confidence-'user' alias plus display_source 'user'.
+/// Pin the display name as the user tier: a confidence-'user' alias (provenance is the ledger event
+/// itself) plus display_source 'user'.
 fn apply_override(
     tx: &Transaction<'_>,
     winner: Option<i64>,

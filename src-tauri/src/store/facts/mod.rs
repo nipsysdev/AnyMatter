@@ -1263,7 +1263,7 @@ mod tests {
             ]
         );
 
-        //  A user rejection hides one address; a user word on another replaces its model personas.
+        // A user rejection hides one address; a user word on another replaces its model personas.
         set_user_status(
             &conn,
             sole_id(&conn, "Ghost"),
@@ -1456,7 +1456,7 @@ mod tests {
             )
         );
 
-        //  Upserts an earlier successful extraction: the terminal stamp wins, preserving created_at.
+        // Upserts an earlier successful extraction: the terminal stamp wins, preserving created_at.
         record_model_facts(
             &conn,
             1002,

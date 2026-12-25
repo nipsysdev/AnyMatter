@@ -62,7 +62,7 @@ pub(crate) fn one_liner_user_prompt(criterion: &str, digest: &str) -> String {
 }
 
 // ---- verdict parsing (strict → lenient → repaired ladder, then
-//      lenient field coercion) ----
+// lenient field coercion) ----
 
 /// Parsed one-liner verdict. `rung` records which ladder rung won so
 /// discipline slippage stays measurable.

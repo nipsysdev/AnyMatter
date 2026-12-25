@@ -167,7 +167,7 @@ pub(crate) fn model_call_in_flight(door: &FrontDoor) -> bool {
         return false;
     };
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        //  The lock was free; this probe's hold ends when the file closes at the end of the function.
+        // The lock was free; this probe's hold ends when the file closes at the end of the function.
         return false;
     }
     let busy = io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
@@ -366,7 +366,7 @@ mod tests {
             wait_model_free(&waiting_door, None, Duration::from_secs(5), &mut || {}),
             ModelFreeWait::Free
         );
-        //  A degraded probe returns Free early; the wait legitimately never ran.
+        // A degraded probe returns Free early; the wait legitimately never ran.
         if busy_probe_degrades(&door) == degrades_before {
             assert!(
                 started.elapsed() >= Duration::from_millis(200),
@@ -393,7 +393,7 @@ mod tests {
         };
         let started = Instant::now();
         let outcome = wait_model_free(&door, Some(&abort), Duration::from_secs(30), &mut || {});
-        //  A degraded probe returns Free instead of Aborted; the wait legitimately never ran.
+        // A degraded probe returns Free instead of Aborted; the wait legitimately never ran.
         if busy_probe_degrades(&door) == degrades_before {
             assert_eq!(outcome, ModelFreeWait::Aborted);
             assert!(
@@ -411,7 +411,7 @@ mod tests {
         let degrades_before = busy_probe_degrades(&door);
         let _claim = BusyClaim::try_claim(&door).unwrap();
         let outcome = wait_model_free(&door, None, Duration::from_millis(150), &mut || {});
-        //  A degraded probe returns Free instead of TimedOut; the wait legitimately never ran.
+        // A degraded probe returns Free instead of TimedOut; the wait legitimately never ran.
         if busy_probe_degrades(&door) == degrades_before {
             assert_eq!(outcome, ModelFreeWait::TimedOut);
         }

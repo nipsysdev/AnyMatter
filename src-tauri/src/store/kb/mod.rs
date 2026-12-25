@@ -3,8 +3,9 @@
 //! address→id map is authored; first allocation is 1,2,3… in binary lexicographic order; ids are never
 //! re-offered so rebuilds are byte-stable. MATTER LAW: matters are ledger-derived; matter ids allocate above
 //! the band, person ids below, never reused; action items are authored and survive rebuilds. ORG LAW: orgs come
-//! from the domain mint above the matter band — the three id spaces stay disjoint. PROVENANCE: alias rows point
-//! at their source message/fact. SURVIVORSHIP: user word > corroborated fact > header sender_name > bare
+//! matter band — the three id spaces stay disjoint. PROVENANCE: an alias row carries at least one non-null
+//! provenance column (source_rfc_message_id or source_fact_id); writers enforce what SQL cannot — alias rows
+//! point at their source message/fact. SURVIVORSHIP: user word > corroborated fact > header sender_name > bare
 //! address; override pins resolve first. PRIVACY: logs carry counts only.
 
 // The matter/action writer APIs are pinned by tests; the ask and
@@ -737,7 +738,7 @@ mod tests {
             .unwrap();
         rebuild(&k);
 
-        //  Carol's mail leaves; the merge event stays behind naming an entity the seed no longer creates.
+        // Carol's mail leaves; the merge event stays behind naming an entity the seed no longer creates.
         k.store
             .with_conn(|conn| {
                 conn.execute("DELETE FROM messages WHERE mail_rowid = 11", [])

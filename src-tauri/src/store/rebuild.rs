@@ -1,7 +1,9 @@
 //! Derivation versioning: kb, typefloor, occasions stamp wholesale in meta under one law — a missing stamp
 //! seeds v1 but wipes when data is present (unknown provenance); older/unparseable wipes; newer is a downgrade
 //! served as-is (no ping-pong wipes). Bodies are per-row (messages.body_version): stale rows stay claimable, no
-//! open-time wipe; bumps sweep incrementally, wipe bookkeeping recorded so the notice fires. Authored, never
+//! open-time wipe; bumps sweep incrementally — the old text serves until each row is overwritten (legacy
+//! `derivation.bodies` meta rows are inert leftovers) — and record the wipe bookkeeping so the notice fires.
+//! Authored, never
 //! wiped: correction ledgers, entity_id_assignments, action_items. Occasions reconcile runs after KB +
 //! typefloor (matters must exist first); an auto tag a user assignment references flips to 'user' instead of
 //! deleting. PRIVACY: logs carry scope/layer/versions only.
@@ -480,7 +482,7 @@ mod tests {
             (None, 1, false, Seed),
             (None, 1, true, Seed),
             (None, 2, false, Seed),
-            //  Missing stamp with data at a later version: the data's provenance is unknown.
+            // Missing stamp with data at a later version: the data's provenance is unknown.
             (None, 2, true, Wipe),
             (Some("1"), 1, true, Keep),
             (Some("2"), 2, false, Keep),
@@ -493,7 +495,7 @@ mod tests {
             (Some("garbage"), 1, true, Wipe),
             (Some(""), 2, false, Wipe),
             (Some("1.5"), 1, true, Wipe),
-            //  Whitespace padding trims to a valid stamp; only garbage wipes.
+            // Whitespace padding trims to a valid stamp; only garbage wipes.
             (Some(" 1"), 1, false, Keep),
             (Some(" 1 "), 1, true, Keep),
         ];

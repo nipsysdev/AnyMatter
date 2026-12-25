@@ -47,7 +47,7 @@ pub async fn account_clear(
         eprintln!("[anymatter:account] account clear rejected (code=clear_not_allowed)");
         return Err(ERR_CLEAR_NOT_ALLOWED.to_string());
     }
-    //  The destructive body hops to the blocking pool; the window-label guard has already run inline.
+    // The destructive body hops to the blocking pool; the window-label guard has already run inline.
     tauri::async_runtime::spawn_blocking(move || clear_body(&app))
         .await
         .map_err(|error| {
@@ -96,7 +96,7 @@ mod tests {
         let mbox = dir.join("Archive.mbox");
         std::fs::write(&mbox, two_message_mbox()).unwrap();
 
-        //  True at the pre-write check and false after the write — the shape of a wipe landing mid-parse.
+        // True at the pre-write check and false after the write — the shape of a wipe landing mid-parse.
         let mut gate = SourceGateState::default();
         let mut first_gate = true;
         let outcome = crate::import::import_mbox_with_progress(

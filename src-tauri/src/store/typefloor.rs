@@ -285,7 +285,7 @@ fn token_in_text(text: &str) -> bool {
             single_join_gap = matches!(ch, ' ' | '-');
             in_run = false;
         } else {
-            //  A second non-alphanumeric: the gap is no longer one join character.
+            // A second non-alphanumeric: the gap is no longer one join character.
             single_join_gap = false;
         }
     }
@@ -615,7 +615,7 @@ mod tests {
             Some("mailing-list")
         );
 
-        //  X-Autoreply alone, no List-Id: the classic autoreply — rule 7 fires with nothing before it.
+        // X-Autoreply alone, no List-Id: the classic autoreply — rule 7 fires with nothing before it.
         let autoreply_alone = sniff_with(|s| {
             s.auto_submitted = Some("NO".into());
             s.x_autoreply = true;
@@ -625,7 +625,7 @@ mod tests {
             Some("auto-reply")
         );
 
-        //  The ESP 2FA shape: List-Unsubscribe on transactional mail loses to a subject code pair — 2 beats 5.
+        // The ESP 2FA shape: List-Unsubscribe on transactional mail loses to a subject code pair — 2 beats 5.
         let unsub = sniff_with(|s| s.list_unsubscribe = Some("<https://u.example.test>".into()));
         assert_eq!(
             floor_type(
@@ -663,14 +663,14 @@ mod tests {
             Some("verification-code")
         );
 
-        //  Auto-Submitted alone, no pair anywhere: the residual machine-header type.
+        // Auto-Submitted alone, no pair anywhere: the residual machine-header type.
         let auto_alone = sniff_with(|s| s.auto_submitted = Some("auto-generated".into()));
         assert_eq!(
             floor_type(Some(&auto_alone), None, None),
             Some("auto-reply")
         );
 
-        //  Cross-text split fires nothing: keyword in the subject, number in the body, no header rule applies.
+        // Cross-text split fires nothing: keyword in the subject, number in the body, no header rule applies.
         assert_eq!(
             floor_type(
                 None,
@@ -709,7 +709,7 @@ mod tests {
                 "Use this code to complete your Ledgerly sign-in.\n\nETJ7NKSX\n\nThis code expires in 10 minutes."
             ),
         ));
-        //  The code-in-subject bank shape: no keyword phrase in the subject — the expiry footer proves it.
+        // The code-in-subject bank shape: no keyword phrase in the subject — the expiry footer proves it.
         assert!(otp_detected(
             Some("Banque Rouvigny: 804352 is your code"),
             Some(
@@ -917,7 +917,7 @@ mod tests {
             Some("Dinner plans"),
             Some("hotpot recipe, serves 4182 people")
         ));
-        //  Phrases are delimited: "code is" inside "encode is" hits nothing.
+        // Phrases are delimited: "code is" inside "encode is" hits nothing.
         assert!(!otp_detected(
             Some("Spec notes"),
             Some("how we encode is documented; see page 4182")
@@ -951,7 +951,7 @@ mod tests {
         assert!(!token_in_text("842"));
         assert!(!token_in_text("8423358423"));
         assert!(!token_in_text("ABCDEFGH"));
-        //  The split shape joins exactly two three-digit runs with one space or hyphen.
+        // The split shape joins exactly two three-digit runs with one space or hyphen.
         assert!(!token_in_text("418  702"));
         assert!(!token_in_text("418 x 702"));
         assert!(!token_in_text("41 8 702"));
@@ -1100,7 +1100,7 @@ mod tests {
         // Idempotent: every rules pointer is already current.
         assert_eq!(sweep_typefloor(&conn).unwrap(), 0);
 
-        //  A rule that stops firing after a data change loses its pointer; history stays append-only.
+        // A rule that stops firing after a data change loses its pointer; history stays append-only.
         conn.execute(
             "DELETE FROM message_sniff_headers WHERE message_id = 1001",
             [],

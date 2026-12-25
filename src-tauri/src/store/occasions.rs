@@ -2406,7 +2406,7 @@ mod tests {
             (431, false),
         ] {
             let (conn, dir) = occasion_conn("gap-edge");
-            //  Anchor at Dec 2 so the second matter changes year while keeping the gap under test.
+            // Anchor at Dec 2 so the second matter changes year while keeping the gap under test.
             let anchor = 1_704_067_200 + 336 * DAY;
             seed_matter(&conn, 9301, "Series 2024", anchor);
             seed_matter(&conn, 9302, "Series 2025", anchor + gap * DAY);

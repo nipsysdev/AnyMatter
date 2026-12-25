@@ -98,7 +98,8 @@ const WAIT_MODEL_FREE_CAP: std::time::Duration = std::time::Duration::from_secs(
 /// Cooperative cancellation for in-flight asks: the panel registers one flag per request id, `ask_cancel` arms
 /// it, and the ask path honors it at phase boundaries and between stream lines — the model work stops, not just
 /// the rendering. A cancel arriving before the ask registers plants an armed flag so the race closes; a flag
-/// retires when its ask settles.
+/// retires when its ask settles. Cancels for ids that never register leave an armed entry behind — unbounded
+/// in principle, one tiny flag per stray click in practice.
 #[derive(Default)]
 pub struct AskAborts(Mutex<HashMap<u64, Arc<AtomicBool>>>);
 
@@ -189,7 +190,7 @@ pub async fn ask(
     on_event: tauri::ipc::Channel<AskEvent>,
 ) -> Result<String, String> {
     if !state.is_ready() {
-        //  A failed spawn and a slow warmup are different truths; the panel's error copy for each says so.
+        // A failed spawn and a slow warmup are different truths; the panel's error copy for each says so.
         let failed = state.snapshot().phase == crate::mlx::MlxPhase::Failed;
         return Err(if failed {
             "MLX server failed"
@@ -217,7 +218,7 @@ pub async fn ask(
     tauri::async_runtime::spawn_blocking(move || {
         let server = app.try_state::<crate::mlx::MlxServer>();
         let _user_ask = server.as_ref().map(|s| s.yield_guard());
-        //  External-mode asks point at someone else's server and must take no cross-process ask lock.
+        // External-mode asks point at someone else's server and must take no cross-process ask lock.
         let ask_door =
             (!matches!(runtime_config(), Runtime::External { .. })).then(FrontDoor::from_env);
         let mut emit = |ev: AskEvent| {
@@ -546,7 +547,7 @@ pub(crate) fn grounded_ask(
     let mut oneliner = oneliner::MlxOneLinerSelector::new(base_url, model);
     let mut ask_embedder = AskEmbedder::new(resource_root, cache_root);
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
-        //  The ONNX embed runs outside the store hold; knn and hydration run inside it (short-hold contract).
+        // The ONNX embed runs outside the store hold; knn and hydration run inside it (short-hold contract).
         let query_vector = ask_embedder.query_vector(decision);
         store
             .with_conn(|conn| execute(conn, decision, now_unix, query_vector.as_deref()))
@@ -594,7 +595,7 @@ fn wait_out_busy_model(
         phase: AskPhase::SearchingMail,
         text: Some(fixed::phase_waiting_model(Lang::En)),
     });
-    //  Re-emit the waiting status every ~10s (50 poll intervals) so a long wait stays visibly alive.
+    // Re-emit the waiting status every ~10s (50 poll intervals) so a long wait stays visibly alive.
     let mut polls: u32 = 0;
     let mut on_poll = || {
         polls += 1;
@@ -1231,7 +1232,7 @@ pub(crate) fn ask_once(
     trace: &mut Option<RouterTrace>,
     form: &mut Option<AnswerForm>,
 ) -> Result<String, String> {
-    //  The routed language arrives only with a decision; until then the standing sentence is English.
+    // The routed language arrives only with a decision; until then the standing sentence is English.
     emit(AskEvent::Status {
         phase: AskPhase::SearchingMail,
         text: Some(fixed::phase_searching(Lang::En)),
@@ -3154,7 +3155,7 @@ mod tests {
         assert!(scopes.senders.is_empty());
         assert_eq!(scopes.recipients, contact);
 
-        //  The user's own address as sender is legitimate ("what did I send from my alt address") and stays.
+        // The user's own address as sender is legitimate ("what did I send from my alt address") and stays.
         let mut scopes = executor::ContactScopes {
             senders: vec!["me@x.test".to_string()],
             recipients: Vec::new(),
@@ -3162,7 +3163,7 @@ mod tests {
         swap_misfiled_sent_sender(&mut scopes, crate::ask::router::Mailbox::Sent, &own);
         assert_eq!(scopes.senders, vec!["me@x.test".to_string()]);
 
-        //  Outside the sent mailbox, a contact as sender is "mail from them" and is untouched.
+        // Outside the sent mailbox, a contact as sender is "mail from them" and is untouched.
         let mut scopes = executor::ContactScopes {
             senders: contact.clone(),
             recipients: Vec::new(),
@@ -3345,7 +3346,7 @@ mod tests {
         assert_eq!(scopes.senders, vec!["info@zorbia.example".to_string()]);
         assert!(scopes.recipients.is_empty());
 
-        //  Standalone, an own sender scope stays ("from my alt address"). With no recipient, nothing drops.
+        // Standalone, an own sender scope stays ("from my alt address"). With no recipient, nothing drops.
         let mut scopes = executor::ContactScopes {
             senders: vec!["Lex Person".to_string()],
             recipients: Vec::new(),
@@ -4017,12 +4018,12 @@ mod tests {
             parse_rfc3339_unix("2024-02-29T00:00:00Z"),
             Some(1_709_164_800)
         );
-        //  The calendar ceiling: no i64-day overflow on the last representable four-digit year.
+        // The calendar ceiling: no i64-day overflow on the last representable four-digit year.
         assert_eq!(
             parse_rfc3339_unix("9999-12-31T23:59:59Z"),
             Some(253_402_300_799)
         );
-        //  The largest zone offset denotes the same instant as its UTC spelling.
+        // The largest zone offset denotes the same instant as its UTC spelling.
         assert_eq!(
             parse_rfc3339_unix("2026-03-13T14:00:00+14:00"),
             parse_rfc3339_unix("2026-03-13T00:00:00Z")
@@ -4068,7 +4069,7 @@ mod tests {
         std::env::set_var(FIXED_NOW_ENV, "2026-03-13T00:00:00Z");
         assert_eq!(ask_now_unix(), 1_773_360_000);
 
-        //  Trailing shell whitespace must not silently degrade a pin to wall clock.
+        // Trailing shell whitespace must not silently degrade a pin to wall clock.
         std::env::set_var(FIXED_NOW_ENV, "  2026-03-13T00:00:00Z \n");
         assert_eq!(ask_now_unix(), 1_773_360_000);
 
@@ -4207,7 +4208,7 @@ mod tests {
         assert_eq!(first.subject.as_deref(), Some("note"));
         assert_eq!(first.message_count, Some(1));
         assert_eq!(first.date_unix_s, Some(now - 10));
-        //  The lead sentence rides plain_text so the GUI's form surface states the people count and window.
+        // The lead sentence rides plain_text so the GUI's form surface states the people count and window.
         let automated_line = "Plus automated mail: noreply@machines.example \u{d7}3.";
         assert_eq!(
             form.plain_text.as_deref(),
@@ -4273,7 +4274,7 @@ mod tests {
             result.ends_with("Plus de messages automatiques : noreply@machines.example \u{d7}3.")
         );
 
-        //  An explicit since_days from the question states its own window in the lead, not the 14-day default.
+        // An explicit since_days from the question states its own window in the lead, not the 14-day default.
         let mut form = None;
         let result = ask_once(
             "who emailed me this week?",

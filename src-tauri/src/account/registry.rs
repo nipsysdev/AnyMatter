@@ -325,7 +325,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(survivors(&store), 1, "the other command's row survives");
-        //  A near-miss identity (same id and label, different created_at) must not delete either.
+        // A near-miss identity (same id and label, different created_at) must not delete either.
         let stale = ActiveSourceRow {
             created_at_unix_ms: created.created_at_unix_ms + 1,
             ..created.clone()

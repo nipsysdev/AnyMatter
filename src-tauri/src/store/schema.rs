@@ -1,6 +1,17 @@
 //! Schema + lifecycle for the AnyMatter-owned database: WAL, per-connection FK enforcement, one
 //! create-current-schema path with a version-stamp wipe on open, and 0600 file permissions — the
 //! database holds message-derived PII.
+//!
+//! Table wipe classes. DERIVED (job-recomputable): mailboxes, messages, conversations, conversation_members,
+//! contacts, messages_fts, sync_state; imported rows (origin='import' mailboxes, import-band conversations)
+//! survive every wipe — no source to re-derive. AUTHORED (only store_reset deletes): user classifications +
+//! classification_current pointers, user facts, meta. MIXED (documented, never wiped): model/rules
+//! classifications and model facts — no re-derivation job exists, so deletion is permanent; per-row
+//! prompt_version/model_id enables selective distrust; any future re-derivation needs a user-wins source guard.
+//! Each layer repeats the law under its own stamp: kb (entities/persons/orgs/matters/… derived; entity_events,
+//! matter_status_events, entity_id_assignments authored — ids are data, hence FK-free), occasions (user
+//! tags/assignments authored; auto rows version-stamped detector output; authored delete/unassign markers
+//! survive). Bodies are per-row versioned (messages.body_version), no open-time wipe.
 
 use std::fmt;
 use std::fs::Permissions;
@@ -11,16 +22,9 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-/// Table wipe classes. DERIVED (job-recomputable): mailboxes, messages, conversations, conversation_members,
-/// contacts, messages_fts, sync_state; imported rows (origin='import' mailboxes, import-band conversations)
-/// survive every wipe — no source to re-derive. AUTHORED (only store_reset deletes): user classifications +
-/// classification_current pointers, user facts, meta. MIXED (documented, never wiped): model/rules
-/// classifications and model facts — no re-derivation job exists, so deletion is permanent; per-row
-/// prompt_version/model_id enables selective distrust; any future re-derivation needs a user-wins source guard.
-/// Each layer repeats the law under its own stamp: kb (entities/persons/orgs/matters/… derived; entity_events,
-/// matter_status_events, entity_id_assignments authored — ids are data, hence FK-free), occasions (user
-/// tags/assignments authored; auto rows version-stamped detector output; authored delete/unassign markers
-/// survive). Bodies are per-row versioned (messages.body_version), no open-time wipe.
+/// Bottom of the reserved conversation-id band for mbox imports: import conversations allocate ascending
+/// from here, in a band no other writer touches, so origin-scoped wipes target everything below the band.
+/// Single home: import and rebuild both reference it.
 pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 
 /// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped

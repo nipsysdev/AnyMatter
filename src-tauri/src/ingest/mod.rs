@@ -379,7 +379,7 @@ fn spawn_embedding_backfill(app: AppHandle) {
                         }
                     },
                     Err(message) => {
-                        //  No in-session retry: the retained .part (when any) resumes on the next launch.
+                        // No in-session retry: the retained .part (when any) resumes on the next launch.
                         jobs::report_error_with_message(&app, JobId::EmbeddingBackfill, &message);
                         return;
                     }
@@ -492,7 +492,7 @@ impl ByteBar {
             .saturating_add(done)
             .max(self.last_emitted)
             .min(self.expected_total);
-        //  A zero expected total has no percent scale; only file-name advances may emit.
+        // A zero expected total has no percent scale; only file-name advances may emit.
         let percent =
             (self.expected_total > 0).then(|| (processed * 100 / self.expected_total).min(100));
         if !(rollover || percent.is_some_and(|p| p > self.last_percent)) {
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(bar.observe("model.onnx", 500), Some((500, 2000)));
         assert_eq!(bar.observe("model.onnx", 640), Some((640, 2000)));
         assert_eq!(bar.observe("model.onnx", 1000), Some((1000, 2000)));
-        //  New file: the model's full 1000 is credited, then the tokenizer's position lands on top of it.
+        // New file: the model's full 1000 is credited, then the tokenizer's position lands on top of it.
         assert_eq!(bar.observe("tokenizer.json", 40), Some((1040, 2000)));
         assert_eq!(
             bar.observe("tokenizer.json", 40),
@@ -671,7 +671,7 @@ mod tests {
         let mut bar = ByteBar::new(0);
         assert_eq!(bar.observe("model.onnx", 0), Some((0, 0)));
         assert_eq!(bar.observe("model.onnx", 5000), None);
-        //  The rollover still emits on the name change, pinned at the cap a zero total imposes.
+        // The rollover still emits on the name change, pinned at the cap a zero total imposes.
         assert_eq!(bar.observe("tokenizer.json", 0), Some((0, 0)));
     }
 

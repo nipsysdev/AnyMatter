@@ -1015,7 +1015,7 @@ mod tests {
     #[test]
     fn own_addresses_never_become_rows() {
         let h = synced("rollup-own-skip");
-        //  b@example.test owns the sent mailbox via the imported sent message.
+        // b@example.test owns the sent mailbox via the imported sent message.
         seed(
             &h.conn,
             Seed {

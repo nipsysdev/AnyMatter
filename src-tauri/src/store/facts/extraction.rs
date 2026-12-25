@@ -294,7 +294,7 @@ fn bump_state_counter(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     Ok(next)
 }
 
-//  clippy's suggested is_multiple_of is absent from this toolchain's std, so the plain remap stays.
+// clippy's suggested is_multiple_of is absent from this toolchain's std, so the plain remap stays.
 #[allow(clippy::manual_is_multiple_of)]
 fn layer0_due(ticks: i64, interval: i64) -> bool {
     interval > 0 && ticks > 0 && ticks % interval == 0
@@ -957,7 +957,7 @@ mod tests {
         let (outcome, _) = tick_with(&store, &mut |_, _| Err(LlmCallError::Retryable));
         assert_eq!(outcome, TickOutcome::Retryable);
 
-        //  The claim walks newest-first, so hand-pick B by moving the cursor below A's rowid.
+        // The claim walks newest-first, so hand-pick B by moving the cursor below A's rowid.
         store
             .with_conn(|conn| state_set(conn, EXTRACTION_CURSOR_KEY, 2))
             .unwrap()
@@ -1192,7 +1192,7 @@ mod tests {
     #[test]
     fn layer0_runs_when_due_and_lands_facts() {
         let (store, dir) = crafted("extract-layer0");
-        //  Two sightings of one sender name: layer0 promotes contact names only across distinct messages.
+        // Two sightings of one sender name: layer0 promotes contact names only across distinct messages.
         ready_row(&store, 1, 101, "Hello,\n\nA body.");
         ready_row(&store, 2, 102, "Hello,\n\nAnother body.");
         store
@@ -1243,7 +1243,7 @@ mod tests {
         assert_eq!(progress_of(&store), None, "empty store stays Idle");
         ready_row(&store, 1, 101, "One.");
         assert_eq!(progress_of(&store), Some((JobPhase::Running, 0, 1)));
-        //  A decision for a message that is not body-ready never counts against the ready-message domain.
+        // A decision for a message that is not body-ready never counts against the ready-message domain.
         decide(&store, 999, "extracted", EXTRACTION_VERSION as i64);
         assert_eq!(
             progress_of(&store),
@@ -1262,7 +1262,7 @@ mod tests {
         ready_row(&store, 2, 102, "Two.");
         ready_row(&store, 3, 103, "Three.");
         assert_eq!(extraction_claimable_count(&store), Some(3));
-        //  An older-version decision stays claimable; a current-version terminal decision does not.
+        // An older-version decision stays claimable; a current-version terminal decision does not.
         decide(&store, 101, "extracted", EXTRACTION_VERSION as i64 - 1);
         assert_eq!(extraction_claimable_count(&store), Some(3));
         decide(&store, 102, "terminal_failed", EXTRACTION_VERSION as i64);

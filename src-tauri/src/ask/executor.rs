@@ -1,6 +1,7 @@
 //! Executor stage of ask: runs a router decision against the message store as narrow,
 //! parameterized queries — the model fills parameters of SQL we wrote; it never composes queries
-//! itself. Nothing logs: queries and rows are message-derived data.
+//! itself. Plain functions on `&Connection` with caller-supplied time (ledger contract). Nothing logs:
+//! queries and rows are message-derived data.
 
 use rusqlite::{params_from_iter, types::Value, Connection};
 

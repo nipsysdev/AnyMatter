@@ -249,7 +249,7 @@ fn spawn_managed() -> Option<(String, String)> {
         return None;
     }
     let port: u16 = 60410 + (std::process::id() % 500) as u16;
-    //  An aborted earlier run may have leaked a process still holding the port: reclaim it before spawning.
+    // An aborted earlier run may have leaked a process still holding the port: reclaim it before spawning.
     sweep_port(port);
     let mut builder = std::process::Command::new(&command[0]);
     builder
@@ -1360,7 +1360,7 @@ fn sweep_frontdoor_port(port: u16) {
     };
     for pid in String::from_utf8_lossy(&out.stdout).split_whitespace() {
         if let Ok(pid) = pid.parse::<i32>() {
-            //  Never signal ourselves: matches in this band are OUR leaked harness instances by construction.
+            // Never signal ourselves: matches in this band are OUR leaked harness instances by construction.
             if pid != std::process::id() as i32 {
                 let _ = std::process::Command::new("kill")
                     .arg(pid.to_string())
