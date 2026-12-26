@@ -3403,10 +3403,24 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         let started = Instant::now();
         runner.stop_and_join_within(Duration::from_millis(100));
+        // The grace bounds the caller's wait, not raw wall clock: the measured
+        // span also covers the waiter-thread spawn and the condvar wakeup
+        // latency, both of which stretch under load (a shared-core CI runner
+        // already turned the old 2x-grace bound into a 244ms flake). The
+        // pinned meaning: a hung tick must not hold the caller hostage —
+        // return lands promptly after the grace — while a regression that
+        // blocks on the full 800ms tick still blows far past this bound.
         assert!(
-            started.elapsed() < Duration::from_millis(200),
-            "join returned within ~2x grace, took {:?}",
+            started.elapsed() < Duration::from_millis(100) + Duration::from_millis(500),
+            "join returned within grace plus scheduler headroom, took {:?}",
             started.elapsed()
+        );
+        // The hung tick was detached, not awaited: the worker is still mid-tick
+        // when the caller is released (the tick cannot end before ~800ms, the
+        // bound above caps the return at ~650ms).
+        assert!(
+            runner.snapshot().running,
+            "the hung tick was left detached, not joined"
         );
         // The detached worker finishes its tick on its own; wait it
         // out before deleting the scratch dir it still writes to.
