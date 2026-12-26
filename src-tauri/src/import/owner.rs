@@ -65,6 +65,9 @@ fn majority<'a>(occurrences: impl Iterator<Item = &'a str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::testutil::scratch;
+    use crate::store::Store;
+    use std::path::PathBuf;
 
     fn message(delivered_to: Option<&str>, to: &[&str], sender: Option<&str>) -> ParsedMessage {
         ParsedMessage {
@@ -73,6 +76,11 @@ mod tests {
             delivered_to: delivered_to.map(str::to_string),
             ..ParsedMessage::default()
         }
+    }
+
+    fn store_with(tag: &str) -> (Store, PathBuf) {
+        let dir = scratch(tag);
+        (Store::new(dir.join("anymatter.db")), dir)
     }
 
     #[test]
@@ -198,5 +206,124 @@ mod tests {
             derive_owner_address(MailboxKind::Archive, &parsed),
             Some("owner@example.test".to_string())
         );
+    }
+
+    fn delivered_to_mbox() -> Vec<u8> {
+        "From a@example.test Thu Feb 20 14:04:05 2025\n\
+             Delivered-To: owner@example.test\n\
+             From: a@example.test\n\
+             To: owner@example.test\n\
+             Subject: First note\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             \n\
+             First body.\n\
+             \n\
+             From b@example.test Fri Feb 21 09:00:00 2025\n\
+             Delivered-To: owner@example.test\n\
+             From: b@example.test\n\
+             To: owner@example.test\n\
+             Subject: Second note\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             \n\
+             Second body.\n"
+            .to_string()
+            .into_bytes()
+    }
+
+    /// The account import always declares Archive, so the full chain is
+    /// exercised on received-mail fixtures: a consistent Delivered-To
+    /// wins even though To names the same address.
+    #[test]
+    fn import_derives_the_owner_address_from_delivered_to() {
+        let (store, dir) = store_with("owner-delivered-to");
+        let report = crate::import::import_mbox_bytes(
+            &store,
+            &delivered_to_mbox(),
+            "corpus",
+            MailboxKind::Archive,
+        )
+        .unwrap();
+        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A fixture with a Delivered-To tie: the clear-winner rule falls
+    /// through to the To majority instead of guessing.
+    #[test]
+    fn import_falls_back_to_to_when_delivered_to_has_no_winner() {
+        let (store, dir) = store_with("owner-to-fallback");
+        let mbox = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             Delivered-To: a@example.test\n\
+             From: a@example.test\n\
+             To: owner@example.test\n\
+             Subject: Root\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             \n\
+             Root body.\n\
+             \n\
+             From b@example.test Fri Feb 21 09:00:00 2025\n\
+             Delivered-To: b@example.test\n\
+             From: b@example.test\n\
+             To: owner@example.test\n\
+             Subject: Second root\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             \n\
+             Second body.\n";
+        let report =
+            crate::import::import_mbox_bytes(&store, mbox, "corpus", MailboxKind::Archive).unwrap();
+        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sent mailbox's To lists the correspondents, so the chain skips
+    /// it: the owner is the clear From majority.
+    #[test]
+    fn a_sent_import_derives_the_owner_address_from_from() {
+        let (store, dir) = store_with("owner-from-fallback");
+        let mbox = b"From owner@example.test Thu Feb 20 14:04:05 2025\n\
+             From: owner@example.test\n\
+             To: client@example.test\n\
+             Subject: First note\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             \n\
+             First body.\n\
+             \n\
+             From owner@example.test Fri Feb 21 09:00:00 2025\n\
+             From: owner@example.test\n\
+             To: other@example.test\n\
+             Subject: Second note\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             \n\
+             Second body.\n";
+        let report =
+            crate::import::import_mbox_bytes(&store, mbox, "sent", MailboxKind::Sent).unwrap();
+        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// No step yields a clear winner: the report carries None and the
+    /// registry row keeps its file-name label.
+    #[test]
+    fn an_import_without_a_derivable_owner_answers_none() {
+        let (store, dir) = store_with("owner-none");
+        let mbox = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
+             From: a@example.test\n\
+             To: x@example.test\n\
+             Subject: Root\n\
+             Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+             \n\
+             Root body.\n\
+             \n\
+             From b@example.test Fri Feb 21 09:00:00 2025\n\
+             From: b@example.test\n\
+             To: y@example.test\n\
+             Subject: Second root\n\
+             Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
+             \n\
+             Second body.\n";
+        let report =
+            crate::import::import_mbox_bytes(&store, mbox, "corpus", MailboxKind::Archive).unwrap();
+        assert_eq!(report.owner_address, None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

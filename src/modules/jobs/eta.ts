@@ -13,7 +13,7 @@ export type EtaState =
 
 // No number until the job has enough momentum: at least this many
 // samples spread over at least this much wall time.
-export const MIN_SAMPLES = 3;
+const MIN_SAMPLES = 3;
 export const MIN_SPAN_MS = 5_000;
 // Once this quiet gap passes with no job update, the observed rate is
 // stale — fall back to the plain count.

@@ -94,7 +94,7 @@ export function selectHandleState(
 // when idle, or on a recorded error (the red dot accompanies the
 // address), the header shows the address and the popover drops the
 // identity line.
-export function isProcessingIndicator(
+function isProcessingIndicator(
   indicator: HandleIndicator | null,
 ): boolean {
   return indicator !== null && indicator.kind !== "error";

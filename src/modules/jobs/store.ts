@@ -18,10 +18,6 @@ export type JobsStatus = { jobs: JobProgress[] };
 
 export const $jobs = atom<JobsStatus | null>(null);
 
-export function resetJobs(): void {
-  $jobs.set(null);
-}
-
 export function initJobs(): void {
   initStatusStream(EVENTS.jobsStatus, COMMANDS.jobsStatus, $jobs);
 }
