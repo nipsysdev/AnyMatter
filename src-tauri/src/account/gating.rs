@@ -32,7 +32,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// No store state reads as inactive, never as active.
     #[test]
     fn the_gate_defaults_to_inactive() {
         let app = tauri::test::mock_app();

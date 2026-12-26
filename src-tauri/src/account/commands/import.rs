@@ -92,8 +92,7 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
 
     match result {
         Ok(report) => {
-            // The derived address is presentation metadata: a failed
-            // stamp keeps the import's success on the label fallback.
+            // The address stamp is presentation metadata: a failed stamp keeps the import's success on the label fallback.
             if let Some(address) = report.owner_address.as_deref() {
                 if let Err(code) = set_source_address(&store, created.id, address) {
                     eprintln!("[anymatter:account] address stamp failed (code={code})");

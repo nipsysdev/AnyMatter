@@ -1,10 +1,4 @@
-//! The mailbox owner's address, derived from one import file's parsed
-//! messages. The chain follows where the owner's address reliably
-//! lives: Delivered-To stamps received mail with the receiving
-//! mailbox, To names it on received mail, and From names it on sent
-//! mail. Every step needs a clear majority among the header's
-//! occurrences — a tie answers nothing and falls through to the next
-//! step, and a chain with no winner leaves the source on its label.
+//! Owner address: Delivered-To, then To (received mail only), then From — every step needs a strict majority; a tie falls through, and no winner keeps the label.
 
 use std::collections::HashMap;
 
@@ -18,9 +12,6 @@ pub(crate) fn derive_owner_address(kind: MailboxKind, parsed: &[ParsedMessage]) 
             .filter_map(|message| message.delivered_to.as_deref()),
     )
     .or_else(|| match kind {
-        // Received mail names the owner in To. A sent mailbox's To
-        // lists the correspondents, never the owner, so it skips
-        // straight to From.
         MailboxKind::Archive => majority(
             parsed
                 .iter()
@@ -37,11 +28,7 @@ pub(crate) fn derive_owner_address(kind: MailboxKind, parsed: &[ParsedMessage]) 
     })
 }
 
-/// The address occurring strictly more often than every other
-/// candidate. Occurrences are counted case-insensitively — one address
-/// in two letter cases is one candidate — while the winner keeps its
-/// original casing. A tie at the top — or no occurrences at all — is
-/// no winner: the caller falls through rather than guessing.
+/// Strict majority only: a tie at the top — or no occurrences — answers None and the chain falls through.
 fn majority<'a>(occurrences: impl Iterator<Item = &'a str>) -> Option<String> {
     let mut counts: HashMap<String, (&str, usize)> = HashMap::new();
     for address in occurrences {
@@ -182,8 +169,6 @@ mod tests {
             message(Some("owner@example.com"), &[], None),
             message(Some("other@example.test"), &[], None),
         ];
-        // Case-insensitively two occurrences against one; the winner
-        // keeps its original casing.
         assert_eq!(
             derive_owner_address(MailboxKind::Archive, &parsed),
             Some("Owner@Example.com".to_string())
@@ -201,7 +186,6 @@ mod tests {
             message(None, &["owner@example.test"], Some("y@example.test")),
             message(None, &["other@example.test"], Some("z@example.test")),
         ];
-        // Two occurrences against one: a clear winner despite the split.
         assert_eq!(
             derive_owner_address(MailboxKind::Archive, &parsed),
             Some("owner@example.test".to_string())
@@ -230,9 +214,6 @@ mod tests {
             .into_bytes()
     }
 
-    /// The account import always declares Archive, so the full chain is
-    /// exercised on received-mail fixtures: a consistent Delivered-To
-    /// wins even though To names the same address.
     #[test]
     fn import_derives_the_owner_address_from_delivered_to() {
         let (store, dir) = store_with("owner-delivered-to");
@@ -247,8 +228,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A fixture with a Delivered-To tie: the clear-winner rule falls
-    /// through to the To majority instead of guessing.
     #[test]
     fn import_falls_back_to_to_when_delivered_to_has_no_winner() {
         let (store, dir) = store_with("owner-to-fallback");
@@ -275,8 +254,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A sent mailbox's To lists the correspondents, so the chain skips
-    /// it: the owner is the clear From majority.
     #[test]
     fn a_sent_import_derives_the_owner_address_from_from() {
         let (store, dir) = store_with("owner-from-fallback");
@@ -301,8 +278,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// No step yields a clear winner: the report carries None and the
-    /// registry row keeps its file-name label.
     #[test]
     fn an_import_without_a_derivable_owner_answers_none() {
         let (store, dir) = store_with("owner-none");

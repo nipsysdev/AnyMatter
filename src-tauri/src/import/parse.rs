@@ -44,8 +44,7 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     // The header scan runs even when the MIME parse fails: headers are
     // a separate concern from body parseability.
     let sniff = SniffHeaders::from_raw_message(raw);
-    // Delivered-To stamps the receiving mailbox; the raw scan reads it
-    // even when the MIME parse rejects the message.
+    // Raw scan, like the sniff: survives a failed MIME parse.
     let delivered_to =
         raw_header(raw, b"Delivered-To").and_then(|value| envelope_address(value.trim()));
     let Some(message) = MessageParser::default().parse(raw) else {
@@ -120,8 +119,7 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
 
 /// The delivery line's sender joins only when it is itself an address: one optional bracket pair
 /// around a local@domain token, ≤254 chars, no stray brackets; anything else leaves the sender
-/// NULL. C0/C1 control characters are stripped from consideration before validation — an
-/// address carrying any never passes.
+/// NULL.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
@@ -184,11 +182,7 @@ fn raw_date_header(raw: &[u8]) -> Option<String> {
     raw_header(raw, b"Date")
 }
 
-/// One message header's raw text with folded continuation lines
-/// joined, read straight from the message bytes — the parsed value can
-/// disagree with exactly these tokens. The first occurrence wins; a
-/// folded continuation never opens a header, and any later
-/// non-continuation line ends the scan.
+/// One header's raw text with folded lines joined — the parsed value can disagree with exactly these tokens.
 fn raw_header(raw: &[u8], name: &[u8]) -> Option<String> {
     let mut value: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
@@ -450,8 +444,6 @@ mod tests {
         assert_eq!(parsed.sender, None);
     }
 
-    /// C0/C1 control bytes never pass into a stored address — neither
-    /// on the envelope line nor in a crafted Delivered-To header.
     #[test]
     fn an_address_with_control_bytes_is_rejected() {
         for token in [

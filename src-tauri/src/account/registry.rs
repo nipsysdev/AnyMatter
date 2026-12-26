@@ -45,8 +45,6 @@ pub(crate) struct ActiveSourceRow {
 pub struct AccountSource {
     pub kind: SourceKind,
     pub label: String,
-    /// The mailbox owner's derived email address; None keeps the label
-    /// as the source's identity.
     pub address: Option<String>,
 }
 
@@ -70,8 +68,7 @@ pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     });
     let row = match read {
         Some(Ok(row)) => row,
-        // A read failure (schema mismatch, locked db) reads as absent
-        // only once it is named — never swallowed.
+        // A read failure (schema mismatch, locked db) reads as absent only once it is named — never swallowed.
         Some(Err(error)) => {
             let sql_code = error.sqlite_error_code();
             eprintln!("[anymatter:account] active source read failed (sql_code={sql_code:?})");
@@ -197,8 +194,7 @@ pub(crate) fn set_source_address(
         )
     });
     match written {
-        // A 0-row UPDATE means the stamp never happened: the stamp
-        // contract must answer, never report silent success.
+        // A 0-row UPDATE means the stamp never happened: the stamp contract must answer, never report silent success.
         Some(Ok(0)) => {
             eprintln!("[anymatter:account] address stamp failed (code=no_row_stamped)");
             Err(ERR_SOURCE_STORE)

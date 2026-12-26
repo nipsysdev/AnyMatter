@@ -1,6 +1,3 @@
-//! Registry tests for `registry.rs` — kept in a sibling file so the
-//! registry logic itself stays under the ~400-line bar.
-
 use super::*;
 use crate::account::errors::{
     ERR_ROLLBACK_FAILED, ERR_SOURCE_EXISTS, ERR_SOURCE_STORE, ERR_STORE_UNAVAILABLE,

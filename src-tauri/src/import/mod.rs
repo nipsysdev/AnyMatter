@@ -87,8 +87,6 @@ pub struct ImportReport {
     pub bodies_ready: u64,
     pub bodies_unavailable: u64,
     pub mailbox_mail_rowid: i64,
-    /// The mailbox owner's address derived from the file's headers;
-    /// None keeps the registry row on its file-name label.
     pub owner_address: Option<String>,
 }
 

@@ -471,8 +471,7 @@ CREATE TABLE sources (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('mbox')),
   label TEXT NOT NULL,
-  -- The mailbox owner's email address, derived from the imported file's
-  -- headers at import time. NULL keeps the label as the identity.
+  -- The mailbox owner's derived address; NULL keeps the label as the identity.
   address TEXT,
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at_unix_ms INTEGER NOT NULL
