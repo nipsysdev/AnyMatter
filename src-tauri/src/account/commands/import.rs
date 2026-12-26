@@ -14,10 +14,9 @@ use crate::account::registry::{
 };
 
 /// Backend path validation for mbox imports (the webview check is advisory only): accepts a
-/// regular `.mbox` file or an Apple Mail export package (a folder named `*.mbox` holding the
-/// real mailbox file named `mbox`, resolved to that inner file); the registry label is the file
-/// name, the import's url stem stays the extension-less id-space form; everything else answers
-/// `import_not_mbox`, and the raw path never crosses the command boundary.
+/// regular `.mbox` file; the registry label is the file name, the import's url stem stays the
+/// extension-less id-space form; everything else answers `import_not_mbox`, and the raw path
+/// never crosses the command boundary.
 fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
     let chosen_name = wanted
@@ -46,14 +45,6 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     };
     if canonical.is_file() && is_mbox_named(&canonical) {
         return Ok((canonical, chosen_name));
-    }
-    if canonical.is_dir() && is_mbox_named(&canonical) {
-        let Ok(inner) = canonical.join("mbox").canonicalize() else {
-            return Err(ERR_IMPORT_NOT_MBOX);
-        };
-        if inner.is_file() {
-            return Ok((inner, chosen_name));
-        }
     }
     Err(ERR_IMPORT_NOT_MBOX)
 }
@@ -198,82 +189,6 @@ mod tests {
         let (resolved, label) = resolve_mbox_source(&lower.to_string_lossy()).unwrap();
         assert_eq!(resolved, lower.canonicalize().unwrap());
         assert_eq!(label, "Archive.mbox");
-    }
-
-    #[test]
-    fn an_mbox_package_folder_resolves_to_its_inner_mbox() {
-        let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-package");
-        let dir = scratch.path().to_path_buf();
-
-        let package = dir.join("Mail Export.mbox");
-        std::fs::create_dir_all(package.join("Messages")).unwrap();
-        std::fs::write(package.join("Info.plist"), b"").unwrap();
-        std::fs::write(package.join("mbox"), two_message_mbox()).unwrap();
-        let (resolved, label) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
-        assert_eq!(resolved, package.join("mbox").canonicalize().unwrap());
-        assert_eq!(
-            label, "Mail Export.mbox",
-            "the label keeps the chosen name, extension included"
-        );
-
-        // The inner mbox path is canonicalized and re-checked: a
-        // symlinked inner file resolves to its target's identity.
-        let linked = dir.join("Linked.mbox");
-        std::fs::create_dir_all(&linked).unwrap();
-        let target = dir.join("real-corpus.mbox");
-        std::fs::write(&target, two_message_mbox()).unwrap();
-        std::os::unix::fs::symlink(&target, linked.join("mbox")).unwrap();
-        let (resolved, label) = resolve_mbox_source(&linked.to_string_lossy()).unwrap();
-        assert_eq!(resolved, target.canonicalize().unwrap());
-        assert_eq!(label, "Linked.mbox");
-
-        let bare_dir = dir.join("Broken.mbox");
-        std::fs::create_dir_all(&bare_dir).unwrap();
-        assert_eq!(
-            resolve_mbox_source(&bare_dir.to_string_lossy()),
-            Err(ERR_IMPORT_NOT_MBOX),
-            "a .mbox-named folder without an inner mbox file is refused"
-        );
-    }
-
-    /// An Apple Mail export package resolves to its inner mbox file,
-    /// and the derivation reads the owner from exactly those bytes —
-    /// the folder wrapper never hides the headers.
-    #[test]
-    fn a_package_folder_import_derives_from_the_inner_mbox() {
-        let scratch = crate::account::test_support::ScratchGuard::new("package-owner");
-        let dir = scratch.path().to_path_buf();
-        let package = dir.join("Mail Export.mbox");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(
-            package.join("mbox"),
-            b"From a@example.test Thu Feb 20 14:04:05 2025\n\
-                 Delivered-To: owner@example.test\n\
-                 From: a@example.test\n\
-                 To: owner@example.test\n\
-                 Subject: Root\n\
-                 Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
-                 \n\
-                 Root body.\n\
-                 \n\
-                 From b@example.test Fri Feb 21 09:00:00 2025\n\
-                 Delivered-To: owner@example.test\n\
-                 From: b@example.test\n\
-                 To: owner@example.test\n\
-                 Subject: Second root\n\
-                 Date: Fri, 21 Feb 2025 09:00:00 +0000\n\
-                 \n\
-                 Second body.\n",
-        )
-        .unwrap();
-        let (resolved, label) = resolve_mbox_source(&package.to_string_lossy()).unwrap();
-        assert_eq!(label, "Mail Export.mbox");
-        let (store, dir) = crate::account::test_support::open_store("package-owner-store");
-        let report =
-            crate::import::import_mbox(&store, &resolved, crate::import::MailboxKind::Archive)
-                .unwrap();
-        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A parent directory that denies traversal reads as a read failure (`import_read`), not a format refusal.

@@ -24,7 +24,7 @@ export const ERROR_COPY: Record<AccountErrorCode, string> = {
   store_reset_failed:
     "The wipe didn't complete. Nothing was changed. Try again.",
   import_failed: "The import didn't complete. Try again.",
-  import_not_mbox: "That isn't a mailbox file or an Apple Mail export.",
+  import_not_mbox: "That isn't a mailbox file.",
   import_read: "That file could not be read.",
   import_too_large: "That file is too large to import.",
   import_leading_garbage: "That file does not look like an .mbox export.",

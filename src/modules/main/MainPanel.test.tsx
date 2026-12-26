@@ -18,7 +18,7 @@ import { mockCommands } from "../../testing/mock-commands";
 import type { AccountStatus } from "../account/ipc";
 
 const OWNER_ADDRESS = "sarah.chen@northlightstudio.example";
-const appleStatus = mboxAccount("Archive.mbox", {
+const mboxStatus = mboxAccount("Archive.mbox", {
   source: { kind: "mbox", label: "Archive.mbox", address: OWNER_ADDRESS },
 });
 const noSourceStatus = noSourceAccount();
@@ -42,7 +42,7 @@ async function settle(ms: number) {
   });
 }
 
-function setup(account: AccountStatus | null = appleStatus) {
+function setup(account: AccountStatus | null = mboxStatus) {
   vi.useFakeTimers();
   mockCommands(() => null);
   $accountStatus.set(account);
@@ -170,7 +170,7 @@ describe("fail-closed first run", () => {
     mockCommands((cmd) => {
       if (cmd !== "account_status") return null;
       if (!healthy) throw new Error("store unavailable");
-      return appleStatus;
+      return mboxStatus;
     });
     $accountStatusFailed.set(true);
     vi.useFakeTimers();

@@ -78,7 +78,7 @@ describe("mbox import errors", () => {
   });
 
   it.each([
-    ["import_not_mbox", "That isn't a mailbox file or an Apple Mail export."],
+    ["import_not_mbox", "That isn't a mailbox file."],
     ["import_superseded", "The source changed during the import. Try again."],
     ["store_unavailable", "The local archive isn't available. Try again."],
     ["source_store", "The local archive isn't available. Try again."],
