@@ -119,7 +119,7 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
 
 /// The delivery line's sender joins only when it is itself an address: one optional bracket pair
 /// around a local@domain token, ≤254 chars, no stray brackets; anything else leaves the sender
-/// NULL.
+/// NULL. Control characters never pass.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
@@ -183,6 +183,7 @@ fn raw_date_header(raw: &[u8]) -> Option<String> {
 }
 
 /// One header's raw text with folded lines joined — the parsed value can disagree with exactly these tokens.
+/// First occurrence wins; a folded continuation never opens a new header.
 fn raw_header(raw: &[u8], name: &[u8]) -> Option<String> {
     let mut value: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
