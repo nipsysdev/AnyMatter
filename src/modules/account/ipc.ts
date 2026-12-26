@@ -7,8 +7,6 @@ export type SourceKind = "mbox";
 export type AccountSource = {
   kind: SourceKind;
   label: string;
-  /** The mailbox owner's derived email address; null keeps the label
-   * as the source's identity. */
   address: string | null;
 };
 

@@ -124,9 +124,6 @@ export function useAddAccountFlow(
   const runImport = useCallback((path: string) => {
     if (importInFlight.current) return;
     importInFlight.current = true;
-    // The header's loader opens at the pick — the invocation, not the
-    // first throttled progress event — and holds through the handoff
-    // to the backfill jobs (see the importing atom in account/store).
     openImportWindow();
     setStep({
       name: "progress",
@@ -142,8 +139,7 @@ export function useAddAccountFlow(
       })
       .catch((cause: unknown) => {
         importInFlight.current = false;
-        // A failed import leaves nothing in flight: the error step
-        // owns the flow, so the header's loader closes here.
+        // The error step owns the flow; close the header loader here.
         $importing.set(false);
         setStep(errorStep(cause));
       });

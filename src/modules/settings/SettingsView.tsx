@@ -15,14 +15,10 @@ import { selectPopoverStatus } from "../pipeline-status";
 import { formatCount } from "../../lib/format";
 import { COMMANDS } from "../ipc";
 
-// The section's standing explanation, shown to the letter.
 const SINGLE_SOURCE_NOTE =
   "AnyMatter works with a single mail source; choosing another replaces it, and the derived data is reset";
 
-// The mail source section reads the same atom streams as the main
-// window and reuses the header popover's status selection. No ETA
-// window is kept here, so a running job degrades to the plain
-// progress line — the honest count without a frozen estimate.
+// No ETA window here: empty samples degrade the selection to the plain progress line.
 function MailSourceSection() {
   const account = useStore($accountStatus);
   const mlx = useStore($mlxStatus);
@@ -39,9 +35,6 @@ function MailSourceSection() {
   } else {
     sourceLine = "No mail source yet.";
   }
-  // No ETA samples are kept here, so the timestamp never carries
-  // weight: with empty samples the selection degrades to the plain
-  // progress line on its own.
   const status =
     account !== null && source !== null
       ? selectPopoverStatus(mlx, store, jobs, [], 0)

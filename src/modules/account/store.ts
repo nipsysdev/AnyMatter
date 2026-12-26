@@ -7,9 +7,6 @@ import {
 } from "./ipc";
 import { $jobs, type JobsStatus } from "../jobs/store";
 
-// "first-run" is the main window's deliberate blocker; "switcher"
-// replaces an existing source; "settings" is an explicit open from the
-// Settings window — closable like the switcher, so the user can back out.
 export type AccountDialogMode = "first-run" | "switcher" | "settings";
 
 export type AccountDialog = { mode: AccountDialogMode } | null;
@@ -24,22 +21,10 @@ export const $accountStatusFailed = atom(false);
 
 export const $accountDialog = atom<AccountDialog>(null);
 
-// True from the moment an import command is invoked until the job
-// registry takes over the narration. The import command answers as
-// soon as the messages are written — long before the backfill loops
-// make their first reports — and an account-status refresh can land
-// mid-import (a focus pull sees the registry row the import already
-// stamped), so closing the flag on either dropped the header's
-// loader exactly inside the pipeline. It now holds until both job
-// slots have reported since the import started, until a slot fails
-// (the error dot wins), or until the source is gone.
+// Holds from the import invocation until both backfill slots report — the import's answer and a mid-import status refresh both land too early to close it; a slot error or a source wipe closes it early.
 export const $importing = atom(false);
 
-// The handoff's freshness baseline: any slot stamp left over from a
-// previous run's loops must never satisfy the handoff, so every phase —
-// running included — counts only once its stamp lands after the import
-// started. The backfill loops are never stopped between imports, so a
-// running event can predate the import it must not cover.
+// A slot stamp only satisfies the handoff once it lands after the import started — leftovers from a swapped-out import never count.
 let importStartedAtMs = 0;
 
 function importHandoverReached(status: JobsStatus | null): boolean {
@@ -63,8 +48,7 @@ $accountStatus.subscribe((status) => {
   if (status !== null && status.source === null) $importing.set(false);
 });
 
-// Opens the loader at the pick — the import invocation, not the
-// first throttled progress event — and stamps the handoff baseline.
+// Opens at the import invocation, not the first throttled progress event.
 export function openImportWindow(): void {
   importStartedAtMs = Date.now();
   $importing.set(true);

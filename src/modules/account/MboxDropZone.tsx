@@ -23,7 +23,7 @@ export default function MboxDropZone({
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const acceptInFlight = useRef(false);
 
-  //  The reset keeps the guard tied to one accept: a stuck guard would silently ignore every later drop.
+  // The reset keeps the guard tied to one accept: a stuck guard would silently ignore every later drop.
   useEffect(() => {
     return () => {
       acceptInFlight.current = false;

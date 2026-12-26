@@ -48,11 +48,7 @@
   align-items: center;
 }
 
-/* Busy hint above the input row: centered small muted line,
-   breathing opacity while the pipeline works. The 8px gap to the
-   input is the app's small related-group spacing, matching the
-   answer value/tail lines. Under reduced motion the text holds
-   still. */
+/* Centered; the 8px gap to the input is the app's small related-group spacing. */
 .busy-hint {
   flex: 0 0 auto;
   text-align: center;

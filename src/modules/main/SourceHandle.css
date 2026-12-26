@@ -56,10 +56,6 @@
   background: #d64545;
 }
 
-/* Ambient rotating label left of the indicator while the pipeline
-   works: quiet status text in the busy-hint voice. The word swap is a
-   soft opacity cross-fade; under reduced motion the fade is disabled
-   and the label holds one word. */
 .source-handle-ambient {
   flex: 0 0 auto;
   font-size: 11px;

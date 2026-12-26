@@ -9,7 +9,7 @@ export const ARCHIVE_UNREADABLE_DETAIL =
 export const UNKNOWN_ERROR_DETAIL =
   "An unexpected problem came up. Try again.";
 
-//  The wipe takes the whole store, so the swap and start-over confirmations carry the same warning.
+// The wipe takes the whole store, so the swap and start-over confirmations carry the same warning.
 export const WIPE_ALL_WARNING =
   "Everything AnyMatter holds goes — the mail, the index, and every " +
   "note, fact, and filing made on it. This cannot be undone.";

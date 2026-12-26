@@ -108,9 +108,6 @@ function ChatPanel() {
   const ready = !!status?.ready;
   const failed = status?.phase === "failed";
   const waking = !ready && !failed;
-  // The pipeline hint shares the header indicator's busy definition —
-  // an import in flight, a running job, or a model not yet ready; a
-  // recorded error is not busy (the red dot owns errors).
   const busy = isPipelineBusy(importing, status, storeStatus, jobs);
 
   useEffect(() => {

@@ -7,10 +7,7 @@ import { initJobs } from "../modules/jobs/store";
 import { initStore } from "../modules/store/store";
 import { initAccount } from "../modules/account/store";
 
-// Subscriptions live for the app lifetime: initialize before rendering
-// so StrictMode's double render cannot double-subscribe. The mail
-// source section reads the same atom streams as the main window, and
-// the add-account dialog runs its flow against them here too.
+// Init before render: StrictMode's double render must not double-subscribe.
 initMlx();
 initJobs();
 initStore();

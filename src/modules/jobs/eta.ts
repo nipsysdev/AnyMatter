@@ -1,9 +1,6 @@
 import type { JobId, JobProgress, JobsStatus } from "./store";
 
-// Honest remaining-time estimate for the header popover. The rate comes
-// from a sliding window of progress samples, never from a single delta,
-// and every failure mode degrades to showing the plain count instead of
-// a frozen number.
+// Rate from a sliding window; every failure mode degrades to the plain count, never a frozen number.
 export type ProgressSample = { processed: number; total: number; atMs: number };
 
 export type EtaState =
@@ -11,20 +8,16 @@ export type EtaState =
   | { kind: "stable"; etaMs: number }
   | { kind: "stalled" };
 
-// No number until the job has enough momentum: at least this many
-// samples spread over at least this much wall time.
+// No number until the job has enough momentum: at least this many samples over this much wall time.
 const MIN_SAMPLES = 3;
 export const MIN_SPAN_MS = 5_000;
-// Once this quiet gap passes with no job update, the observed rate is
-// stale — fall back to the plain count.
+// Past this quiet gap with no job update the rate is stale — fall back to the plain count.
 export const STALL_AFTER_MS = 20_000;
 // Only recent momentum counts: the window slides with every sample.
 export const WINDOW_MS = 60_000;
 export const MAX_SAMPLES = 120;
 
-// Accumulates progress samples for the active job and keeps the window
-// small. A new job id, a processed regression, or an inactive job resets
-// the history — an estimate must never mix two runs.
+// Never mixes two runs: a new job id, a processed regression, or an inactive job resets the history.
 export class EtaTracker {
   private jobId: JobId | null = null;
   private history: ProgressSample[] = [];
@@ -92,8 +85,7 @@ export function estimateEta(
   if (nowMs - last.atMs > STALL_AFTER_MS) return { kind: "stalled" };
   const span = last.atMs - first.atMs;
   if (span < MIN_SPAN_MS) return { kind: "estimating" };
-  // Linear rate over the retained window: inherently smoothed, and a
-  // window with no net progress means the rate has collapsed.
+  // A window with no net progress means the rate has collapsed.
   const rate = (last.processed - first.processed) / span;
   if (rate <= 0) return { kind: "stalled" };
   const remaining = Math.max(0, last.total - last.processed);
@@ -115,8 +107,7 @@ export function formatEta(etaMs: number): string {
   return `about ${String(hours)} h ${String(minutes)} min left`;
 }
 
-// The freshest job the backend is actively working, whether or not it
-// has counted its work yet (the total may still be unknown).
+// The freshest actively-running job, whether or not its total is known yet.
 export function selectRunningJob(status: JobsStatus | null): JobProgress | null {
   const active =
     status?.jobs.filter(
@@ -131,9 +122,7 @@ export function selectRunningJob(status: JobsStatus | null): JobProgress | null 
   return best ?? null;
 }
 
-// The job the popover narrates: the freshest runner with a known total.
-// Ties keep the earlier slot (extraction first), so the pick stays
-// deterministic across renders.
+// The popover's pick: the freshest runner with a known total; ties keep the earlier slot so the pick stays deterministic.
 export function selectActiveJob(status: JobsStatus | null): JobProgress | null {
   const job = selectRunningJob(status);
   return job !== null && job.total > 0 ? job : null;

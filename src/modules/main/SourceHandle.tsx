@@ -31,13 +31,10 @@ export type HandleIndicator =
 
 export type HandleState = { label: string; indicator: HandleIndicator | null };
 
-// Re-render cadence while a job runs, so the estimate ages (and falls
-// back to the plain count on a stall) even when no job event arrives.
+// Re-render cadence so the estimate ages even without job events.
 const TICK_MS = 1_000;
 
-// The ambient label cycling beside the loader while the pipeline works.
-// Deliberately not state-driven: the words are a heartbeat, not a phase
-// readout — the precise state stays in the popover.
+// Deliberately not state-driven: the words are a heartbeat, not a phase readout.
 const AMBIENT_WORDS = ["Reading…", "Indexing…", "Preparing…"];
 const AMBIENT_ROTATE_MS = 3_000;
 const AMBIENT_FADE_MS = 200;
@@ -49,16 +46,7 @@ function prefersReducedMotion(): boolean {
     : false;
 }
 
-// The header's one state: the owner's address stays the label, and the
-// indicator carries everything else — an import spinner, a job loader,
-// or the error dot whose details live in the popover. Import outranks
-// everything; any recorded error outranks the other processing signals
-// (the dot wins, processing indicators stop); any running job or a
-// model that has not reached ready keeps a loader showing — the thin
-// bar when the total is known, the spinner when it is not. The
-// indicator being null means idle and healthy. The job pick is the
-// popover's one selector (selectActiveJob), so both narrate the same
-// job.
+// Priority: import spinner, then recorded error (the dot wins, loaders stop), then a loader while a job runs or the model has not landed — thin bar when the total is known, spinner when not.
 export function selectHandleState(
   account: AccountStatus | null,
   importing: boolean,
@@ -88,12 +76,7 @@ export function selectHandleState(
   return { label: identity, indicator: null };
 }
 
-// The address shows in exactly one place at a time. While any
-// processing is ongoing — an import, a running job, a model starting —
-// the header is indicator-only and the popover carries the address;
-// when idle, or on a recorded error (the red dot accompanies the
-// address), the header shows the address and the popover drops the
-// identity line.
+// The address shows in exactly one place at a time: header when idle or errored, popover while processing.
 function isProcessingIndicator(
   indicator: HandleIndicator | null,
 ): boolean {
@@ -124,13 +107,10 @@ function SourceHandle() {
   const store = useStore($storeStatus);
   const jobs = useStore($jobs);
   const [open, setOpen] = useState(false);
-  // One reduced-motion read at mount: the label either rotates with its
-  // soft cross-fade or holds the first word, still.
   const [reducedMotion] = useState(prefersReducedMotion);
   const [wordIndex, setWordIndex] = useState(0);
   const [fading, setFading] = useState(false);
-  // Status inputs live in state, not refs: the estimate must only change
-  // on job events and on the tick, never mid-render.
+  // Status inputs live in state, not refs: the estimate changes only on job events and on the tick, never mid-render.
   const [snapshot, setSnapshot] = useState<{
     samples: ProgressSample[];
     nowMs: number;
@@ -151,8 +131,6 @@ function SourceHandle() {
 
   useEffect(() => {
     if (!hasActiveJob) return;
-    // Re-render once a second so the estimate ages (and falls back to
-    // the plain count on a stall) even when no job event arrives.
     const interval = setInterval(() => {
       setSnapshot((previous) => ({ ...previous, nowMs: Date.now() }));
     }, TICK_MS);
@@ -163,9 +141,7 @@ function SourceHandle() {
 
   const busy = isPipelineBusy(importing, mlx, store, jobs);
 
-  // A single timer owns the rotation: the word index changes only here,
-  // so the one-second estimate tick never disturbs the cycle. Each word
-  // fades out before the swap and the next one fades back in.
+  // A single timer owns the rotation: the word index changes only here, so the one-second estimate tick never disturbs the cycle.
   useEffect(() => {
     if (!busy || reducedMotion) return undefined;
     let swap: ReturnType<typeof setTimeout> | undefined;
