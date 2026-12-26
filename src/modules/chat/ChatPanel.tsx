@@ -11,7 +11,7 @@ import { $mlxStatus } from "../mlx/store";
 import { $importing } from "../account/store";
 import { $jobs } from "../jobs/store";
 import { $storeStatus } from "../store/store";
-import { isPipelineBusy } from "../main/SourceHandle";
+import { isPipelineBusy } from "../pipeline-status";
 import {
   $error,
   $form,

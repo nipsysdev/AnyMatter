@@ -2,11 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import SourceHandle, {
-  isPipelineBusy,
-  selectHandleState,
-  selectPopoverStatus,
-} from "./SourceHandle";
+import SourceHandle, { selectHandleState } from "./SourceHandle";
+import { isPipelineBusy, selectPopoverStatus } from "../pipeline-status";
 import {
   mboxAccount,
   mboxSource,

@@ -11,7 +11,7 @@ import {
 import { $jobs } from "../jobs/store";
 import { $mlxStatus } from "../mlx/store";
 import { $storeStatus } from "../store/store";
-import { selectPopoverStatus } from "../main/SourceHandle";
+import { selectPopoverStatus } from "../pipeline-status";
 import { formatCount } from "../../lib/format";
 import { COMMANDS } from "../ipc";
 
