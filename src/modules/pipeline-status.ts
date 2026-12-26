@@ -24,7 +24,6 @@ export function hasRecordedError(
   );
 }
 
-// The model lifecycle counts as processing until it lands on ready or failed — a status that has not arrived yet is still a model starting.
 function isModelBusy(mlx: MlxStatus | null): boolean {
   return mlx === null || (mlx.phase !== "ready" && mlx.phase !== "failed");
 }
