@@ -4,49 +4,40 @@ use super::status::{account_status_snapshot, AccountStatus};
 use crate::account::errors::{ERR_CLEAR_NOT_ALLOWED, ERR_STORE_RESET_FAILED};
 use crate::store::Store;
 
-/// Undo path for a superseded import whose write transaction
-/// committed into the store a wipe had already replaced: the user's
-/// clear asked for a wipe, so the undo performs the same full reset
-/// the clear performs (store reset, then the jobs reset). A
-/// registry-row-only rollback would leave the imported mail rows
-/// behind, presenting the account as present after a clear.
+/// Undo path for a superseded import whose write committed into a store a wipe had already
+/// replaced: the undo performs the same full reset the clear performs — a registry-row-only
+/// rollback would leave the imported mail rows behind, presenting the account as present after a
+/// clear.
 pub(super) fn rollback_wiped_import(
     store: &Store,
     reset_side_effects: &mut dyn FnMut(),
 ) -> Result<(), &'static str> {
-    if store.reset(crate::store::now_unix_ms()).is_err() {
-        // Store::reset's error text can embed the db path; the log
-        // carries the code only.
-        eprintln!("[anymatter:account] superseded import reset failed (code=store_reset_failed)");
-        return Err(ERR_STORE_RESET_FAILED);
-    }
+    reset_store(store, "superseded import rollback")?;
     reset_side_effects();
     Ok(())
 }
 
-/// The clear's full store reset: the registry lives in the db, so it
-/// clears with everything else.
-fn reset_store(store: &Store) -> Result<(), &'static str> {
+/// The registry lives in the db, so it clears with everything else; the log carries the code
+/// only — the error text can embed the db path.
+fn reset_store(store: &Store, context: &str) -> Result<(), &'static str> {
     if store.reset(crate::store::now_unix_ms()).is_err() {
-        eprintln!("[anymatter:account] store reset failed (code=store_reset_failed)");
+        eprintln!("[anymatter:account] {context} store reset failed (code=store_reset_failed)");
         return Err(ERR_STORE_RESET_FAILED);
     }
     Ok(())
 }
 
+/// Blocking body of `account_clear`: the reset deletes database files and the snapshot touches disk.
 fn clear_body(app: &AppHandle) -> Result<AccountStatus, String> {
     let store = app.state::<Store>();
-    reset_store(&store).map_err(|code| code.to_string())?;
+    reset_store(&store, "account clear").map_err(|code| code.to_string())?;
     crate::jobs::reset(app);
     eprintln!("[anymatter:account] source cleared");
     Ok(account_status_snapshot(app))
 }
 
-/// Replace-by-wipe support: stop everything, run the full reset (the
-/// registry lives in the db, so it clears with the rest), drop the
-/// consent flag only once the reset succeeded, leave no active
-/// source. The loops keep running and skip their ticks while no
-/// source is active.
+/// Stop everything, then run the full reset; the loops keep running and skip their ticks while
+/// no source is active.
 #[tauri::command]
 pub async fn account_clear(
     app: AppHandle,
@@ -56,7 +47,7 @@ pub async fn account_clear(
         eprintln!("[anymatter:account] account clear rejected (code=clear_not_allowed)");
         return Err(ERR_CLEAR_NOT_ALLOWED.to_string());
     }
-    // The window-label guard has already run inline.
+    // The destructive body hops to the blocking pool; the window-label guard has already run inline.
     tauri::async_runtime::spawn_blocking(move || clear_body(&app))
         .await
         .map_err(|error| {
@@ -86,7 +77,7 @@ mod tests {
         let mut permissions = std::fs::metadata(&dir).unwrap().permissions();
         permissions.set_mode(0o500);
         std::fs::set_permissions(&dir, permissions).unwrap();
-        let outcome = reset_store(&store);
+        let outcome = reset_store(&store, "account clear");
         let mut restore = std::fs::metadata(&dir).unwrap().permissions();
         restore.set_mode(0o755);
         std::fs::set_permissions(&dir, restore).unwrap();
@@ -94,11 +85,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A clear that lands while the import is parsing must not leave
-    /// the import's write committed into the fresh post-wipe store
-    /// under a registry-row-only rollback — the undo performs the
-    /// full wipe the user asked for, or the surviving mail rows would
-    /// present the account as present after the clear.
+    /// A clear landing while the import is parsing must not leave the import's write committed
+    /// into the fresh post-wipe store — the undo performs the full wipe the user asked for.
     #[test]
     fn a_superseded_after_write_import_resets_the_whole_store() {
         let (store, scratch) =
@@ -108,9 +96,7 @@ mod tests {
         let mbox = dir.join("Archive.mbox");
         std::fs::write(&mbox, two_message_mbox()).unwrap();
 
-        // The freshness gate answers true at the pre-write check and
-        // false after the write — the shape of a wipe landing
-        // mid-parse.
+        // True at the pre-write check and false after the write — the shape of a wipe landing mid-parse.
         let mut gate = SourceGateState::default();
         let mut first_gate = true;
         let outcome = crate::import::import_mbox_with_progress(

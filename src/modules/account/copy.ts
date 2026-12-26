@@ -6,13 +6,21 @@ export const GENERIC_ERROR_TITLE = "Something went wrong.";
 export const ARCHIVE_UNREADABLE_DETAIL =
   "The local archive could not be read.";
 
+export const UNKNOWN_ERROR_DETAIL =
+  "An unexpected problem came up. Try again.";
+
+//  The wipe takes the whole store, so the swap and start-over confirmations carry the same warning.
+export const WIPE_ALL_WARNING =
+  "Everything AnyMatter holds goes — the mail, the index, and every " +
+  "note, fact, and filing made on it. This cannot be undone.";
+
 const WINDOW_ACTION_UNAVAILABLE =
   "This action isn't available from this window.";
 
 export const ERROR_COPY: Record<AccountErrorCode, string> = {
   source_exists: "Another source is already active.",
   store_unavailable: "The local archive isn't available. Try again.",
-  source_store: "The source change didn't complete. Try again.",
+  source_store: "The local archive isn't available. Try again.",
   store_reset_failed:
     "The wipe didn't complete. Nothing was changed. Try again.",
   import_failed: "The import didn't complete. Try again.",

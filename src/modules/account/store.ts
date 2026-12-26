@@ -1,15 +1,11 @@
 import { atom } from "nanostores";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  $jobs,
-  type JobProgress,
-  type JobsStatus,
-} from "../jobs/store";
-import {
   fetchAccountStatus,
   onAccountProgress,
   type AccountStatus,
 } from "./ipc";
+import { $jobs, type JobProgress, type JobsStatus } from "../jobs/store";
 
 export type AccountDialogMode = "first-run" | "switcher";
 

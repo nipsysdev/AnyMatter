@@ -1,10 +1,7 @@
-//! The AnyMatter-owned store: one SQLite database holding the imported
-//! archive's FTS index and classification ledger. It opens at startup
-//! when a database file exists, and on the first import otherwise;
-//! there is no separate flag file or permission.
-//!
-//! PRIVACY: `StoreStatus` carries counts, ids, and error strings only —
-//! never message-derived text.
+//! The AnyMatter-owned store: one SQLite database holding the imported archive's FTS index and classification
+//! ledger; opens at startup when a database file exists, on the first import otherwise — no separate flag file
+//! or permission. PRIVACY: `StoreStatus` carries counts, ids, and error strings only, never message-derived
+//! text.
 
 pub(crate) mod body_sync;
 pub(crate) mod embedding_sync;
@@ -12,16 +9,13 @@ pub(crate) mod facts;
 pub(crate) mod filing;
 pub(crate) mod kb;
 
-// The ledger's tables ship in the schema and its precedence guard is
-// test-pinned; the type floor writes its rules rows through the same
-// guarded upsert inline inside its own transactions (a nested
-// transaction cannot ride the caller's), so the API itself stays
-// unwired until the triage surface becomes its first consumer.
+// The ledger's tables ship in the schema and its precedence guard is test-pinned; the type floor
+// writes its rules rows through the same guarded upsert inline inside its own transactions, so
+// the API stays unwired until the triage surface consumes it.
 #[allow(dead_code)]
 pub(crate) mod ledger;
-// The occasions detector runs from the rebuild funnel; the
-// user-correction API (list/suggest/create/rename/delete/assign/
-// unassign) is store-only until the tags surface wires it.
+// The occasions detector runs from the rebuild funnel; the user-correction API is store-only
+// until the tags surface wires it.
 #[allow(dead_code)]
 pub(crate) mod occasions;
 pub(crate) mod rebuild;
@@ -29,10 +23,9 @@ pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod sync;
 pub(crate) mod typefloor;
-// The vec0 seam: the embed sweep writes through it and the ask
-// stage's hybrid search reads KNN through it. The standalone
-// one-message upsert wrapper stays test-only (sweeps batch through
-// the caller-owned-transaction form), so it carries its own allowance.
+// The vec0 seam: the embed sweep writes through it and the ask stage's hybrid search reads KNN
+// through it. The standalone one-message upsert wrapper stays test-only (sweeps batch through
+// the caller-owned-transaction form).
 pub(crate) mod vec;
 
 use std::path::{Path, PathBuf};
@@ -80,11 +73,9 @@ impl Store {
         }
     }
 
-    /// Open (creating if needed) on first call; a no-op afterwards.
-    /// Derivation stamps are reconciled under the same lock — this is
-    /// the single funnel, including self-heal reopens from job
-    /// threads. A wipe here is invisible to the jobs registry; slots
-    /// self-correct on the next tick.
+    /// Open (creating if needed) on first call, a no-op afterwards; derivation stamps reconcile
+    /// under the same lock. Single funnel including self-heal reopens from job threads — a wipe
+    /// here is invisible to the jobs registry; slots self-correct on the next tick.
     pub(crate) fn ensure_open(&self, now_ms: u64) -> Result<(), String> {
         let mut g = self.lock_inner();
         if g.conn.is_some() {
@@ -112,7 +103,7 @@ impl Store {
     }
 
     /// Full reset: drop the connection, delete the database files,
-    /// reopen empty (migrations re-run). The ledger is wiped too.
+    /// reopen empty (schema creation re-run). The ledger is wiped too.
     pub(crate) fn reset(&self, now_ms: u64) -> Result<StoreStatus, String> {
         let mut g = self.lock_inner();
         g.conn = None;
@@ -137,13 +128,10 @@ impl Store {
         status_of(&self.lock_inner())
     }
 
-    /// Defensive reopen for read paths: an install whose database file
-    /// is on disk must never read as empty, so a closed store is opened
-    /// before the read. Cheap when already open; a failed open keeps
-    /// the closed state (counts degrade to zero, the error is logged
-    /// without the raw message — it can embed the db path). Returns
-    /// whether this call opened the store, so a caller can run work
-    /// that was skipped at launch when the store failed to open.
+    /// Defensive reopen for read paths: an install whose database file is on disk must never
+    /// read as empty, so a closed store is opened before the read. A failed open keeps the
+    /// closed state — counts degrade to zero and the error is logged without the raw message (it
+    /// can embed the db path). Returns whether this call opened the store.
     pub(crate) fn reopen_if_closed_on_disk(&self, now_ms: u64) -> bool {
         {
             let guard = self.lock_inner();
@@ -158,18 +146,16 @@ impl Store {
         true
     }
 
-    /// Run `f` against the open connection, if any. The lock is held
-    /// only for `f`'s duration — callers must never hold it across
-    /// slow work (LLM calls, network).
+    /// The lock is held only for `f`'s duration — callers must never hold it across slow work
+    /// (LLM calls, network).
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Option<T> {
         let guard = self.lock_inner();
         guard.conn.as_ref().map(f)
     }
 
-    /// Poisoning is recovered, never propagated: a panicking closure
-    /// leaves the SQLite connection consistent (its transactions are
-    /// atomic), and poisoning every later call would degrade the whole
-    /// process over one panicked writer.
+    /// Poisoning is recovered, never propagated: a panicking closure leaves the SQLite
+    /// connection consistent (its transactions are atomic), and poisoning every later call would
+    /// degrade the whole process over one panicked writer.
     fn lock_inner(&self) -> std::sync::MutexGuard<'_, StoreInner> {
         self.inner
             .lock()
@@ -177,8 +163,7 @@ impl Store {
     }
 }
 
-/// Counts and ids only — errors degrade to zero, never panic (the
-/// release profile aborts on panic).
+/// Counts and ids only. Errors degrade to zero, never panic (the release profile aborts on panic).
 fn status_of(g: &StoreInner) -> StoreStatus {
     let Some(conn) = g.conn.as_ref() else {
         return StoreStatus {
@@ -214,8 +199,7 @@ fn status_of(g: &StoreInner) -> StoreStatus {
     }
 }
 
-/// Remove the database and its WAL/SHM siblings. Absent files are not
-/// an error.
+/// Remove the database and its WAL/SHM siblings. Absent files are not an error.
 pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut name = std::ffi::OsString::from(db_path.as_os_str());
@@ -229,8 +213,7 @@ pub(crate) fn reset_files(db_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Wall clock in unix milliseconds — the crate's one now() for store
-/// timestamps.
+/// Wall clock in unix milliseconds. The crate's one now() for store timestamps.
 pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -240,24 +223,21 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 // ---- Tauri commands ----
 
-/// Read-only: never creates or opens the database — reports zeros
-/// until the store has been opened by the ingest lifecycle. Result is
-/// static: async commands taking a reference must return Result, and
-/// this one cannot fail.
+/// Read-only: never creates or opens the database — reports zeros until the ingest lifecycle
+/// opens the store. Async commands taking a reference must return Result; this one cannot fail.
 #[tauri::command]
 pub async fn store_status(state: tauri::State<'_, Store>) -> Result<StoreStatus, String> {
     Ok(state.status())
 }
 
-/// The trusted surfaces for the destructive reset: the app's own
-/// decorated windows.
+/// The trusted surfaces for the destructive reset: the app's own decorated windows.
 pub(crate) fn reset_allowed_from(label: &str) -> bool {
     matches!(label, "main" | "settings")
 }
 
-/// The "reset AnyMatter data" escape hatch: mirror and ledger are
-/// wiped and the jobs registry returns to Idle; a later ingest start
-/// re-syncs. Allowed from the trusted window surfaces only.
+/// The "reset AnyMatter data" escape hatch: the archive and the ledger are wiped and the jobs
+/// registry returns to Idle; refilling the archive is a new import. Allowed from the trusted
+/// window surfaces only.
 #[tauri::command]
 pub async fn store_reset(
     app: tauri::AppHandle,
@@ -282,9 +262,8 @@ pub(crate) mod testutil {
 
     use super::Store;
 
-    /// Clock granularity on macOS is ~1µs, so pid+nanos alone collides
-    /// when parallel test threads grab scratch dirs in the same tick —
-    /// an atomic counter keeps every dir unique.
+    /// Clock granularity on macOS is ~1µs, so pid+nanos alone collides when parallel test
+    /// threads grab scratch dirs in the same tick — an atomic counter keeps every dir unique.
     static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
     pub(crate) fn scratch(tag: &str) -> PathBuf {
@@ -301,8 +280,7 @@ pub(crate) mod testutil {
         dir
     }
 
-    /// A store with one inbox mailbox for hand-crafted message rows —
-    /// no fixture, no files.
+    /// A store with one inbox mailbox for hand-crafted message rows — no fixture, no files.
     pub(crate) fn crafted(tag: &str) -> (Store, PathBuf) {
         let dir = scratch(tag);
         let store = Store::new(dir.join("anymatter.db"));
@@ -310,8 +288,8 @@ pub(crate) mod testutil {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox')",
+                    "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                     VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
                     [],
                 )
             })
@@ -337,8 +315,7 @@ pub(crate) mod testutil {
             .unwrap();
     }
 
-    /// A successful extraction LLM reply carrying the normal finish
-    /// label — the default shape for fake LLMs.
+    /// A successful extraction LLM reply carrying the normal finish label — the default shape for fake LLMs.
     pub(crate) fn llm_ok(content: &str) -> crate::store::facts::layer1::LlmOk {
         crate::store::facts::layer1::LlmOk {
             content: content.to_string(),
@@ -354,8 +331,9 @@ mod tests {
     use crate::store::schema;
     use crate::store::testutil::scratch;
 
-    const MAILBOX: &str = "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind)
-         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox')";
+    const MAILBOX: &str =
+        "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+         VALUES (1, 'imap://fixture/INBOX', 'acct-uuid', 'INBOX', 'inbox', 'import')";
     const MESSAGE: &str =
         "INSERT INTO messages (mail_rowid, mailbox_id, message_id) VALUES (10, 1, 1001)";
 
@@ -453,10 +431,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The reopen reports whether THIS call opened the store, so a
-    /// caller can rerun launch work that a failed startup open had
-    /// skipped. Idempotent afterwards, and an unopenable db answers
-    /// false instead of panicking.
+    /// The reopen reports whether THIS call opened the store, so a caller can rerun launch work
+    /// that a failed startup open had skipped.
     #[test]
     fn reopen_from_a_read_path_reports_whether_it_opened() {
         let dir = scratch("reopen-report");

@@ -13,14 +13,11 @@ use crate::account::registry::{
     SourceKind,
 };
 
-/// Backend path validation for mbox imports (the webview check is
-/// advisory only). Accepts a regular `.mbox` file, or an Apple Mail
-/// export package — a folder named `*.mbox` holding the real mailbox
-/// file named `mbox` — resolved to that inner file. The registry label
-/// is the name with its `.mbox` extension, exactly what the dialog
-/// showed when the user chose it; the import's own url stem stays the
-/// extension-less id-space form. Everything else answers
-/// `import_not_mbox`; the raw path never crosses the command boundary.
+/// Backend path validation for mbox imports (the webview check is advisory only): accepts a
+/// regular `.mbox` file or an Apple Mail export package (a folder named `*.mbox` holding the
+/// real mailbox file named `mbox`, resolved to that inner file); the registry label is the file
+/// name, the import's url stem stays the extension-less id-space form; everything else answers
+/// `import_not_mbox`, and the raw path never crosses the command boundary.
 fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     let wanted = Path::new(path);
     let chosen_name = wanted
@@ -61,10 +58,8 @@ fn resolve_mbox_source(path: &str) -> Result<(PathBuf, String), &'static str> {
     Err(ERR_IMPORT_NOT_MBOX)
 }
 
-/// Tracking for the import's freshness gate, which runs before and
-/// after the write transaction: a false answer after a true one means
-/// the transaction committed and was then superseded — the undo is
-/// the full wipe, not the row rollback.
+/// A false answer after a true one means the transaction committed and was then superseded — the
+/// undo is the full wipe, not the row rollback.
 #[derive(Default)]
 pub(super) struct SourceGateState {
     pub(super) saw_current: bool,
@@ -82,6 +77,8 @@ impl SourceGateState {
     }
 }
 
+/// Blocking body of `account_import_mbox`: path resolution, registry
+/// writes, the import transaction, and the rollback all touch disk.
 fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
     let (import_path, label) = resolve_mbox_source(path).map_err(|code| code.to_string())?;
     let store = open_guarded_store(app)?;
@@ -117,9 +114,8 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
         }
         Err(error) => {
             let code = import_error_code(&error);
-            // The original import code only answers when the rollback
-            // took the row with it: a surviving row walls the first-run
-            // dialog in on `source_exists`, so it gets its own code.
+            // A surviving row walls the first-run dialog in on `source_exists`, so a failed
+            // rollback answers its own code.
             let rollback = if gate.superseded_after_write {
                 rollback_wiped_import(&store, &mut || {
                     crate::jobs::reset(app);
@@ -154,7 +150,7 @@ mod tests {
     use crate::import::testdata::two_message_mbox;
 
     #[test]
-    fn mbox_path_resolution_accepts_file_package_and_rejects_the_rest() {
+    fn mbox_path_resolution_accepts_a_file_and_rejects_the_rest() {
         let scratch = crate::account::test_support::ScratchGuard::new("import-resolve");
         let dir = scratch.path().to_path_buf();
         let plain = dir.join("Archive.mbox");
@@ -166,6 +162,48 @@ mod tests {
             label, "Archive.mbox",
             "the registry label carries the .mbox extension, like the dialog's copy"
         );
+
+        let wrong_ext = dir.join("Archive.txt");
+        std::fs::write(&wrong_ext, two_message_mbox()).unwrap();
+        assert_eq!(
+            resolve_mbox_source(&wrong_ext.to_string_lossy()),
+            Err(ERR_IMPORT_NOT_MBOX)
+        );
+
+        assert_eq!(
+            resolve_mbox_source(&dir.join("missing.mbox").to_string_lossy()),
+            Err(ERR_IMPORT_NOT_MBOX)
+        );
+    }
+
+    /// Mailboxes arrive with `.mbox` in any letter case; the registry label keeps the chosen name as-is.
+    #[test]
+    fn mbox_extension_matches_regardless_of_case() {
+        let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-case");
+        let dir = scratch.path().to_path_buf();
+        let upper = dir.join("Archive.MBOX");
+        std::fs::write(&upper, two_message_mbox()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&upper.to_string_lossy()).unwrap();
+        assert_eq!(resolved, upper.canonicalize().unwrap());
+        assert_eq!(label, "Archive.MBOX");
+
+        let mixed = dir.join("Archive.Mbox");
+        std::fs::write(&mixed, two_message_mbox()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&mixed.to_string_lossy()).unwrap();
+        assert_eq!(resolved, mixed.canonicalize().unwrap());
+        assert_eq!(label, "Archive.Mbox");
+
+        let lower = dir.join("Archive.mbox");
+        std::fs::write(&lower, two_message_mbox()).unwrap();
+        let (resolved, label) = resolve_mbox_source(&lower.to_string_lossy()).unwrap();
+        assert_eq!(resolved, lower.canonicalize().unwrap());
+        assert_eq!(label, "Archive.mbox");
+    }
+
+    #[test]
+    fn an_mbox_package_folder_resolves_to_its_inner_mbox() {
+        let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-package");
+        let dir = scratch.path().to_path_buf();
 
         let package = dir.join("Mail Export.mbox");
         std::fs::create_dir_all(package.join("Messages")).unwrap();
@@ -196,44 +234,6 @@ mod tests {
             Err(ERR_IMPORT_NOT_MBOX),
             "a .mbox-named folder without an inner mbox file is refused"
         );
-
-        let wrong_ext = dir.join("Archive.txt");
-        std::fs::write(&wrong_ext, two_message_mbox()).unwrap();
-        assert_eq!(
-            resolve_mbox_source(&wrong_ext.to_string_lossy()),
-            Err(ERR_IMPORT_NOT_MBOX)
-        );
-
-        assert_eq!(
-            resolve_mbox_source(&dir.join("missing.mbox").to_string_lossy()),
-            Err(ERR_IMPORT_NOT_MBOX)
-        );
-    }
-
-    /// Real-world Apple Mail exports present `.mbox` in any letter
-    /// case, so the resolution matches the extension without regard
-    /// to case, and the registry label keeps the chosen name as-is.
-    #[test]
-    fn mbox_extension_matches_regardless_of_case() {
-        let scratch = crate::account::test_support::ScratchGuard::new("import-resolve-case");
-        let dir = scratch.path().to_path_buf();
-        let upper = dir.join("Archive.MBOX");
-        std::fs::write(&upper, two_message_mbox()).unwrap();
-        let (resolved, label) = resolve_mbox_source(&upper.to_string_lossy()).unwrap();
-        assert_eq!(resolved, upper.canonicalize().unwrap());
-        assert_eq!(label, "Archive.MBOX");
-
-        let mixed = dir.join("Archive.Mbox");
-        std::fs::write(&mixed, two_message_mbox()).unwrap();
-        let (resolved, label) = resolve_mbox_source(&mixed.to_string_lossy()).unwrap();
-        assert_eq!(resolved, mixed.canonicalize().unwrap());
-        assert_eq!(label, "Archive.Mbox");
-
-        let lower = dir.join("Archive.mbox");
-        std::fs::write(&lower, two_message_mbox()).unwrap();
-        let (resolved, label) = resolve_mbox_source(&lower.to_string_lossy()).unwrap();
-        assert_eq!(resolved, lower.canonicalize().unwrap());
-        assert_eq!(label, "Archive.mbox");
     }
 
     /// An Apple Mail export package resolves to its inner mbox file,
@@ -276,9 +276,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A parent directory that denies traversal reads as a read
-    /// failure (`import_read`), not as a format refusal; root sees no
-    /// denial, so the assertion is skipped there.
+    /// A parent directory that denies traversal reads as a read failure (`import_read`), not a format refusal.
     #[test]
     fn resolver_answers_import_read_for_an_unreadable_path() {
         let dir = crate::store::testutil::scratch("import-resolve-io");
@@ -303,9 +301,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The gate flags only the committed-then-superseded shape: a
-    /// false answer after a true one. A pre-write supersede (false
-    /// first) keeps the registry-row-only rollback.
+    /// The gate flags only the committed-then-superseded shape; a pre-write supersede keeps the
+    /// registry-row-only rollback.
     #[test]
     fn the_gate_marks_only_a_false_after_a_true_as_superseded_after_write() {
         let mut gate = SourceGateState::default();

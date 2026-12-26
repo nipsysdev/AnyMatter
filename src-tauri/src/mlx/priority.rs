@@ -1,10 +1,7 @@
-//! Cross-process ask priority over the front door's ask lock: one
-//! exclusive flock marks "an ask's model calls are in flight"; the
-//! extraction loops in ingest and the headless drain poll it and skip
-//! their ticks until it clears. The busy lock is the mirror signal:
-//! background loops hold it for the duration of one model call, and
-//! asks wait it out (abort-aware) instead of racing the server's
-//! single slot behind an in-flight call.
+//! Cross-process ask priority over the front door's ask lock: one exclusive flock marks "an ask's model calls
+//! are in flight"; the extraction loops and the headless drain poll it and skip their ticks until it clears.
+//! The busy lock is the shared signal: background loops hold it for one model call, and asks wait it out
+//! (abort-aware) instead of racing the server's single slot.
 
 use std::fs::File;
 use std::io;
@@ -27,13 +24,10 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::{LazyLock, Mutex};
 
-/// Per-door count of busy-lock degrades, probe or claim side: the
-/// lock could not be read (open failure or an unexpected flock
-/// error), so a probe reported not-busy or a claim silently
-/// proceeded unheld — a wait that should have held may have been
-/// skipped. Tests exposed to that skip assert their strict
-/// wait outcomes only when the door they probe never degraded — a
-/// per-door count keeps unrelated tests' degrades out of the signal.
+/// Per-door count of busy-lock degrades: the lock could not be read, so a probe reported
+/// not-busy or a claim silently proceeded unheld. Tests exposed to that skip assert their strict
+/// wait outcomes only when the door they probe never degraded — a per-door count keeps unrelated
+/// tests' degrades out of the signal.
 #[cfg(test)]
 static BUSY_PROBE_DEGRADES: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -60,22 +54,17 @@ pub(crate) fn busy_probe_degrades(door: &FrontDoor) -> usize {
     map.get(&door.state_dir).copied().unwrap_or(0)
 }
 
-/// RAII hold on the ask lock for one ask's model calls: blocks until
-/// exclusively held on construction, releases on drop. A lock file
-/// that cannot be created or flocked degrades to a no-op guard — an
-/// ask never fails over coordination.
+/// Blocks until exclusively held, releases on drop; a lock that cannot be created or flocked
+/// degrades to a no-op guard — an ask never fails over coordination.
 pub(crate) struct AskPriorityGuard {
     file: Option<File>,
 }
 
 impl AskPriorityGuard {
-    /// The abort-responsive acquire: polls for the ask lock instead of
-    /// blocking blind, so a second ask queued behind a running one can
-    /// still be stopped. `None` means the abort flag fired first. A
-    /// lock that cannot be created or flocked degrades to a no-op
-    /// guard — an ask never fails over coordination. Blocking is
-    /// deadlock-free: the kernel releases flocks when the holder dies,
-    /// so a crashed ask can never wedge the queue.
+    /// The abort-responsive acquire: polls for the ask lock instead of blocking blind, so a
+    /// queued ask can still be stopped (`None` = abort fired first). Blocking is deadlock-free:
+    /// the kernel releases flocks when the holder dies, so a crashed ask can never wedge the
+    /// queue.
     pub(crate) fn acquire_responsive(door: &FrontDoor, abort: Option<&AtomicBool>) -> Option<Self> {
         loop {
             if abort.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
@@ -103,9 +92,8 @@ impl Drop for AskPriorityGuard {
     }
 }
 
-/// May an extraction tick run its model work? EWOULDBLOCK means an
-/// ask is in flight in some process; any other failure proceeds — a
-/// broken lock must not stall extraction forever.
+/// EWOULDBLOCK means an ask is in flight in some process; any other failure proceeds — a broken
+/// lock must not stall extraction forever.
 pub(crate) fn extraction_may_proceed(door: &FrontDoor) -> bool {
     let Some(file) = open_ask_lock(door) else {
         return true;
@@ -133,11 +121,9 @@ fn open_state_lock(door: &FrontDoor, name: &str) -> Option<File> {
         .ok()
 }
 
-/// RAII hold on the busy lock for one background model call. The
-/// claim is non-blocking: `None` means another background call holds
-/// the lock and this tick should retry later; a lock file that cannot
-/// be created or flocked degrades to a no-op claim so background work
-/// never stalls over coordination.
+/// The claim is non-blocking: `None` means another background call holds the lock and this tick
+/// should retry later; a lock that cannot be created or flocked degrades to a no-op claim so
+/// background work never stalls over coordination.
 pub(crate) struct BusyClaim {
     file: Option<File>,
 }
@@ -172,19 +158,16 @@ impl Drop for BusyClaim {
     }
 }
 
-/// Is a background model call in flight? A lock that cannot even be
-/// opened reports not-busy — the wait helper must not wedge an ask.
-/// The probe briefly ACQUIRES the lock when free (releasing at the
-/// end of the function) — that instant can make a loop's non-blocking
-/// claim see contention and skip one tick; harmless by design.
+/// A lock that cannot even be opened reports not-busy — the wait helper must not wedge an ask.
+/// The probe briefly ACQUIRES the lock when free, so a loop may see contention and skip one tick
+/// — harmless by design.
 pub(crate) fn model_call_in_flight(door: &FrontDoor) -> bool {
     let Some(file) = open_state_lock(door, BUSY_LOCK) else {
         note_busy_probe_degrade(door);
         return false;
     };
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        // The lock was free; this probe's hold ends when the file
-        // closes at the end of the function.
+        // The lock was free; this probe's hold ends when the file closes at the end of the function.
         return false;
     }
     let busy = io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
@@ -202,11 +185,9 @@ pub(crate) enum ModelFreeWait {
     TimedOut,
 }
 
-/// Wait until no background model call holds the busy lock. The abort
-/// flag is honored between polls, so a stopped ask cancels within one
-/// poll interval even mid-queue; `cap` is the safety net beyond any
-/// single in-flight call. `on_poll` runs once per iteration for
-/// caller-side keep-alive work (status re-emits).
+/// The abort flag is honored between polls, so a stopped ask cancels within one poll interval;
+/// `cap` is the safety net beyond any single in-flight call; `on_poll` runs once per iteration
+/// for caller-side keep-alive work.
 pub(crate) fn wait_model_free(
     door: &FrontDoor,
     abort: Option<&AtomicBool>,
@@ -277,8 +258,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A second acquire BLOCKS (the ask-side contract) and unblocks
-    /// exactly when the holder drops.
+    /// A second acquire BLOCKS (the ask-side contract) and unblocks exactly when the holder drops.
     #[test]
     fn a_second_acquire_blocks_until_the_holder_drops() {
         let (door, dir) = temp_door("blocking");
@@ -386,8 +366,7 @@ mod tests {
             wait_model_free(&waiting_door, None, Duration::from_secs(5), &mut || {}),
             ModelFreeWait::Free
         );
-        // A degraded probe returns Free early; the wait legitimately
-        // never ran.
+        // A degraded probe returns Free early; the wait legitimately never ran.
         if busy_probe_degrades(&door) == degrades_before {
             assert!(
                 started.elapsed() >= Duration::from_millis(200),
@@ -414,8 +393,7 @@ mod tests {
         };
         let started = Instant::now();
         let outcome = wait_model_free(&door, Some(&abort), Duration::from_secs(30), &mut || {});
-        // A degraded probe returns Free instead of Aborted; the wait
-        // legitimately never ran.
+        // A degraded probe returns Free instead of Aborted; the wait legitimately never ran.
         if busy_probe_degrades(&door) == degrades_before {
             assert_eq!(outcome, ModelFreeWait::Aborted);
             assert!(
@@ -433,8 +411,7 @@ mod tests {
         let degrades_before = busy_probe_degrades(&door);
         let _claim = BusyClaim::try_claim(&door).unwrap();
         let outcome = wait_model_free(&door, None, Duration::from_millis(150), &mut || {});
-        // A degraded probe returns Free instead of TimedOut; the wait
-        // legitimately never ran.
+        // A degraded probe returns Free instead of TimedOut; the wait legitimately never ran.
         if busy_probe_degrades(&door) == degrades_before {
             assert_eq!(outcome, ModelFreeWait::TimedOut);
         }

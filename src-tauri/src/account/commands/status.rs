@@ -12,12 +12,10 @@ pub struct AccountStatus {
     pub message_count: i64,
 }
 
-/// The one-account guard: importing is only valid with no active
-/// source. Any active source answers `source_exists` — a same-stem
-/// retry could otherwise import a different file's contents under the
-/// same name. A failed import is not a retry: its rollback removed the
-/// row, so the guard passes again. A successful re-import of the same
-/// file is a swap by the one-account rule and goes through the wipe.
+/// The one-account guard: importing is only valid with no active source; any active source
+/// answers `source_exists` — a same-stem retry could otherwise import a different file under the
+/// same name. A failed import is not a retry (its rollback removed the row); a successful
+/// re-import of the same file is a swap by the one-account rule and goes through the wipe.
 pub(super) fn source_guard(active: Option<&ActiveSource>) -> Result<(), &'static str> {
     match active {
         None => Ok(()),
@@ -29,11 +27,9 @@ pub(super) fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
     let store = app.try_state::<Store>();
     if let Some(store) = store.as_ref() {
         if store.reopen_if_closed_on_disk(crate::store::now_unix_ms()) {
-            // A failed startup open reads as "no source" and the
-            // launch plan spawns nothing; once a later read path
-            // reopens the store successfully, the source-dependent
-            // actions run here. The spawn-once loop guards make the
-            // repeat call safe.
+            // A failed startup open reads as "no source" and spawns nothing; once a later read
+            // path reopens the store successfully, the source-dependent actions run here. The
+            // spawn-once loop guards make the repeat call safe.
             super::super::startup::run_startup_plan(app);
         }
     }
@@ -59,9 +55,8 @@ fn ensure_open_or_log(store: &Store) -> Result<(), &'static str> {
     })
 }
 
-/// The shared command prologue, one deliberate order: state first,
-/// then the one-account guard against the registry as it reads, the
-/// disk open last — a rejected command never touches the store files.
+/// One deliberate order: state first, then the one-account guard, the disk open last — a
+/// rejected command never touches the store files.
 pub(super) fn open_guarded_store(app: &AppHandle) -> Result<tauri::State<'_, Store>, String> {
     let store = app
         .try_state::<Store>()

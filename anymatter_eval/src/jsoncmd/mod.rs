@@ -1,12 +1,8 @@
-//! Machine-readable read-only subcommands for the future GUI: JSON on
-//! stdout, human errors on stderr, exit 0/1/2 (2 = usage). Every
-//! output doc carries `schema_version` and follows the additive
-//! `#[serde(default)]` discipline of the run record: new fields
-//! decode with defaults, unknown fields drop. The docs carry codes,
-//! counts, aggregates, and synthetic-fixture display data only —
-//! never real message-derived content; expected answers join in the
-//! `report --questions-detail` read path alone and never reach the
-//! run record or `.report.txt`.
+//! Machine-readable read-only subcommands for the future GUI: JSON on stdout, human errors on stderr, exit
+//! 0/1/2 (2 = usage); every output doc carries `schema_version` and follows the additive `#[serde(default)]`
+//! discipline of the run record. The docs carry codes, counts, aggregates, and synthetic-fixture display data
+//! only — never real message-derived content; expected answers join in the `report --questions-detail` read
+//! path alone and never reach the run record or `.report.txt`.
 
 pub mod compare;
 pub mod docs;
@@ -23,9 +19,7 @@ pub const REPORT_USAGE: &str = "report <run-id> [--questions-detail]";
 pub const TREND_USAGE: &str = "trend <scenario> [--last N (default 20, max 20)]";
 pub const COMPARE_USAGE: &str = "compare <run-a> <run-b>";
 
-/// A command failure that already reads as the complete stderr story:
-/// the message (with usage when relevant) plus the exit code it
-/// deserves (2 = usage, 1 = data).
+/// The message (with usage when relevant) plus the exit code it deserves (2 = usage, 1 = data).
 #[derive(Debug)]
 pub struct JsonCmdError {
     pub message: String,
@@ -56,9 +50,7 @@ pub struct RunRef {
     pub path: PathBuf,
 }
 
-/// Every `*.json` record in the runs directory (temp files excluded),
-/// sorted by filename. Unreadable entries are the caller's problem:
-/// this lists files, not parses them.
+/// Unreadable entries are the caller's problem: this lists files, not parses them.
 pub fn list_run_refs(runs_dir: &Path) -> Vec<RunRef> {
     let Ok(entries) = std::fs::read_dir(runs_dir) else {
         return Vec::new();
@@ -128,17 +120,15 @@ pub fn require_run_id(arg: &str, runs: &[RunRef]) -> Result<RunRef, JsonCmdError
     }
 }
 
-/// The `.report.txt` path beside a record (same rule as the scorer's
-/// default report path).
+/// The `.report.txt` path beside a record (same rule as the scorer's default report path).
 pub fn report_path_of(record_path: &Path) -> PathBuf {
     let mut path = record_path.to_path_buf();
     path.set_extension("report.txt");
     path
 }
 
-/// Shared test fixture: a scenario tree with a scoreable manifest and
-/// a matching run-record builder, so the command tests exercise the
-/// real scoring path end to end on disk.
+/// A scenario tree with a scoreable manifest and a matching run-record builder, so the command
+/// tests exercise the real scoring path end to end on disk.
 #[cfg(test)]
 pub(crate) mod fixture {
     use crate::client::docs::{
@@ -155,9 +145,7 @@ pub(crate) mod fixture {
 
     pub const SCENARIO: &str = "jsonfix";
     pub const WORLD_HASH: &str = "jfix0123456789ab";
-    /// The answer key's count query expects 7 — no observed answer in
-    /// the fixture records ever says 7, so leak assertions can pin on
-    /// the expected value.
+    /// No observed answer in the fixture records ever says 7, so leak assertions can pin on the expected value.
     pub const EXPECTED_COUNT: i64 = 7;
 
     pub fn eval_root_with_scenario(tag: &str) -> PathBuf {
@@ -333,9 +321,7 @@ pub(crate) mod fixture {
         }
     }
 
-    /// A scoreable run record for the fixture manifest. `count_total`
-    /// controls the count query's observed form (EXPECTED_COUNT makes
-    /// it correct); `world_hash` lets vintage-mismatch fixtures lie.
+    /// `count_total` controls the count query's observed form; `world_hash` lets vintage-mismatch fixtures lie.
     pub fn scoreable_record(
         manifest: &Path,
         created: &str,
@@ -376,7 +362,6 @@ pub(crate) mod fixture {
                 extraction_version: 3,
                 layer0_version: 2,
                 bodies_derivation_version: 4,
-                mirror_derivation_version: 1,
                 typed_facts: 1,
             },
             messages,

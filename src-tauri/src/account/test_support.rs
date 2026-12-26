@@ -8,10 +8,8 @@ pub(crate) fn open_store(tag: &str) -> (Store, std::path::PathBuf) {
     (store, dir)
 }
 
-/// Scratch dir with Drop cleanup: the dir is removed when the guard
-/// drops, so a failed assert cannot leak a store into the temp tree.
-/// Tests that chmod the dir to inject failures must restore the mode
-/// before the last assertion, or the drop's removal silently fails.
+/// The dir is removed when the guard drops; tests that chmod the dir to inject failures must
+/// restore the mode before the last assertion, or the drop's removal silently fails.
 pub(crate) struct ScratchGuard {
     path: std::path::PathBuf,
 }
@@ -34,8 +32,7 @@ impl Drop for ScratchGuard {
     }
 }
 
-/// A store inside a `ScratchGuard`, paired so the test holds one value
-/// and cleans up on every exit path.
+/// A store inside a `ScratchGuard`, paired so the test holds one value and cleans up on every exit path.
 pub(crate) fn open_store_guarded(tag: &str) -> (Store, ScratchGuard) {
     let scratch = ScratchGuard::new(tag);
     let store = Store::new(scratch.path().join("anymatter.db"));

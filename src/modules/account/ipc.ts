@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { COMMANDS, EVENTS } from "../ipc";
 
-export type SourceKind = "apple" | "mbox";
+export type SourceKind = "mbox";
 
 export type AccountSource = {
   kind: SourceKind;

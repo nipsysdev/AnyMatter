@@ -1,19 +1,9 @@
-//! Knowledge-base ingestion: the derived-data sweeps over the imported
-//! archive — layer-1 + typed-facts extraction, conversation filing, and
-//! the embedding index — plus the app-managed first-run model fetch.
-//! All loops gate on the active source every tick, so they are spawned
-//! once and their work is decided by the registry.
-//!
-//! PRIVACY: telemetry and job slots carry phases, counts, and static
-//! strings only — never message content, never file paths.
-//!
-//! The loops are the kb sweeps only; message bodies are derived at
-//! import time, and there is no live-mail poll loop.
+//! Knowledge-base ingestion: the derived-data sweeps over the imported archive (layer-1 + typed-facts
+//! extraction, conversation filing, the embedding index) plus the app-managed first-run model fetch; every loop
+//! gates on the active source each tick and spawns once. PRIVACY: telemetry and job slots carry phases, counts,
+//! and static strings only — never message content, never file paths.
 
-#[cfg(test)]
-pub(crate) mod fixture;
-
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -36,28 +26,21 @@ use crate::store::filing::tick::{filing_tick, FilingOutcome};
 use crate::store::kb;
 use crate::store::Store;
 
-// Generation dominates each extraction cycle, so the sleep's only job
-// is a short breather between requests — long enough that an arriving
-// ask rarely queues behind a fresh one, short enough to matter little
-// to throughput. Back-to-back (no sleep) would buy under 10% more.
+// Back-to-back (no sleep) would buy under 10% more throughput; the breather's only job is
+// keeping an arriving ask from queueing behind a fresh request.
 const EXTRACTION_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
 const EXTRACTION_TELEMETRY_EVERY: u64 = 25;
-/// Same breather class as extraction: generation dominates each
-/// filing cycle, and filing only claims body-ready messages, so it
-/// naturally runs behind extraction's cursor rather than competing
-/// for the same rows. The per-tick claim scan (2s point queries per
-/// claimable message for the class sniff) is the tick's designed cost
-/// and stays.
+/// Same breather class as extraction; filing only claims body-ready messages, so it naturally
+/// runs behind extraction's cursor rather than competing for the same rows. The per-tick claim
+/// scan is the tick's designed cost and stays.
 const FILING_BACKFILL_INTERVAL: Duration = Duration::from_millis(500);
-/// Embeddings are pure CPU in-process work (no LLM endpoint), so the
-/// loop needs no ask-yield and no model server — only the staged e5
-/// model dir. The interval matches the body sweep's cadence.
+/// Embeddings are pure CPU in-process work, so the loop needs no ask-yield and no model server —
+/// only the staged e5 model dir.
 const EMBEDDING_BACKFILL_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Process-lifetime spawn guard.
 static KB_LOOPS_SPAWNED: AtomicBool = AtomicBool::new(false);
 
-/// The knowledge-base sweeps: extraction, filing, embedding.
+/// The knowledge-base sweeps: extraction, filing, embedding. They run while a source is active.
 pub(crate) fn spawn_kb_loops(app: AppHandle) {
     if KB_LOOPS_SPAWNED.swap(true, Ordering::SeqCst) {
         return;
@@ -67,14 +50,10 @@ pub(crate) fn spawn_kb_loops(app: AppHandle) {
     spawn_embedding_backfill(app);
 }
 
-/// Extraction backfill loop: one layer-1 extraction per tick over
-/// body-ready messages. It skips whenever the model serves a
-/// user-facing ask (`extraction_yield`) so interactive latency always
-/// wins, and skips equally while any process holds the front-door ask
-/// lock — asks in the GUI or the headless CLI jump this queue too.
-/// The ureq agent is built once — complete_with_messages takes
-/// its timeouts from the agent. Telemetry is counts-only, every
-/// TELEMETRY_EVERY outcomes and on every error report.
+/// Extraction backfill loop: one layer-1 extraction per tick over body-ready messages. It skips
+/// whenever the model serves a user-facing ask (`extraction_yield`) so interactive latency
+/// always wins, and equally while any process holds the front-door ask lock. The ureq agent is
+/// built once; telemetry is counts-only.
 fn spawn_extraction_backfill(app: AppHandle) {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
@@ -114,9 +93,8 @@ fn spawn_extraction_backfill(app: AppHandle) {
             let Some(_busy) = BusyClaim::try_claim(&ask_door) else {
                 continue;
             };
-            // Re-check the guards inside the claim: an ask that took
-            // the door between the check above and this claim must not
-            // race the server slot against this tick.
+            // An ask that took the door between the check above and this claim must not race the
+            // server slot against this tick.
             if extraction_paused(
                 server.is_ready(),
                 server.extraction_yield(),
@@ -139,13 +117,10 @@ fn spawn_extraction_backfill(app: AppHandle) {
                 &mut || eprintln!("[anymatter:extraction] {}", telemetry.line()),
                 &mut || jobs::report_error(&app, JobId::ExtractionBackfill),
             );
-            // The typed pass rides the same loop body after the
-            // layer-1 tick, inside the same guard window and busy
-            // claim: both ticks are cheap when idle, and one endpoint
-            // serves both prompts. The entity book must exist for the
-            // typed claim predicate; reproject before the first tick
-            // (and after it only when the sweep found nothing yet —
-            // idempotent, no model cost).
+            // The typed pass rides the same loop body after the layer-1 tick, inside the same
+            // guard window and busy claim; one endpoint serves both prompts. The entity book
+            // must exist for the typed claim predicate: reproject before the first tick, and
+            // after it only when the sweep found nothing yet (idempotent, no model cost).
             if !typed_book_ensured {
                 let _ = store.with_conn(|conn| kb::rebuild_kb(conn, now_unix_ms()));
                 typed_book_ensured = true;
@@ -167,19 +142,21 @@ fn spawn_extraction_backfill(app: AppHandle) {
     });
 }
 
+/// Model not ready, yielding to a user-facing ask, or paused by the cross-process ask door — any
+/// one pauses the tick.
 fn extraction_paused(is_ready: bool, yielding: bool, ask_may_proceed: bool) -> bool {
     !is_ready || yielding || !ask_may_proceed
 }
 
+/// The loop routes both through the same error arm; the distinction exists so the panic path stays pinnable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExtractionTickFailure {
     Store,
     Panicked,
 }
 
-/// One extraction tick inside the loop's panic isolation. SAFETY: a
-/// panic anywhere in one tick must not kill the loop thread — nothing
-/// was committed, so the next tick re-claims the same message.
+/// SAFETY: a panicked tick committed nothing, so the next tick re-claims the same message — the
+/// loop thread must survive.
 fn extraction_tick_isolated<L>(
     store: &Store,
     model: Option<&str>,
@@ -199,8 +176,8 @@ where
     }
 }
 
-/// One typed tick inside the loop's panic isolation — the extraction
-/// tick's SAFETY contract applies unchanged.
+/// The extraction tick's containment contract: a panicked tick committed nothing, so the next
+/// tick re-claims the same message.
 fn typed_facts_tick_isolated<L>(
     store: &Store,
     model: Option<&str>,
@@ -220,8 +197,7 @@ where
     }
 }
 
-/// The typed pass has no jobs slot — its sweep reports through
-/// telemetry lines only.
+/// The typed pass has no jobs slot — its sweep reports through telemetry lines only.
 fn handle_typed_tick(
     result: Result<TypedTickOutcome, ExtractionTickFailure>,
     outcomes: &mut u64,
@@ -240,8 +216,7 @@ fn handle_typed_tick(
     }
 }
 
-/// The AppHandle edges arrive as callbacks so the glue is testable
-/// without a Tauri app.
+/// The AppHandle edges arrive as callbacks so the glue is testable without a Tauri app.
 fn handle_extraction_tick(
     result: Result<TickOutcome, ExtractionTickFailure>,
     telemetry: &ExtractionTelemetry,
@@ -272,9 +247,8 @@ fn telemetry_due(outcomes: u64) -> bool {
     outcomes.is_multiple_of(EXTRACTION_TELEMETRY_EVERY)
 }
 
-/// Extraction-backfill slot feed, run after each tick: counts come
-/// from SQL (the honest cumulative source), and the store guard inside
-/// `extraction_progress` is released before the jobs lock is taken.
+/// Counts come from SQL (the honest cumulative source), and the store guard is released before
+/// the jobs lock is taken.
 fn report_extraction_progress(app: &AppHandle, store: &Store) {
     let Some((phase, processed, total)) = extraction_progress(store) else {
         return;
@@ -282,23 +256,18 @@ fn report_extraction_progress(app: &AppHandle, store: &Store) {
     jobs::update(app, JobId::ExtractionBackfill, phase, processed, total);
 }
 
-/// Filing backfill loop: one conversation per tick through the filing
-/// scheduler, mirroring the extraction loop's shape — same endpoint
-/// guards, same agent timeouts, same ask-yield rule
-/// (`extraction_yield` is checked before the tick AND inside it via
-/// the yield closure, so an ask arriving mid-tick pauses the next
-/// claim). The tick logs its own outcome lines (counts + fixed codes
-/// only); only loop-level failures surface here. No jobs slot yet —
-/// the registry's wire shape is frontend-pinned.
+/// Filing backfill loop: one conversation per tick through the filing scheduler, mirroring the
+/// extraction loop's shape — same endpoint guards, same agent timeouts, same ask-yield rule
+/// (`extraction_yield` checked before the tick AND inside it). The tick logs its own outcome
+/// lines (counts + fixed codes only); only loop-level failures surface here.
 fn spawn_filing_backfill(app: AppHandle) {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(EXTRACTION_READ_TIMEOUT)
         .build();
-    // Endpoint-flap guard, the headless drain's TRANSPORT_STREAK_LIMIT
-    // semantics: the first catch-up must not walk the whole backlog
-    // into terminal failures against a wedged endpoint. The streak is
-    // memory-only — a later spawn (endpoint healthy again) files on.
+    // Endpoint-flap guard, the headless drain's TRANSPORT_STREAK_LIMIT semantics: the first
+    // catch-up must not walk the whole backlog into terminal failures against a wedged endpoint;
+    // the streak is memory-only and a later spawn files on.
     let mut transport_streak = 0u32;
     let ask_door = FrontDoor::from_env();
     thread::spawn(move || loop {
@@ -329,9 +298,7 @@ fn spawn_filing_backfill(app: AppHandle) {
         if !server.is_ready() || server.extraction_yield() || !extraction_may_proceed(&ask_door) {
             continue;
         }
-        // SAFETY: a panic anywhere in one tick must not kill this
-        // thread — the claim committed nothing, so the next tick
-        // re-claims the same conversation.
+        // SAFETY: the claim committed nothing, so the next tick re-claims the same conversation.
         let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut llm = |request: &FilingRequest| call_filing_llm(&agent, &base, &model, request);
             let yield_flag = || server.extraction_yield();
@@ -350,10 +317,9 @@ fn spawn_filing_backfill(app: AppHandle) {
                     | FilingOutcome::TagsOnly { .. }
                     | FilingOutcome::TerminalLength
                     | FilingOutcome::TerminalParse
-                    // A defer-budget stamp is decisive — the stamped
-                    // members left the claimable set — so it resets
-                    // the streak like any decisive outcome instead of
-                    // walking the loop into a false transport halt.
+                    // A defer-budget stamp is decisive — the stamped members left the claimable
+                    // set — so it resets the streak instead of walking the loop into a false
+                    // transport halt.
                     | FilingOutcome::DeferTerminal => 0,
                     FilingOutcome::TransportTerminal | FilingOutcome::Retryable => {
                         transport_streak + 1
@@ -376,24 +342,23 @@ fn filing_backfill_should_halt(streak: u32) -> bool {
     streak >= crate::headless::pipeline::TRANSPORT_STREAK_LIMIT
 }
 
-/// Embedding backfill loop: the e5 model resolves env override →
-/// bundled resource (when it verifies complete) → the app-data cache
-/// (`<app-data>/models/e5-small`). An incomplete cache triggers the
-/// app-managed first-run fetch before the sweep starts; ask-time
-/// resolution never fetches, so the two paths share `model_resolution`
-/// and differ only in what they do with `FetchableCache`. The embedder
-/// is constructed inside the thread so nothing model-shaped crosses a
-/// thread boundary.
+/// The e5 model resolves env override → bundled resource (when it verifies complete) → the app-data cache; an
+/// incomplete cache triggers the app-managed first-run fetch before the sweep starts, and ask-time resolution
+/// never fetches — the two paths share `model_resolution` and differ only in what they do with
+/// `FetchableCache`. The embedder is constructed inside the thread so nothing model-shaped crosses a thread
+/// boundary.
 fn spawn_embedding_backfill(app: AppHandle) {
     let resource_root = app
         .path()
         .resolve("resources", tauri::path::BaseDirectory::Resource)
         .ok();
-    let cache_root = crate::embeddings::app_models_home(&app);
+    let cache_root: Option<PathBuf> = Some(crate::embeddings::models_home(
+        &crate::paths::data_dir(&app),
+    ));
     thread::spawn(move || {
         let mut embedder = match crate::embeddings::model_resolution(
             resource_root.as_deref(),
-            Some(cache_root.as_path()),
+            cache_root.as_deref(),
         ) {
             crate::embeddings::ModelResolution::Ready(dir) => {
                 match crate::embeddings::open_embedder(&dir) {
@@ -414,8 +379,7 @@ fn spawn_embedding_backfill(app: AppHandle) {
                         }
                     },
                     Err(message) => {
-                        // No in-session retry: the retained .part (when
-                        // any) resumes on the next launch.
+                        // No in-session retry: the retained .part (when any) resumes on the next launch.
                         jobs::report_error_with_message(&app, JobId::EmbeddingBackfill, &message);
                         return;
                     }
@@ -427,10 +391,8 @@ fn spawn_embedding_backfill(app: AppHandle) {
                 return;
             }
         };
-        // Memory-only failure budget, the filing loop's transport
-        // streak shape: a persistently failing embedder parks the
-        // sweep instead of hot-looping, and a restart resumes from
-        // the still-claimable rows.
+        // Memory-only failure budget: a persistently failing embedder parks the sweep instead of
+        // hot-looping, and a restart resumes from the still-claimable rows.
         let mut failure_streak = 0u32;
         use crate::store::embedding_sync::EmbeddingTick;
         loop {
@@ -441,9 +403,7 @@ fn spawn_embedding_backfill(app: AppHandle) {
             let Some(store) = app.try_state::<Store>() else {
                 continue;
             };
-            // SAFETY: a panic anywhere in one tick must not kill this
-            // thread — nothing was committed, so the next tick
-            // re-claims the same batch.
+            // SAFETY: nothing was committed, so the next tick re-claims the same batch.
             let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::store::embedding_sync::embedding_backfill_tick(
                     &store,
@@ -472,9 +432,8 @@ fn spawn_embedding_backfill(app: AppHandle) {
                     failure_streak = 0;
                     report_embedding_progress(&app, &store, embedder.model_hash());
                 }
-                // Rotation idles interleave with failed batches while the
-                // same rows stay claimable — resetting here would let the
-                // streak oscillate and never trip the halt.
+                // Rotation idles interleave with failed batches while the same rows stay
+                // claimable — resetting here would let the streak oscillate and never trip.
                 Ok(Ok(EmbeddingTick::Idle)) => {
                     report_embedding_progress(&app, &store, embedder.model_hash());
                 }
@@ -487,19 +446,14 @@ fn spawn_embedding_backfill(app: AppHandle) {
     });
 }
 
-/// Fixed copy for the busy outcome: another window owns the fetch; it
-/// may fail there, so this window only promises to pick the model up
-/// on its next launch. Flows through the jobs error message field —
-/// no frontend change.
+/// Another window owns the fetch; it may fail there, so this window only promises to pick the
+/// model up on its next launch. Flows through the jobs error message field — no frontend change.
 const MODEL_FETCH_BUSY_MESSAGE: &str =
     "another AnyMatter window is downloading the search model — this window will pick it up on its next launch";
 
-/// Pure byte-bar accumulator for the model fetch. Files contribute
-/// segments (a resume offset and an already-verified file count as
-/// done the moment they are observed), `processed` never dips below a
-/// prior emit and never exceeds `expected_total` (a server body that
-/// outgrows its declared length is clamped), and `observe` returns
-/// `Some` only when the integer percent or the file name advanced —
+/// Pure byte-bar accumulator for the model fetch: `processed` never dips below a prior emit and
+/// never exceeds `expected_total` (a server body that outgrows its declared length is clamped),
+/// and `observe` returns `Some` only when the integer percent or the file name advanced —
 /// callers throttle their jobs::update on exactly that.
 struct ByteBar {
     expected_total: u64,
@@ -538,8 +492,7 @@ impl ByteBar {
             .saturating_add(done)
             .max(self.last_emitted)
             .min(self.expected_total);
-        // A zero expected total has no percent scale; only file-name
-        // advances may emit.
+        // A zero expected total has no percent scale; only file-name advances may emit.
         let percent =
             (self.expected_total > 0).then(|| (processed * 100 / self.expected_total).min(100));
         if !(rollover || percent.is_some_and(|p| p > self.last_percent)) {
@@ -553,9 +506,8 @@ impl ByteBar {
     }
 }
 
-/// Outcome→user-copy mapping for the model fetch: which outcomes
-/// become job errors and the exact string the user reads. Tested
-/// directly — the strings are the contract.
+/// Which outcomes become job errors and the exact string the user reads; tested directly — the
+/// strings are the contract.
 fn fetch_failure_message(outcome: &Result<FetchOutcome, FetchError>) -> Option<&'static str> {
     match outcome {
         Ok(FetchOutcome::Busy) => Some(MODEL_FETCH_BUSY_MESSAGE),
@@ -564,10 +516,8 @@ fn fetch_failure_message(outcome: &Result<FetchOutcome, FetchError>) -> Option<&
     }
 }
 
-/// First-run model fetch, reported through the embedding job slot:
-/// phase `fetching_model` with byte counts in processed/total. On
-/// failure the slot flips to Error carrying the plain-language copy;
-/// the diagnostic goes only to stderr.
+/// Phase `fetching_model` with byte counts in processed/total; on failure the slot flips to
+/// Error carrying the plain-language copy — the diagnostic goes only to stderr.
 fn fetch_model(app: &AppHandle, dir: &Path) -> Result<(), String> {
     let expected_total = PINNED_TOTAL_BYTES;
     eprintln!(
@@ -620,10 +570,7 @@ fn embedding_backfill_should_halt(streak: u32) -> bool {
     streak >= crate::store::embedding_sync::EMBEDDING_FAILURE_STREAK_LIMIT
 }
 
-/// Embedding-backfill slot feed, run after each tick: counts come
-/// from SQL (the honest cumulative source), and the store guard
-/// inside `embedding_state_counts` is released before the jobs lock
-/// is taken.
+/// Counts come from SQL, and the store guard is released before the jobs lock is taken.
 fn report_embedding_progress(app: &AppHandle, store: &Store, model_hash: &str) {
     let Some(counts) = crate::store::embedding_sync::embedding_state_counts(store, model_hash)
     else {
@@ -650,8 +597,7 @@ mod tests {
 
     const GOOD_JSON: &str = r#"{"language":"en","sender_class":"person","salutation_name":null,"signature_name":null,"topics":null,"transaction_kind":null}"#;
 
-    /// The endpoint-flap guard trips exactly at the headless drain's
-    /// transport-streak budget.
+    /// The endpoint-flap guard trips exactly at the headless drain's transport-streak budget.
     #[test]
     fn filing_backfill_halts_at_the_drain_streak_limit() {
         assert!(!filing_backfill_should_halt(0));
@@ -663,8 +609,7 @@ mod tests {
         ));
     }
 
-    /// The failure budget trips exactly at the embedding sweep's
-    /// streak limit.
+    /// The failure budget trips exactly at the embedding sweep's streak limit.
     #[test]
     fn embedding_backfill_halts_at_the_failure_streak_limit() {
         let limit = crate::store::embedding_sync::EMBEDDING_FAILURE_STREAK_LIMIT;
@@ -673,17 +618,15 @@ mod tests {
         assert!(embedding_backfill_should_halt(limit));
     }
 
-    /// First callback, resume offsets, and file rollover: the first
-    /// observation of any file emits, a resume offset counts as done,
-    /// and a rollover credits the previous file's final position.
+    /// The first observation of any file emits, a resume offset counts as done, and a rollover
+    /// credits the previous file's final position.
     #[test]
     fn byte_bar_emits_first_callback_resume_offsets_and_rollover() {
         let mut bar = ByteBar::new(2000);
         assert_eq!(bar.observe("model.onnx", 500), Some((500, 2000)));
         assert_eq!(bar.observe("model.onnx", 640), Some((640, 2000)));
         assert_eq!(bar.observe("model.onnx", 1000), Some((1000, 2000)));
-        // New file: the model's full 1000 is credited, then the
-        // tokenizer's position lands on top of it.
+        // New file: the model's full 1000 is credited, then the tokenizer's position lands on top of it.
         assert_eq!(bar.observe("tokenizer.json", 40), Some((1040, 2000)));
         assert_eq!(
             bar.observe("tokenizer.json", 40),
@@ -692,9 +635,8 @@ mod tests {
         );
     }
 
-    /// A per-file restart (from-zero retry) must never emit a lower
-    /// processed than the last emit — the bar holds its high-water
-    /// mark until the re-download climbs past it.
+    /// A per-file restart must never emit a lower processed than the last emit — the bar holds
+    /// its high-water mark.
     #[test]
     fn byte_bar_clamps_the_restart_dip() {
         let mut bar = ByteBar::new(1000);
@@ -723,23 +665,18 @@ mod tests {
         assert_eq!(bar.observe("model.onnx", 120), Some((120, 1000)));
     }
 
-    /// A zero expected total has no percent scale; only file-name
-    /// changes emit, nothing divides by zero, and every byte count is
-    /// an overrun clamped to the cap.
+    /// A zero expected total has no percent scale; only file-name changes emit and every byte count is clamped.
     #[test]
     fn byte_bar_with_zero_expected_total_emits_only_name_changes() {
         let mut bar = ByteBar::new(0);
         assert_eq!(bar.observe("model.onnx", 0), Some((0, 0)));
         assert_eq!(bar.observe("model.onnx", 5000), None);
-        // The rollover still emits on the name change, pinned at the
-        // cap a zero total imposes.
+        // The rollover still emits on the name change, pinned at the cap a zero total imposes.
         assert_eq!(bar.observe("tokenizer.json", 0), Some((0, 0)));
     }
 
-    /// A server body larger than its declared length drives done past
-    /// the pin; the emitted (processed, total) must never exceed
-    /// (expected_total, expected_total), including after rollover
-    /// credits the oversized file.
+    /// The emitted (processed, total) must never exceed (expected_total, expected_total),
+    /// including after rollover credits the oversized file.
     #[test]
     fn byte_bar_clamps_total_overruns_to_the_expected_total() {
         let mut bar = ByteBar::new(1000);
@@ -793,8 +730,7 @@ mod tests {
             .unwrap()
     }
 
-    /// The loop's panic containment: a panicking tick fails the tick,
-    /// not the loop, and because nothing was committed the next tick
+    /// A panicking tick fails the tick, not the loop; nothing was committed, so the next tick
     /// re-claims the same message.
     #[test]
     fn panicking_tick_is_contained_and_the_next_tick_reclaims_the_same_message() {
@@ -849,9 +785,8 @@ mod tests {
         assert_eq!(failed, Err(ExtractionTickFailure::Store));
     }
 
-    /// Idle ticks feed progress without touching the cadence counter;
-    /// non-idle outcomes advance it and fire the telemetry line
-    /// exactly on cadence; any failure fires the error report.
+    /// Idle ticks feed progress without touching the cadence counter; non-idle outcomes advance
+    /// it and fire the telemetry line exactly on cadence.
     #[test]
     fn tick_results_route_to_progress_cadence_and_error_report() {
         use std::cell::Cell;
@@ -942,9 +877,8 @@ mod tests {
         assert!(telemetry_due(2 * EXTRACTION_TELEMETRY_EVERY));
     }
 
-    /// The typed tick rides the same cadence: non-idle outcomes
-    /// advance the counter, the telemetry line fires on the 25th, and
-    /// a failure fires the error report.
+    /// Non-idle outcomes advance the counter, the telemetry line fires on the 25th, and a
+    /// failure fires the error report.
     #[test]
     fn typed_tick_results_route_to_cadence_and_error_report() {
         use std::cell::Cell;

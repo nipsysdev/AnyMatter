@@ -1,77 +1,13 @@
-//! The filing tick: claim ONE conversation per invocation through the
-//! cold-start scheduler, run the single assign-or-create LLM call
-//! OUTSIDE the store lock, then land the ledger writes, the
-//! observations, and the bookkeeping in one transaction — the
-//! `extraction_tick` claim / process / write shape at a
-//! one-conversation cadence.
-//!
-//! CLAIM (one transaction, no LLM): load or initialize
-//! `filing_anchor_ms` (once, at the first tick that sees mail = max
-//! COALESCE(date_sent, date_received); never recomputed), scan the
-//! claimable set (every conversation — mirrored, import-band, and
-//! unthreaded singletons alike — with ≥1 unfiled body-ready message),
-//! sniff each claimable member's class through `automated::load`
-//! (any human member makes the conversation human), hand the cards to
-//! `ordering::next_conversation`, and persist the mutated
-//! `SchedulerState` in the same transaction.
-//!
-//! PERSISTENCE CHOICES: the scheduler's pick counter lives under
-//! `filing_cursor` (the pattern position IS the cursor); the wait
-//! counters — decision history a snapshot cannot re-derive — live
-//! under `filing_wait_<conversation_id>` rows pruned to the claimable
-//! set on every decision. All of it sits in `sync_state`, which a
-//! mail rebuild wipes: after a wipe the anchor re-inits once and
-//! aging restarts from zero, deterministically. The transport breaker
-//! mirrors extraction exactly: `filing_retry_streak_conv` /
-//! `filing_retry_streak_count`, 3 consecutive retryables on one
-//! conversation stamp `terminal_failed` with fail_reason `transport`
-//! for its claimable messages, and any decisive outcome resets the
-//! streak. Defers budget by cause: a send-back while a settleable
-//! member's extraction row is still undecided (its body ready, or
-//! still pending while the first sync's insert batches drain) is
-//! first-sync backlog — it never creates a window and refreshes an
-//! existing one to now, while every other undecided send-back
-//! (a gate wedge extraction can never settle, a vanished row, an
-//! internal error) touches `filing_defer_since:{id}` — a window older
-//! than
-//! [`FILING_DEFER_BUDGET`] stamps `defer` terminal failures for the
-//! claimable members (reported as `DeferTerminal`), and any decisive
-//! outcome clears the key. A member whose body can never settle keeps
-//! its conversation un-filable, so live mail arriving in that thread
-//! ages toward the defer stamp from the last activity. Keys of conversations no longer in the
-//! claimable set are pruned with the scheduler state, so a reused
-//! conversation id never inherits a stale window as an instant stamp.
-//!
-//! SINGLETON KEY LAW: an unthreaded message (conversation_id NULL or
-//! ≤ 0 — the mirror's shape; imports always carry band ids) is its
-//! own conversation keyed `-ABS(message_id)`, negative so it can
-//! never collide with real or import-band conversation ids; the kb
-//! ledger stores that same key, so replay reproduces the membership.
-//!
-//! LEDGER: matters move only through the kb writer APIs
-//! (`create_matter_tx` / `file_matter_tx`, `KbSource::Model`) — the
-//! kb layer's suppression law (a user unfile beats a later model
-//! file) is the enforcement point and is relied upon as-is. The
-//! conversation still records a pipeline decision (message_filings
-//! filed) when the kb layer suppresses the membership: the user's
-//! word wins the ledger, the pipeline never re-asks. Observations go
-//! through the write-verified `kb::facts` seam as
-//! kind `entity_mention`, predicate = the observation kind
-//! (name/org/address), subject = the starter's sender address
-//! resolved through the alias book — a span or subject that fails
-//! re-verification is dropped and counted, never fatal, and the
-//! model's single-message mentions deliberately do NOT feed the
-//! contact-name survivorship tiers.
-//!
-//! PRIVACY: this module's outcomes, logs, and errors are fixed codes
-//! and counts only; the one storage-error log line adds the
-//! conversation id and the storage error string — schema-level text,
-//! never message-derived content. That error line's message-freedom
-//! depends on `search()` in src/store/search.rs discarding the
-//! first, content-bearing MATCH error and surfacing only the
-//! safe-query failure. Sender, subject,
-//! and matter names surface only in the pipeline status payload a
-//! local driver pulls.
+//! Filing tick: claim ONE conversation via the scheduler, run the LLM outside the store lock, land ledger +
+//! observations + bookkeeping in one transaction; the anchor initializes once and never moves. Scheduler state
+//! and wait counters live in sync_state — a mail rebuild wipes them and aging restarts deterministically.
+//! Transport breaker mirrors extraction; defer budget: first-sync backlog never creates a window, any other
+//! undecided send-back ages past FILING_DEFER_BUDGET to defer terminals (keys pruned with the claimable set).
+//! Singleton key law: unthreaded messages key as -ABS(message_id), uncollidable — the kb ledger stores that
+//! same key, so replay reproduces the membership. Ledger: matters move only through kb writer APIs; a user
+//! unfile beats a later model file and the pipeline never re-asks; the model's single-message mentions
+//! deliberately do not feed the contact-name survivorship tiers. PRIVACY: codes and counts; the one
+//! storage-error log line is message-free only because search() discards the content-bearing MATCH error.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
@@ -97,36 +33,22 @@ const WAIT_KEY_PREFIX: &str = "filing_wait_";
 const RETRY_STREAK_CONV_KEY: &str = "filing_retry_streak_conv";
 const RETRY_STREAK_COUNT_KEY: &str = "filing_retry_streak_count";
 const DEFER_SINCE_KEY_PREFIX: &str = "filing_defer_since:";
-/// Consecutive retryable LLM attempts on one conversation before the
-/// tick gives up on it: the streak lands a `transport` terminal
-/// failure for the conversation's claimable messages so a permanently
-/// failing call cannot starve the rest of the mirror.
+/// Consecutive retryable attempts on one conversation before the streak lands a `transport`
+/// terminal for its claimable messages.
 const FILING_MAX_RETRYABLE: i64 = 3;
-/// Wall-clock budget per conversation for ticks that defer without
-/// deciding: once the conversation's defer window ages past this, its
-/// claimable members stamp `terminal_failed`/`defer` and the drain
-/// moves on. Backlog defers — a settleable member's extraction row
-/// still undecided — never create the window and refresh an existing
-/// one to now, so the budget ages from the last sign of progress.
-/// Ask-pause time
-/// counts toward
-/// the budget by design — the window is real time, not
-/// pause-adjusted.
+/// Wall-clock budget per conversation for ticks that defer without deciding: past it, the conversation's
+/// claimable members stamp `defer` and the drain moves on; backlog defers never create the window and refresh
+/// an existing one to now, so the budget ages from the last sign of progress. Ask-pause time counts toward the
+/// budget by design — the window is real time, not pause-adjusted.
 pub(crate) const FILING_DEFER_BUDGET: Duration = Duration::from_secs(5 * 60);
 const MS_PER_DAY: i64 = 86_400_000;
-/// The summary's To line carries at most this many addresses (the
-/// prompt document enforces the same cap again).
+/// The summary's To line carries at most this many addresses (the prompt document enforces the same cap again).
 const MAX_SUMMARY_TO: usize = 5;
 
-/// What one tick did. `Retryable` wrote no decision — the
-/// conversation stayed claimable, so the next tick re-claims it and
-/// the streak counter climbs; at [`FILING_MAX_RETRYABLE`] consecutive
-/// retryables the streak lands a `transport` terminal failure instead
-/// (`TransportTerminal`), freeing the scheduler for the rest of the
-/// mirror. A defer-budget stamp is decisive the same way and reports
-/// `DeferTerminal` — decisive but transport-streak-neutral: consumers
-/// reset their streak on it like any decisive outcome and never
-/// increment toward a transport abort.
+/// What one tick did. `Retryable` wrote no decision — the conversation stayed claimable and the
+/// streak climbs; at FILING_MAX_RETRYABLE it lands a `transport` terminal instead.
+/// A defer-budget stamp is decisive but transport-streak-neutral: consumers reset their streak
+/// on it and never increment toward a transport abort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FilingOutcome {
     Filed {
@@ -134,40 +56,33 @@ pub(crate) enum FilingOutcome {
         matter_id: i64,
         created: bool,
     },
-    /// The gate declined a matter: machine mail with no stated tie to
-    /// any candidate, or a human subject-less gesture. No matter was
-    /// created or joined; the decision is final for this filing
-    /// version (the rows land in state `tags_only`).
+    /// The gate declined a matter: no matter created or joined; the decision is final for this
+    /// filing version (rows land in state `tags_only`).
     TagsOnly {
         conversation_id: i64,
     },
     TerminalLength,
     TerminalParse,
     TransportTerminal,
-    /// A defer-budget stamp: the conversation's claimable members
-    /// landed `defer` terminal failures, so the outcome is decisive
-    /// for every consumer — but unlike [`FilingOutcome::TransportTerminal`]
-    /// it never counts toward a transport-streak abort.
+    /// A defer-budget stamp: decisive for every consumer, but unlike TransportTerminal it never
+    /// counts toward a transport-streak abort.
     DeferTerminal,
     Retryable,
     Idle {
-        /// The conversation this tick deferred, when the idle is a
-        /// deferral; every other idle source carries none. The
-        /// drain's stall heartbeat names it.
+        /// The conversation this tick deferred, when the idle is a deferral; the drain's stall
+        /// heartbeat names it.
         deferred: Option<i64>,
     },
 }
 
-/// The conversation the claim picked: its scheduler key plus the
-/// claimable member message ids (deduplicated — bookkeeping is keyed
-/// on message_id).
+/// The conversation the claim picked: scheduler key plus the claimable member message ids
+/// (deduplicated — bookkeeping keys on message_id).
 struct ClaimedConversation {
     conversation_id: i64,
     message_ids: Vec<i64>,
 }
 
-/// Everything the LLM stage and the write stage need, fetched in one
-/// lock hold with no model in flight.
+/// Everything the LLM stage and the write stage need, fetched in one lock hold with no model in flight.
 struct PromptInputs {
     summary: ConversationSummary,
     candidates: Vec<CandidateMatter>,
@@ -184,12 +99,10 @@ struct StarterRow {
     date_ms: i64,
 }
 
-/// One filing step. The LLM is injected and receives the assembled
-/// request; `model_id` (the sidecar's loaded model) is stamped on the
-/// observation facts. `yield_flag` mirrors `MlxServer::extraction_yield`:
-/// background filing never competes with a user-facing ask. `Idle`
-/// covers a closed store, a paused tick, a drained mirror, an empty
-/// claim, and a deferral still inside its budget.
+/// One filing step; `model_id` is stamped on the observation facts. `yield_flag` mirrors
+/// `MlxServer::extraction_yield`: background filing never competes with a user-facing ask.
+/// `Idle` covers a closed store, a paused tick, a drained store, an empty claim, and a deferral
+/// still inside its budget.
 pub(crate) fn filing_tick(
     store: &Store,
     model_id: Option<&str>,
@@ -207,9 +120,8 @@ pub(crate) fn filing_tick(
     )
 }
 
-/// [`filing_tick`] with the defer budget injected — the seam drains
-/// and tests use to run the budget at test speed; the public path
-/// passes [`FILING_DEFER_BUDGET`].
+/// `filing_tick` with the defer budget injected — the seam drains and tests use to run the
+/// budget at test speed.
 pub(crate) fn filing_tick_with_budget(
     store: &Store,
     model_id: Option<&str>,
@@ -235,8 +147,7 @@ pub(crate) fn filing_tick_with_budget(
         Some(Ok(PromptOutcome::Defer(cause))) => {
             return handle_defer(store, &claimed, cause, defer_budget, now_unix_ms);
         }
-        // A closed store never anchors: the same treatment as the
-        // ensure_open and claim paths above.
+        // A closed store never anchors: the same treatment as the ensure_open and claim paths above.
         None => return Ok(FilingOutcome::Idle { deferred: None }),
         // An internal error must never read as a clean empty claim:
         // defer exactly as before, but leave the one-line trace.
@@ -260,16 +171,14 @@ pub(crate) fn filing_tick_with_budget(
             handle_retryable(store, &claimed, now_unix_ms)
         }
         FilingResult::Fatal(LlmCallError::Terminal) => {
-            // finish_reason=length, detected by the network adapter;
-            // the truncated text never crosses the closure shape, so
-            // only the fixed code is recorded.
+            // finish_reason=length, detected by the network adapter; the truncated text never
+            // crosses the closure shape.
             write_terminal(store, &claimed, "length", now_unix_ms)?;
             Ok(FilingOutcome::TerminalLength)
         }
         FilingResult::ParseTerminal { .. } => {
-            // message_filings has no raw-output column by design (the
-            // parse ladder already consumed its retry): the fixed
-            // fail_reason is the whole audit row.
+            // message_filings has no raw-output column by design (the parse ladder already
+            // consumed its retry): the fixed fail_reason is the whole audit row.
             write_terminal(store, &claimed, "parse", now_unix_ms)?;
             Ok(FilingOutcome::TerminalParse)
         }
@@ -285,16 +194,13 @@ pub(crate) fn filing_tick_with_budget(
     }
 }
 
-/// The readiness predicate every filing query shares: the bodies the
-/// claim scan and the pending count can take. Ready-only on purpose —
-/// only the backlog classifier widens, to [`BODY_SETTLEABLE_SQL`].
+/// The readiness predicate every filing query shares: ready-only on purpose — only the backlog
+/// classifier widens, to [`BODY_SETTLEABLE_SQL`].
 const BODY_READY_SQL: &str = "m.deleted = 0 AND m.body_state = 'ready'";
 
-/// The backlog classifier's settleability predicate: the body states
-/// body sync still owns — 'ready' once synced, 'pending' until sync
-/// settles the row — so an undecided extraction row on either state
-/// may settle any tick. Only 'unavailable', 'skipped_deleted', and
-/// unknown values are non-settleable and age to the defer stamp.
+/// The backlog classifier's settleability predicate: the body states body sync still owns
+/// ('ready', 'pending'), so an undecided extraction row on either may settle any tick;
+/// 'unavailable', 'skipped_deleted', and unknown age to the defer stamp.
 const BODY_SETTLEABLE_SQL: &str = "m.deleted = 0 AND m.body_state IN ('ready', 'pending')";
 
 /// The claim transaction: anchor init, claimable-set scan, scheduler
@@ -346,12 +252,9 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
 
     let mut cards: Vec<ConversationCard> = Vec::with_capacity(scan.len());
     for (conversation_id, (newest_date_ms, message_ids)) in &scan {
-        // Any human member makes the conversation human; an automated
-        // verdict cannot short-circuit the scan, a human one can.
-        // Scheduling lanes use this sniff-only flag for pickup order;
-        // the gate's menu uses the broader fact-augmented signal —
-        // lanes stay sniff-only so ordering never shifts when
-        // extraction facts land.
+        // Any human member makes the conversation human; an automated verdict cannot
+        // short-circuit the scan, a human one can. Lanes stay sniff-only so ordering never
+        // shifts when extraction facts land; the gate uses the broader fact-augmented signal.
         let mut human = false;
         for message_id in message_ids {
             let sniff = load_sniff(&tx, *message_id);
@@ -384,10 +287,9 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
     }))
 }
 
-/// The one predicate: a message is claimable when its body is ready
-/// and no filing row has decided it (filed, tags_only, or
-/// terminal_failed) at the current version. Older decisions and
-/// absent rows claim; `pending` rows are undecided and claim too.
+/// The one predicate: body-ready and no filing row decided it (filed, tags_only, or
+/// terminal_failed) at the current version; older decisions and absent rows claim, `pending`
+/// rows are undecided and claim.
 fn unfiled_sql() -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM message_filings mf
@@ -444,9 +346,8 @@ fn persist_scheduler_state(
     prune_defer_since_keys(conn, claimable)
 }
 
-/// Vanished conversations must not leave defer anchors behind: a
-/// later conversation reusing the id would inherit the stale window
-/// as an instant stamp.
+/// Vanished conversations must not leave defer anchors behind: a later conversation reusing the
+/// id would inherit the stale window.
 fn prune_defer_since_keys(conn: &Connection, claimable: &BTreeSet<i64>) -> Result<(), SyncError> {
     let mut stale = Vec::new();
     {
@@ -469,19 +370,15 @@ fn prune_defer_since_keys(conn: &Connection, claimable: &BTreeSet<i64>) -> Resul
     Ok(())
 }
 
-/// Why one tick sends its claimed conversation back undecided. The
-/// flavors budget differently: extraction backlog never creates the
-/// defer window and refreshes an existing one, while a gate decline,
-/// an internal error, and a vanished row age to the defer stamp.
+/// Why one tick sends its claimed conversation back undecided: extraction backlog never creates
+/// the defer window and refreshes an existing one, while a gate decline, an internal error, and
+/// a vanished row age to the defer stamp.
 enum DeferCause {
-    /// A settleable member with no sender-class fact whose extraction
-    /// row is still pending or absent — body sync / extraction may
-    /// still claim and decide it, so the defer is never budgeted.
+    /// A settleable member with no sender-class fact whose extraction row is pending or absent —
+    /// the defer is never budgeted.
     Backlog,
-    /// The gate declines because some member has no sender-class
-    /// fact, an undecided extraction row, and a body that cannot
-    /// settle ('unavailable', 'skipped_deleted', or unknown) — the
-    /// row can never settle, so the defer budget bounds the wedge.
+    /// The gate declines because a member's body can never settle — the row can never settle, so
+    /// the defer budget bounds the wedge.
     Undecidable,
     /// The conversation snapshot or its starter row vanished.
     Vanished,
@@ -489,20 +386,16 @@ enum DeferCause {
     Internal,
 }
 
-/// What one prompt-inputs load produced: ready inputs, or a deferral
-/// with its cause.
+/// What one prompt-inputs load produced: ready inputs, or a deferral with its cause.
 enum PromptOutcome {
     Ready(Box<PromptInputs>),
     Defer(DeferCause),
 }
 
-/// Build the LLM inputs for the claimed conversation. `Defer` covers
-/// the undecided send-backs: a snapshot or starter row that vanished,
-/// backlog — a settleable member whose extraction row is still
-/// pending or absent — or the gate declining a member whose body can
-/// never settle. A storage `Err` is internal-error
-/// territory — the caller logs it once and defers the same way, so
-/// an internal error never reads as a clean empty claim.
+/// Build the LLM inputs for the claimed conversation. `Defer` covers the undecided send-backs: a vanished
+/// snapshot or starter row, backlog (a settleable member whose extraction row is still pending or absent), or
+/// the gate declining a member whose body can never settle. A storage `Err` is internal-error territory — the
+/// caller logs it once and defers the same way, so an internal error never reads as a clean empty claim.
 fn build_prompt_inputs(
     conn: &Connection,
     claimed: &ClaimedConversation,
@@ -528,13 +421,10 @@ fn build_prompt_inputs(
         (1, starter.date_ms, starter.date_ms)
     };
     let matter_candidates = candidates::candidates(conn, &snapshot)?;
-    // The defer split: a member with no sender-class fact whose
-    // extraction row is pending or absent and whose body is settleable
-    // ('ready', or 'pending' while the first sync drains) is backlog —
-    // body sync / extraction may settle it any tick, and a real first
-    // sync must not age to terminal stamps. A row-less member with a
-    // non-settleable body falls through to the gate: extraction can
-    // never decide it, so the decline ages to the budgeted stamp.
+    // The defer split: a member with no sender-class fact whose extraction row is pending or absent and whose
+    // body is settleable is backlog — a real first sync must not age to terminal stamps. A row-less member with
+    // a non-settleable body falls through to the gate: extraction can never decide it, so the decline ages to
+    // the budgeted stamp.
     if conversation_has_pending_extraction(conn, &snapshot.message_ids) {
         return Ok(PromptOutcome::Defer(DeferCause::Backlog));
     }
@@ -570,12 +460,9 @@ fn build_prompt_inputs(
     })))
 }
 
-/// True when some member still owes extraction a decision it can
-/// make: no sender-class fact, a pending or absent extraction row,
-/// and a settleable body ([`BODY_SETTLEABLE_SQL`]). A member whose
-/// body cannot settle is never extraction-claimable — its
-/// undecided row is the [`DeferCause::Undecidable`] wedge, not
-/// backlog.
+/// True when some member still owes extraction a decision it can make: no sender-class fact, a
+/// pending or absent extraction row, and a settleable body. A member whose body cannot settle is
+/// never extraction-claimable — its undecided row is the Undecidable wedge, not backlog.
 fn conversation_has_pending_extraction(conn: &Connection, message_ids: &[i64]) -> bool {
     message_ids.iter().any(|message_id| {
         sender_class_fact(conn, *message_id).is_none()
@@ -584,10 +471,8 @@ fn conversation_has_pending_extraction(conn: &Connection, message_ids: &[i64]) -
     })
 }
 
-/// The settleability predicate over one member: whether body sync /
-/// extraction still own the body. Widens [`BODY_READY_SQL`] to
-/// 'pending' here only — the claim scan and [`filing_counts`] stay
-/// ready-only.
+/// The settleability predicate over one member: widens [`BODY_READY_SQL`] to 'pending' here only
+/// — the claim scan and [`filing_counts`] stay ready-only.
 fn member_settleable(conn: &Connection, message_id: i64) -> bool {
     let sql = format!(
         "SELECT EXISTS(SELECT 1 FROM messages m
@@ -597,10 +482,8 @@ fn member_settleable(conn: &Connection, message_id: i64) -> bool {
         .unwrap_or(false)
 }
 
-/// The exact stderr line for one storage error on the prompt-input
-/// path: fixed code, the conversation's internal id, and the storage
-/// error string — never message-derived text. Pure so tests can
-/// assert the text without capturing stderr.
+/// The exact stderr line for one storage error on the prompt-input path: fixed code, the
+/// conversation's internal id, and the storage error string — never message-derived text.
 fn prompt_input_error_line(conversation_id: i64, error: &SyncError) -> String {
     format!(
         "[anymatter:filing] prompt inputs unavailable (code=filing-prompt-inputs conversation={conversation_id} error={error})"
@@ -667,9 +550,8 @@ fn load_starter(conn: &Connection, message_id: i64) -> rusqlite::Result<Option<S
 }
 
 impl StarterRow {
-    /// To-addresses from to_names (envelope order), falling back to
-    /// the recipients tokens — extraction's claimed-recipient rule at
-    /// list width.
+    /// To-addresses from to_names (envelope order), falling back to the recipients tokens —
+    /// extraction's claimed-recipient rule at list width.
     fn with_to(mut self, to_names: Option<String>, recipients: Option<String>) -> Self {
         let names = to_names
             .and_then(|names| {
@@ -699,18 +581,11 @@ fn thread_stats(conn: &Connection, conversation_id: i64) -> rusqlite::Result<(i6
     )
 }
 
-/// The external half of the filing gate. A member's sender-class
-/// fact, when present, decides it outright: a machine class
-/// (business/system/newsletter) makes it a machine member, and a
-/// person verdict overrides even an automated sniff — list-routed
-/// human replies carry List-Id headers, and a named human writing
-/// from a company address is still human mail. The caller splits the
-/// defer cause before asking: backlog (a settleable member with no
-/// fact whose extraction is still undecided) never reaches the gate,
-/// so a `None` decline means the undecided member's body cannot
-/// settle — extraction can never claim it, and the defer budget
-/// bounds the wedge. Extraction decided with no fact resolves to the
-/// sniff verdict — the fact is not coming.
+/// The external half of the filing gate: a member's sender-class fact decides it outright — a machine class
+/// makes it a machine member, and a person verdict overrides even an automated sniff (list-routed human replies
+/// carry List-Id headers). A `None` decline means the undecided member's body cannot settle — extraction can
+/// never claim it, and the defer budget bounds the wedge; extraction decided with no fact resolves to the sniff
+/// verdict — the fact is not coming.
 fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<bool> {
     if message_ids.is_empty() {
         return Some(false);
@@ -733,9 +608,8 @@ fn conversation_is_machine(conn: &Connection, message_ids: &[i64]) -> Option<boo
     Some(true)
 }
 
-/// Extraction reaches a terminal state for every message eventually;
-/// 'pending' or an absent row means the sender-class fact may still
-/// land, so the gate verdict is not yet knowable.
+/// Extraction reaches a terminal state for every message eventually; 'pending' or an absent row
+/// means the sender-class fact may still land.
 fn extraction_decided(conn: &Connection, message_id: i64) -> bool {
     conn.query_row(
         "SELECT state FROM message_extractions WHERE message_id = ?1",
@@ -750,9 +624,7 @@ fn extraction_decided(conn: &Connection, message_id: i64) -> bool {
 
 const MACHINE_SENDER_CLASSES: [&str; 3] = ["business", "system", "newsletter"];
 
-/// The newest live sender-class fact for one message, if any:
-/// message-scoped facts carry the message id as their subject string,
-/// and superseded rows are history, never the verdict.
+/// The newest live sender-class fact for one message: superseded rows are history, never the verdict.
 fn sender_class_fact(conn: &Connection, message_id: i64) -> Option<String> {
     conn.query_row(
         "SELECT value FROM facts
@@ -770,14 +642,10 @@ fn sender_class_fact(conn: &Connection, message_id: i64) -> Option<String> {
     .flatten()
 }
 
-/// Land one decision: create the matter when the model chose create
-/// (KbSource::Model, the LLM title), file the conversation ONCE,
-/// write the surviving observations through the verified seam (failures drop
-/// and count), stamp every claimable member filed, reset the streak.
-/// A TagsOnly decision creates and joins nothing: observations still
-/// land (a declined thank-you can still name a person), and the
-/// members stamp state `tags_only` — decided, never re-claimed at
-/// this filing version.
+/// Land one decision: create the matter when the model chose create, file the conversation ONCE, write the
+/// surviving observations through the verified seam (failures drop and count), stamp every claimable member
+/// filed, reset the streak. A TagsOnly decision creates and joins nothing: observations still land, and the
+/// members stamp state `tags_only` — decided, never re-claimed at this filing version.
 fn write_filed(
     store: &Store,
     model_id: Option<&str>,
@@ -852,9 +720,8 @@ fn write_filed(
                 *message_id,
                 if tags_only { "tags_only" } else { "filed" },
                 matter_id,
-                // A fixed code distinguishing a gate suppression from
-                // a model decline — the only non-null fail_reason a
-                // decided tags_only row ever carries.
+                // A fixed code distinguishing a gate suppression from a model decline — the only
+                // non-null fail_reason a decided tags_only row ever carries.
                 if via_override {
                     Some("gate_create_override")
                 } else {
@@ -930,12 +797,9 @@ fn write_terminal(
     Ok(())
 }
 
-/// The transport circuit breaker, extraction's shape keyed on the
-/// conversation: a retryable outcome writes no decision; the streak
-/// climbs in sync_state, and once it reaches
-/// [`FILING_MAX_RETRYABLE`] the same transaction stamps `transport`
-/// terminal failures for the conversation's claimable messages. Any
-/// decisive outcome resets the streak.
+/// The transport circuit breaker keyed on the conversation: a retryable writes no decision and
+/// the streak climbs in sync_state; at FILING_MAX_RETRYABLE the same transaction stamps
+/// `transport` terminals for the claimable messages. Any decisive outcome resets the streak.
 fn handle_retryable(
     store: &Store,
     claimed: &ClaimedConversation,
@@ -1033,10 +897,8 @@ fn clear_defer_since(conn: &Connection, conversation_id: i64) -> Result<(), Sync
     Ok(())
 }
 
-/// A backlog defer's only window touch: refresh an existing window to
-/// now when present — progress on the conversation is evidence of
-/// life, and the budget ages from the last activity — and never
-/// create one (the UPDATE no-ops on a missing row).
+/// A backlog defer's only window touch: refresh an existing window to now, never create one (the
+/// UPDATE no-ops on a missing row).
 fn refresh_defer_since(
     conn: &Connection,
     conversation_id: i64,
@@ -1049,28 +911,17 @@ fn refresh_defer_since(
     Ok(())
 }
 
-/// The exact stderr line for a defer-budget stamp: fixed code, the
-/// conversation's internal id, and the stamped message count — never
-/// message-derived text. Pure so tests can assert the text without
-/// capturing stderr.
+/// The exact stderr line for a defer-budget stamp: fixed code, internal conversation id, stamped
+/// message count — never message-derived text.
 fn defer_stamp_line(conversation_id: i64, messages: usize) -> String {
     format!("[anymatter:filing] conversation terminal (reason=defer conversation={conversation_id} messages={messages})")
 }
 
-/// The wall-clock defer budget, by cause: a backlog defer never
-/// creates the window and refreshes an existing one to now — body /
-/// extraction progress on the conversation is evidence of life, so
-/// the budget ages from the last activity — and a real first sync
-/// must not stamp nearly every conversation terminal. Any other
-/// flavor touches `filing_defer_since:{id}` — absent writes the
-/// window start, present compares age against the injected budget. An
-/// aged window stamps `defer` terminal failures for the claimable
-/// members, clears the key, and reports
-/// [`FilingOutcome::DeferTerminal`]; a window still inside the budget
-/// defers untouched (the anchor stays at the first defer). A store
-/// that closed before the stamp transaction could run reports a
-/// plain idle with no deferred conversation — nothing landed, and
-/// there is no heartbeat id to phantom during shutdown.
+/// The wall-clock defer budget, by cause: a backlog defer never creates the window and refreshes an existing
+/// one to now (progress is evidence of life); any other flavor touches `filing_defer_since:{id}` — absent
+/// writes the window start, present compares age against the injected budget. An aged window stamps `defer`
+/// terminals for the claimable members, clears the key, and reports `DeferTerminal`; a window inside the budget
+/// defers untouched; a store closed before the stamp transaction reports a plain idle — nothing landed.
 fn handle_defer(
     store: &Store,
     claimed: &ClaimedConversation,
@@ -1143,9 +994,8 @@ fn render_date(ms: i64) -> Option<String> {
     Some(format!("{year:04}-{month:02}-{day:02}"))
 }
 
-/// Days from 1970-01-01 to the given civil date (proleptic
-/// Gregorian) — Howard Hinnant's algorithm; production code needs
-/// only the inverse direction, so it lives in the test module.
+/// Days from 1970-01-01 to a civil date (proleptic Gregorian) — Howard Hinnant's algorithm;
+/// test-only, production needs only the inverse.
 #[cfg(test)]
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
@@ -1190,12 +1040,9 @@ fn state_get(conn: &Connection, key: &str) -> Result<i64, SyncError> {
     Ok(state_get_opt(conn, key)?.unwrap_or(0))
 }
 
-/// Surfacing counts for drains and future progress slots: decided rows
-/// straight from `message_filings` (GROUP BY state, the claim
-/// predicate's current-version window), pending = the
-/// live claimable set (body-ready messages no current-version filing
-/// decision covers). Cheap SQL over existing state — nothing new is
-/// accumulated.
+/// Surfacing counts for drains and progress slots: decided rows straight from `message_filings`
+/// (the claim predicate's current-version window), pending = the live claimable set. Cheap SQL
+/// over existing state.
 pub(crate) struct FilingCounts {
     pub(crate) filed: u64,
     pub(crate) tags_only: u64,
@@ -1385,10 +1232,8 @@ mod tests {
             .unwrap()
     }
 
-    /// A sniff-automated conversation declines through the machine
-    /// menu: no matter is created or joined, the rows land in
-    /// tags_only, the decision is final at this filing version, and
-    /// the counts surface the bucket.
+    /// A sniff-automated conversation declines through the machine menu: tags_only, final at
+    /// this filing version.
     #[test]
     fn machine_none_decides_tags_only_and_never_reclaims() {
         let (store, dir) = crafted("tick-tags-only");
@@ -1433,9 +1278,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The external gate: a machine conversation that answers create
-    /// anyway lands as tags_only, not as a minted matter and not as a
-    /// parse failure.
+    /// A machine conversation that answers create anyway lands as tags_only, not a minted matter.
     #[test]
     fn machine_create_answer_is_overridden_to_tags_only() {
         let (store, dir) = crafted("tick-tags-only-override");
@@ -1467,9 +1310,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A business sender-class fact alone selects the machine menu —
-    /// the shape sniff misses: a receipt from a human-looking address
-    /// that extraction already classified.
+    /// A business sender-class fact alone selects the machine menu — the shape sniff misses.
     #[test]
     fn sender_class_fact_alone_selects_the_machine_menu() {
         let (store, dir) = crafted("tick-tags-only-fact");
@@ -1499,10 +1340,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Any human member keeps the full menu: the conversation files
-    /// into a created matter even when one member sniffed automated.
-    /// The human member's extraction is decided — an undecided one
-    /// would defer instead.
+    /// Any human member keeps the full menu, even when another member sniffed automated.
     #[test]
     fn human_member_keeps_the_full_menu() {
         let (store, dir) = crafted("tick-human-mixed");
@@ -1552,9 +1390,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A person verdict overrides an automated sniff: list-routed
-    /// human replies carry List-Id headers, and the fact is the
-    /// classification layer's word, not a hint.
+    /// A person verdict overrides an automated sniff — the fact is the classification layer's word, not a hint.
     #[test]
     fn person_fact_vetoes_sniff_automated() {
         let (store, dir) = crafted("tick-person-veto");
@@ -1588,14 +1424,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A member with no fact and undecided extraction defers the
-    /// conversation in BOTH sniff directions as first-sync backlog:
-    /// the fact may be moments away, and either mis-read is sticky.
-    /// Nothing is decided, no rows land, the budget window is never
-    /// anchored, and the next tick picks it up once extraction
-    /// settles (decided extraction with no fact falls back to the
-    /// sniff — human for a clean sniff, machine for an automated
-    /// one).
+    /// A member with no fact and undecided extraction defers the conversation in BOTH sniff
+    /// directions as first-sync backlog: the fact may be moments away, and either mis-read is
+    /// sticky. Decided extraction with no fact falls back to the sniff.
     #[test]
     fn undecided_extraction_defers_the_conversation() {
         let (store, dir) = crafted("tick-defer");
@@ -1645,9 +1476,7 @@ mod tests {
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
 
-        // The machine direction defers too: a sniff-automated member
-        // with undecided extraction must not take the machine menu,
-        // because the arriving fact may be a person veto.
+        // The machine direction defers too: the arriving fact may be a person veto.
         let (store, dir) = crafted("tick-defer-machine");
         conv(
             &store,
@@ -1687,10 +1516,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The signal the drain's done-check reads: a deferred
-    /// conversation keeps the claimable count nonzero, so a drain
-    /// that idles with work left must keep waiting rather than
-    /// declaring itself complete.
+    /// A deferred conversation keeps the claimable count nonzero, so a drain that idles with
+    /// work left keeps waiting.
     #[test]
     fn deferred_conversation_stays_pending_in_counts() {
         let (store, dir) = crafted("tick-defer-counts");
@@ -1714,12 +1541,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A storage error on the prompt-input path (here: the FTS
-    /// surface the candidates search relies on) must not read as a
-    /// clean empty claim: the tick stays Idle with the same outcome
-    /// shape as before — no panic, no model call, no decision rows,
-    /// no terminal marks, nothing stamped — while the error surfaces
-    /// through the log line.
+    /// A storage error must not read as a clean empty claim: the tick stays Idle with the same
+    /// outcome shape — no panic, no model call, no decision rows, nothing stamped — while the
+    /// error surfaces through the log line.
     #[test]
     fn fts_search_error_defers_with_the_error_logged() {
         let (store, dir) = crafted("tick-fts-error");
@@ -1791,9 +1615,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The log line is fixed shape: prefix and code, the internal
-    /// conversation id (singleton keys are negative), and the error's
-    /// own Display — nothing message-derived.
+    /// The log line is fixed shape: prefix and code, the internal conversation id, and the
+    /// error's own Display — nothing message-derived.
     #[test]
     fn prompt_input_error_line_carries_code_id_and_error() {
         let error = rusqlite::Error::InvalidColumnName("messages_fts".to_string());
@@ -1807,12 +1630,8 @@ mod tests {
         assert!(line.contains(&error.to_string()));
     }
 
-    /// The budget trips: a conversation whose defer window ages past
-    /// [`FILING_DEFER_BUDGET`] stamps its claimable members `defer`
-    /// terminal failures, clears the defer-since key, and reports the
-    /// decisive `DeferTerminal` so the drain moves on. The fixture is
-    /// the internal-error flavor (FTS search broken) — a budgeted
-    /// defer; backlog never ages.
+    /// The budget trips: an aged defer window stamps `defer` terminals, clears the defer-since
+    /// key, and reports the decisive `DeferTerminal` so the drain moves on.
     #[test]
     fn aged_defer_stamps_terminal_defer_and_frees_the_drain() {
         let (store, dir) = crafted("tick-defer-budget-trip");
@@ -1865,11 +1684,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A decisive outcome resets the defer window: the key clears
-    /// when the conversation files — even a backlog-refreshed planted
-    /// window, which the backlog defer moved to now without ever
-    /// stamping — and a later budgeted defer anchors a fresh window
-    /// at its own first defer instead of inheriting an aged one.
+    /// A decisive outcome resets the defer window — the key clears when the conversation files,
+    /// and a later budgeted defer anchors a fresh window instead of inheriting an aged one.
     #[test]
     fn decisive_outcome_resets_the_defer_window() {
         let (store, dir) = crafted("tick-defer-reset");
@@ -1932,9 +1748,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A backlog defer-then-decide never trips: the deferral writes
-    /// no window at all, the decisive tick files normally, and no
-    /// terminal row or leftover key is left behind.
+    /// A backlog defer-then-decide never trips: no window is written and nothing is left behind.
     #[test]
     fn backlog_defer_then_decide_leaves_no_stamp() {
         let (store, dir) = crafted("tick-defer-healthy");
@@ -1991,11 +1805,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// First-sync backlog is never budgeted: a member whose
-    /// extraction row is still pending (not absent) is backlog, not
-    /// undecidable — extraction and filing run as parallel loops in
-    /// the GUI app, so even an aged planted window never stamps; the
-    /// backlog defer refreshes it to now instead.
+    /// First-sync backlog is never budgeted: extraction and filing run as parallel loops in the
+    /// GUI app, so even an aged planted window never stamps; the backlog defer refreshes it to
+    /// now instead.
     #[test]
     fn pending_extraction_backlog_refreshes_the_window_never_stamps() {
         let (store, dir) = crafted("tick-defer-backlog-pending");
@@ -2080,14 +1892,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The first-sync blocker regression: mirror INSERTs stamp
-    /// 'pending' bodies and the body sync drains them in batches, so a
-    /// live filing tick meets conversations whose undecided member's
-    /// body is still pending next to a ready sibling. A pending body
-    /// is settleable — body sync / extraction still own it — so the
-    /// member is backlog: no window is created, and a planted window
-    /// refreshes to now instead of aging to a stamp on the ready
-    /// sibling.
+    /// The first-sync blocker regression: import INSERTs stamp 'pending' bodies and body sync
+    /// drains them in batches, so a live filing tick meets conversations whose undecided
+    /// member's body is still pending. A pending body is settleable — the member is backlog: no
+    /// window created, a planted window refreshes to now.
     #[test]
     fn pending_body_sibling_is_backlog_and_never_stamps() {
         let (store, dir) = crafted("tick-defer-backlog-pending-body");
@@ -2160,10 +1968,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The widening is classification-only: a pending body alone never
-    /// enters the claim scan and never counts as filing-pending — with
-    /// no ready member the conversation is unclaimable and
-    /// `filing_counts.pending` stays 0.
+    /// The widening is classification-only: a pending body alone never enters the claim scan nor
+    /// counts as filing-pending.
     #[test]
     fn pending_body_alone_never_claims_and_never_counts_pending() {
         let (store, dir) = crafted("tick-pending-body-not-claimable");
@@ -2201,12 +2007,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The Undecidable wedge is genuinely reachable and bounded: a
-    /// member with no extraction row and an `unavailable` body can
-    /// never be extraction-decided, so it falls through the gate —
-    /// the first defer anchors the window, and an aged window stamps
-    /// the claimable members `defer` while the unavailable one (never
-    /// claimable) stays untouched.
+    /// The Undecidable wedge is genuinely reachable and bounded: a member with no extraction row
+    /// and an `unavailable` body can never be extraction-decided, so it falls through the gate —
+    /// the first defer anchors the window, and an aged window stamps the claimable members.
     #[test]
     fn unavailable_body_member_without_extraction_row_anchors_then_stamps() {
         let (store, dir) = crafted("tick-defer-undecidable");
@@ -2283,10 +2086,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The Vanished cause budgets like every non-backlog flavor: a
-    /// claimed id whose snapshot lookup comes back empty classifies
-    /// Vanished, the first defer anchors, and an aged window stamps
-    /// (nothing is claimable, so the stamp only clears the window).
+    /// The Vanished cause budgets like every non-backlog flavor: nothing is claimable, so the
+    /// stamp only clears the window.
     #[test]
     fn vanished_snapshot_defer_anchors_and_ages_to_the_stamp() {
         let (store, dir) = crafted("tick-defer-vanished-cause");
@@ -2361,10 +2162,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Defer anchors of conversations no longer in the claimable set
-    /// are pruned with the scheduler state: a later conversation
-    /// reusing the id must not inherit a stale window as an instant
-    /// stamp.
+    /// Defer anchors of conversations no longer claimable are pruned with the scheduler state.
     #[test]
     fn vanished_conversation_defer_anchors_are_pruned() {
         let (store, dir) = crafted("tick-defer-prune");
@@ -2399,8 +2197,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Stamped members are decided: the next tick finds nothing
-    /// claimable, so the defer stamp cannot loop.
+    /// Stamped members are decided: the next tick finds nothing claimable, so the defer stamp cannot loop.
     #[test]
     fn stamped_defer_members_are_never_reclaimed() {
         let (store, dir) = crafted("tick-defer-stamped-skip");
@@ -2431,9 +2228,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Superseded facts are history: the newest live row is the
-    /// verdict, so a superseded business class loses to a newer
-    /// person fact — and the reverse ordering gates machine.
+    /// Superseded facts are history: the newest live row is the verdict.
     #[test]
     fn superseded_fact_loses_to_newest_live_row() {
         let (store, dir) = crafted("tick-superseded");
@@ -2460,9 +2255,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The gate's machine vocabulary is the classification layer's
-    /// sender vocabulary minus person — a class added there without
-    /// updating the gate silently leans human, so the tie is pinned.
+    /// The gate's machine vocabulary is the classification layer's sender vocabulary minus
+    /// person — a class added there without updating the gate silently leans human, so the tie
+    /// is pinned.
     #[test]
     fn machine_classes_are_sender_classes_minus_person() {
         let mut expected: Vec<&str> = crate::store::facts::layer1::SENDER_CLASSES.to_vec();
@@ -2473,9 +2268,7 @@ mod tests {
         }
     }
 
-    /// Observations survive a decline: a tags_only decision still
-    /// lands its entity mentions through the verified seam while no
-    /// matter exists.
+    /// Observations survive a decline: a tags_only decision still lands its entity mentions.
     #[test]
     fn tags_only_decision_still_lands_observations() {
         let (store, dir) = crafted("tick-tags-observations");
@@ -2588,10 +2381,8 @@ mod tests {
         format!(r#"{{"action":"create","title":"{title}","observations":[]}}"#)
     }
 
-    /// The standard fixture conversation: body-ready with a decided
-    /// extraction row, matching the real drain order (extraction
-    /// settles before filing claims). Tests that need an undecided
-    /// extraction delete the row afterwards.
+    /// The standard fixture conversation: body-ready with a decided extraction row, matching the
+    /// real drain order.
     fn conv(store: &Store, id: i64, subject: &str, sender: &str, body: &str, date: i64) {
         insert_msg(store, date, date, Some(id), subject, sender, body, date);
         extraction_done(store, date);
@@ -2609,10 +2400,8 @@ mod tests {
             .unwrap();
     }
 
-    /// Claim → candidates → file through a lineage candidate: the
-    /// prompt shows the lineage flag, the decision files EVERY unfiled
-    /// member of the conversation to that matter in the same tick, one
-    /// LLM call, one filing event.
+    /// Claim → candidates → file through a lineage candidate: one LLM call, one filing event,
+    /// every unfiled member filed.
     #[test]
     fn lineage_conversation_files_whole_thread_in_one_tick() {
         let (store, dir) = crafted("tick-lineage");
@@ -2700,11 +2489,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The vector candidate source is suggestion-only end to end: the
-    /// similar neighbor's matter reaches the prompt marked
-    /// vector=yes, and ONLY the model's decision files anything — a
-    /// create decision files the created matter, never the
-    /// vector-suggested one.
+    /// The vector candidate source is suggestion-only end to end: the neighbor's matter reaches
+    /// the prompt marked vector=yes, and ONLY the model's decision files anything.
     #[test]
     fn vector_candidates_are_suggestions_and_never_auto_file() {
         let (store, dir) = crafted("tick-vector");
@@ -2798,9 +2584,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The create path: no candidates renders the create hint, the
-    /// model's title lands as a fresh band matter, and the
-    /// conversation is its (only) member.
+    /// The create path: the model's title lands as a fresh band matter, the conversation its only member.
     #[test]
     fn create_path_mints_a_band_matter_with_the_model_title() {
         let (store, dir) = crafted("tick-create");
@@ -2861,10 +2645,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Observations ride the write-verified seam: with the alias book
-    /// seeded (a rebuild ran) the fact lands entity-stamped; without
-    /// it the write refuses, the observation drops (counted), and the
-    /// filing itself is unaffected.
+    /// Observations ride the write-verified seam: without the alias book the write refuses, the
+    /// observation drops (counted), and the filing is unaffected.
     #[test]
     fn observations_land_verified_or_drop_never_fatal() {
         let with_book = {
@@ -2987,10 +2769,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The transport breaker: two retryables leave the conversation
-    /// claimable, the third stamps `transport` terminal failures for
-    /// its claimable messages, and the conversation is never
-    /// re-claimed.
+    /// The transport breaker: two retryables leave the conversation claimable, the third stamps
+    /// `transport` terminals.
     #[test]
     fn transport_streak_goes_terminal_then_skips() {
         let (store, dir) = crafted("tick-transport");
@@ -3095,8 +2875,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The yield flag pauses claiming before anything is touched: no
-    /// anchor, no scheduler rows, no LLM call.
+    /// The yield flag pauses claiming before anything is touched: no anchor, no scheduler rows, no LLM call.
     #[test]
     fn yield_flag_pauses_claiming() {
         let (store, dir) = crafted("tick-yield");
@@ -3129,9 +2908,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The anchor initializes once at the first tick that sees mail
-    /// and never moves again — newer arrivals land in the live lane
-    /// instead.
+    /// The anchor initializes once at the first tick that sees mail and never moves again.
     #[test]
     fn anchor_initializes_once_and_never_recomputes() {
         let (store, dir) = crafted("tick-anchor");
@@ -3164,10 +2941,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Scheduler state persists across ticks: four humans file on the
-    /// H slots, the fifth tick takes the A slot and aging (persisted
-    /// wait counters) picks the longer-waiting bucket automated over
-    /// a later-arriving live one.
+    /// Scheduler state persists across ticks: persisted wait counters pick the longer-waiting
+    /// bucket automated over a later-arriving live one.
     #[test]
     fn scheduler_state_persists_and_picks_h_h_h_h_a_across_ticks() {
         let (store, dir) = crafted("tick-hhhha");
@@ -3232,9 +3007,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Both origins plus the unthreaded singleton flow one path:
-    /// mirrored rowids/ids, import-band conversations, and a NULL
-    /// conversation filed under its negative singleton key.
+    /// Both origins plus the unthreaded singleton flow one path.
     #[test]
     fn both_origins_and_unthreaded_singletons_file_identically() {
         let (store, dir) = crafted("tick-origins");
@@ -3335,10 +3108,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Counts mirror the claim predicate's version window: a stale
-    /// filing row (an older version than the claim SQL honors) leaves
-    /// its message pending, and a future-version row still counts as
-    /// decided, exactly as the claim SQL treats it.
+    /// Counts mirror the claim predicate's version window: a stale filing row leaves its message
+    /// pending, a future-version row still counts as decided.
     #[test]
     fn filing_counts_follow_the_claim_version_window() {
         let (store, dir) = crafted("tick-counts");
@@ -3398,9 +3169,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The ledger law at the tick level: a user unfile suppresses the
-    /// later model file (no member row) while the pipeline still
-    /// records its decision — the conversation is never re-asked.
+    /// The ledger law at the tick level: a user unfile suppresses the later model file while the
+    /// pipeline still records its decision — never re-asked.
     #[test]
     fn user_unfile_suppresses_model_membership_but_decides_the_conversation() {
         let (store, dir) = crafted("tick-suppressed");
@@ -3429,8 +3199,7 @@ mod tests {
                 m
             })
             .unwrap();
-        // Lineage still points at the matter (bookkeeping), so the
-        // model is offered it and files it.
+        // Lineage still points at the matter (bookkeeping), so the model is offered it and files it.
         mark_filed(&store, 1_000, matter);
         let outcome = tick_with(&store, &mut |_| Ok(file_payload(matter)));
         assert_eq!(
@@ -3460,8 +3229,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Byte-dump of the fact columns the filing seam writes, cell
-    /// formatting matching the kb testkit dump.
+    /// Byte-dump of the fact columns the filing seam writes, cell formatting matching the kb testkit dump.
     fn filing_facts_dump(conn: &Connection) -> Vec<String> {
         let mut stmt = conn
             .prepare(
@@ -3482,12 +3250,9 @@ mod tests {
         rows.collect::<Result<Vec<_>, _>>().unwrap()
     }
 
-    /// The shared ledger-law drain: conversation 7 creates with the
-    /// given payload (starter body carries the observation spans),
-    /// conversation 8 files into the seeded matter, then the
-    /// incremental snapshot — matters, membership, entities, and the
-    /// seam-written facts — is byte-compared against a rebuild replay.
-    /// Returns the post-drain snapshot for variant assertions.
+    /// The shared ledger-law drain: two conversations file, then the incremental snapshot is
+    /// byte-compared against a rebuild replay. Returns the post-drain snapshot for variant
+    /// assertions.
     fn ledger_law_drain(
         tag: &str,
         alpha_body: &str,
@@ -3520,9 +3285,8 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        // A real store always carries the kb projection before filing
-        // runs; seed it so the entities dump covers persons too — and
-        // the alias book resolves observation subjects.
+        // A real store always carries the kb projection before filing runs; seed it so the
+        // entities dump covers persons too.
         store
             .with_conn(|conn| rebuild_kb(conn, 3_100))
             .unwrap()
@@ -3570,9 +3334,8 @@ mod tests {
         before
     }
 
-    /// THE LEDGER LAW TEST: the matters projection the incremental
-    /// tick writes is byte-identical to what a full rebuild replays
-    /// from the same events.
+    /// The matters projection the incremental tick writes is byte-identical to what a full
+    /// rebuild replays from the same events.
     #[test]
     fn incremental_filings_match_rebuild_replay() {
         let before = ledger_law_drain(
@@ -3583,10 +3346,7 @@ mod tests {
         assert!(before.0.len() >= 2, "seeded matter plus the created one");
     }
 
-    /// The same law with observations riding the create path: two
-    /// verifiable observations land through the seam, the unfindable
-    /// span drops before the write, and the rebuild still replays the
-    /// identical bytes.
+    /// The same law with observations riding the create path; the unfindable span drops before the write.
     #[test]
     fn incremental_filings_with_observations_match_rebuild_replay() {
         let payload = r#"{"action":"create","title":"Alpha matter","observations":[
@@ -3608,9 +3368,7 @@ mod tests {
         assert!(before.3.iter().any(|row| row.contains("Ann Archer")));
     }
 
-    /// Determinism: two identical crafted stores, drained with the
-    /// same decision sequence, land identical matter ids and
-    /// membership.
+    /// Determinism: two identical crafted stores land identical matter ids and membership.
     #[test]
     fn identical_stores_drain_to_identical_matters() {
         fn fixture(tag: &str) -> (Vec<String>, Vec<String>) {

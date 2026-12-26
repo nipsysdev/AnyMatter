@@ -1,18 +1,9 @@
-//! Layer 0 deterministic miners: free, high-precision contact-name and
-//! own-identity facts from mirrored metadata and cleaned bodies — no
-//! model, no network. The miners are pure functions over fetched rows;
-//! one orchestrator reads the mirror and lands everything through
-//! `record_aggregate_facts`, so a re-run is idempotent and other
-//! layers writing the same keys are never clobbered.
-//!
-//! The core owns structure and arithmetic only — line shapes, sighting
-//! weights, promotion thresholds. Every language or script judgment
-//! (lexicon, name shape, greeting and sign-off conventions) comes from
-//! the injected [`LanguageKit`].
-//!
-//! PRIVACY: names, addresses, and evidence spans are message-derived —
-//! they live in the store and never reach logs, errors, or events;
-//! `Layer0Counts` carries counts only.
+//! Layer 0 deterministic miners: free, high-precision contact-name and own-identity facts from message metadata
+//! and cleaned bodies — no model, no network; one orchestrator lands everything through
+//! `record_aggregate_facts`, so a re-run is idempotent and other layers writing the same keys are never
+//! clobbered. The core owns structure and arithmetic only; every language or script judgment comes from the
+//! injected [`LanguageKit`]. PRIVACY: names, addresses, and evidence spans are message-derived — they never
+//! reach logs, errors, or events.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -29,25 +20,21 @@ const KIND_CONTACT_NAME: &str = "contact_name";
 const KIND_OWN_IDENTITY: &str = "own_identity";
 const PREDICATE_DISPLAY_NAME: &str = "display_name";
 
-/// The body-tail window (non-empty, non-'>'-quoted lines) the core
-/// hands a kit for signature mining — a kit judges a bounded region,
-/// never the whole body.
+/// A kit judges a bounded body-tail region, never the whole body.
 const SIGNATURE_WINDOW_LINES: usize = 12;
 const MAX_EVIDENCE_SPANS: usize = 3;
 
 /// Weight added to a message's contribution when the contact replied
 /// in the same conversation after that message.
 const REPLY_BONUS: f64 = 1.0;
-/// Weight of one header sighting whose name merely echoes the address
-/// local part — mail clients synthesize such names from the address
-/// itself, so they are weak evidence.
+/// A header sighting whose name merely echoes the address local part is weak evidence — clients
+/// synthesize such names from the address itself.
 const ECHO_BONUS: f64 = 0.5;
 /// Total sighting weight one message may contribute to a name key.
 const SIGHTING_CAP: f64 = 2.0;
 
-/// The provenance stamp of one run: the layer plus the kit that made
-/// the judgments. Supersede is model_id-scoped, so each kit's facts
-/// retire only their own rows — two kits coexist.
+/// Supersede is model_id-scoped (layer + kit), so each kit's facts retire only their own rows —
+/// two kits coexist.
 fn layer0_model_id(kit_id: &str) -> String {
     format!("builtin/layer0-v{LAYER0_VERSION}/{kit_id}")
 }
@@ -82,9 +69,7 @@ fn nfc(s: &str) -> String {
     s.nfc().collect()
 }
 
-/// NFC + casefold for matching keys; `str::to_lowercase` is the
-/// closest std has to a full casefold and is exact for name-shaped
-/// text.
+/// NFC + casefold for matching keys; `str::to_lowercase` is exact for name-shaped text.
 fn fold(s: &str) -> String {
     s.nfc().collect::<String>().to_lowercase()
 }
@@ -105,11 +90,9 @@ fn header_names(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandidate>
     })
 }
 
-/// Signature candidates: structure only — a content line is non-empty
-/// and not '>'-quoted (quoting is a structural marker, not lexicon),
-/// and the window is capped to the body's last content lines. Where
-/// the sign-off region starts inside that window, and what counts as a
-/// name within it, is the kit's judgment.
+/// Signature candidates: structure only — non-empty, not '>'-quoted, capped to the body's last
+/// content lines; where the sign-off region starts and what counts as a name is the kit's
+/// judgment.
 fn signature_names(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandidate> {
     let body = row.body_text.as_deref()?;
     let sender = row.sender.as_deref()?;
@@ -129,10 +112,8 @@ fn signature_names(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandida
     })
 }
 
-/// The addressee when a sent message has exactly one To recipient and
-/// no Cc: one address token in the recipients column and exactly one
-/// key in to_names (any JSON shape — a nameless recipient still
-/// counts as addressed).
+/// The addressee when a sent message has exactly one To recipient and no Cc: one address token
+/// and exactly one to_names key (a nameless recipient still counts).
 fn sole_to_recipient(row: &MirrorRow) -> Option<String> {
     let recipients = row.recipients.as_deref()?;
     let mut tokens = recipients.split_whitespace();
@@ -169,9 +150,7 @@ fn sent_salutations(row: &MirrorRow, kit: &dyn LanguageKit) -> Option<NameCandid
     })
 }
 
-/// The local part read as a name — dots and underscores become
-/// spaces, case-folded — so "rollo.dupont@x" normalizes to
-/// "rollo dupont".
+/// The local part read as a name — dots and underscores become spaces, case-folded.
 fn local_part_name(address: &str) -> String {
     let local = address.split('@').next().unwrap_or(address);
     fold(
@@ -215,13 +194,10 @@ struct KeyStat {
     evidence: Vec<(i64, String)>,
 }
 
-/// Promote contact names per address: group candidates by casefolded
-/// NFC name key, weight sightings (per-source, capped per message,
-/// reply bonus), and land one fact per surviving key. A key whose name
-/// merely echoes the address local part never promotes on header
-/// sightings alone — client-synthesized names are exactly that noise —
-/// but those echoes add their half-weight once the key was seen
-/// independently (a typed signature or a salutation).
+/// Promote contact names per address: group candidates by casefolded NFC name key, weight sightings, land one
+/// fact per surviving key. A key whose name merely echoes the address local part never promotes on header
+/// sightings alone — but those echoes add their half-weight once the key was seen independently (a typed
+/// signature or a salutation).
 fn promote_contacts(candidates: &[NameCandidate], reply: &HashSet<(i64, String)>) -> Vec<Fact> {
     let mut by_address: HashMap<&str, Vec<&NameCandidate>> = HashMap::new();
     for candidate in candidates {
@@ -326,12 +302,9 @@ struct Sighting {
     span: String,
 }
 
-/// Own-identity personas for each own address (addresses the user
-/// sends from): sent-mail sender names plus corroboration from
-/// received to_names, grouped by casefolded name. Every persona with
-/// ≥2 sightings lands (≥3 auto-accepts) — a mailbox with several
-/// signatures stays multi-name, never collapsed to one. Received
-/// salutations addressed to us are deliberately skipped: bulk and
+/// Own-identity personas per own address: sent-mail sender names plus corroboration from received to_names,
+/// grouped by casefolded name; every persona with ≥2 sightings lands (≥3 auto-accepts) — a mailbox with several
+/// signatures stays multi-name. Received salutations addressed to us are deliberately skipped: bulk and
 /// newsletter greetings dominate that signal.
 fn own_identity_facts(rows: &[MirrorRow], own: &[String], kit: &dyn LanguageKit) -> Vec<Fact> {
     let own_set: HashSet<&str> = own.iter().map(String::as_str).collect();
@@ -440,9 +413,7 @@ fn fetch_rows(conn: &Connection) -> rusqlite::Result<Vec<MirrorRow>> {
     rows.collect()
 }
 
-/// One SQL pass: for every message, the addresses that later answered
-/// in the same conversation with a received message — the
-/// they-replied-to-us signal behind the promotion reply bonus.
+/// One SQL pass: the addresses that later answered in the same conversation — the reply-bonus signal.
 fn reply_pairs(conn: &Connection) -> rusqlite::Result<HashSet<(i64, String)>> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT m.message_id, r.sender
@@ -467,13 +438,10 @@ pub(crate) struct Layer0Counts {
     pub(crate) own_identity_facts: u64,
 }
 
-/// Mine and land every layer-0 fact in one transaction-bound call.
-/// Re-running with the same kit is idempotent: the layer-scoped
-/// supersede retires exactly this layer's prior rows for the keys it
-/// writes again. Facts are stamped with the kit's provenance
-/// ("builtin/layer0-v{LAYER0_VERSION}/{kit id}"), so a different kit
-/// writes a different stamp — each kit supersedes only its own rows
-/// and a kit swap re-derives under the new id.
+/// Mine and land every layer-0 fact in one transaction-bound call; re-running with the same kit
+/// is idempotent (layer-scoped supersede retires exactly this layer's prior rows).
+/// Facts are stamped with the kit's provenance, so a different kit writes a different stamp and
+/// a kit swap re-derives under the new id.
 pub(crate) fn run(
     conn: &Connection,
     kit: &dyn LanguageKit,
@@ -566,9 +534,9 @@ mod tests {
         let dir = scratch(tag);
         let conn = schema::open(&dir.join("anymatter.db")).unwrap();
         conn.execute(
-            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind) VALUES
-             (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox'),
-             (2, 'imap://t/Sent', 'acct', 'Sent Messages', 'sent')",
+            "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin) VALUES
+             (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import'),
+             (2, 'imap://t/Sent', 'acct', 'Sent Messages', 'sent', 'import')",
             [],
         )
         .unwrap();
@@ -681,9 +649,7 @@ mod tests {
 
     // ---- seam proof: a foreign kit drives the core through the trait ----
 
-    /// A minimal Spanish kit with its own cues, honorifics, particles,
-    /// thresholds, and reply-noise rules — nothing in it reuses the
-    /// builtin's judgment tables.
+    /// A minimal Spanish kit with its own cues — nothing reuses the builtin's judgment tables.
     struct SpanishKit;
 
     const ES_SALUTATION_CUES: [&str; 4] = ["hola", "estimado", "estimada", "querido"];

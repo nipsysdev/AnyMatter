@@ -1,27 +1,8 @@
-//! Embedding backfill sweep: claim body-ready messages whose stored
-//! chunks are missing or stale (older embedding version, older source
-//! body, different model), embed their passages OUTSIDE the store
-//! lock, and land vectors plus bookkeeping in one transaction — the
-//! body_sync claim / process / write shape at a small-batch cadence.
-//!
-//! Staleness is per message: `message_embeddings` carries the
-//! embedding version, the source body version, and the model hash of
-//! every write, so a version bump, a body re-derivation, or a model
-//! swap simply makes rows claimable again — no wipe. Rows stamped by
-//! a newer build are never touched (the body_sync downgrade law).
-//!
-//! A message with no passages (empty subject and body) lands
-//! chunk_count 0 at the current stamp: terminal until one of the
-//! three staleness axes moves. A failed embed call writes NOTHING —
-//! the message keeps no bookkeeping row, stays claimable, and is
-//! retried on a later tick. Owning loops count consecutive failed
-//! ticks and park at [`EMBEDDING_FAILURE_STREAK_LIMIT`] so a
-//! persistently failing embedder cannot hot-loop; because nothing
-//! was terminal-stamped, a restart with a healthy embedder re-claims
-//! and embeds the same rows.
-//!
-//! PRIVACY: log lines carry counts and the cursor id only — passage
-//! text, subjects, and embedder error context never reach logs.
+//! Embedding backfill: claim body-ready messages whose chunks are missing/stale (embedding version, body
+//! version, model hash), embed outside the lock, write in one transaction. Staleness is per message, so
+//! bumps/swaps just make rows claimable — no wipe; newer-build stamps untouched. A failed embed writes nothing
+//! (stays claimable); owning loops park at EMBEDDING_FAILURE_STREAK_LIMIT — a restart with a healthy embedder
+//! re-claims the same rows. PRIVACY: counts and cursor id only.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -36,31 +17,24 @@ use crate::store::Store;
 
 pub(crate) const EMBEDDING_CURSOR_KEY: &str = "embedding_cursor";
 
-/// Both sweep transactions take the write lock upfront: a deferred
-/// transaction that reads before writing upgrades a stale WAL
-/// snapshot under contention and fails BUSY without honoring
-/// busy_timeout, while an immediate one just waits its turn — the
-/// arbitration two concurrent sweep connections rely on.
+/// Both sweep transactions take the write lock upfront: a deferred transaction that reads before
+/// writing upgrades a stale WAL snapshot under contention and fails BUSY without honoring
+/// busy_timeout, while an immediate one just waits its turn — the arbitration concurrent sweeps
+/// rely on.
 fn immediate_transaction(conn: &Connection) -> Result<Transaction<'_>, SyncError> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
 }
-/// 100 messages per 2s tick keeps per-tick inference for ~100
-/// passages well under a second on the bundled e5 model while
-/// landing ~50 msg/s — a 100k-message corpus drains in ~half an
-/// hour.
+/// 100 messages per 2s tick keeps per-tick inference well under a second on the bundled e5 model
+/// while landing ~50 msg/s.
 const EMBEDDING_BATCH: i64 = 100;
-/// Consecutive failed ticks before an owning loop parks the sweep —
-/// the extraction retry budget applied at batch level. The streak is
-/// memory-only in the owning loops: a restart or a fresh embedder
-/// resumes from the still-claimable rows.
+/// Consecutive failed ticks before an owning loop parks the sweep. The streak is memory-only: a
+/// restart or a fresh embedder resumes from the still-claimable rows.
 pub(crate) const EMBEDDING_FAILURE_STREAK_LIMIT: u32 = 3;
 
-/// What one tick did. `Failed` means at least one embed call failed
-/// and NOTHING was written for those messages — they stay claimable,
-/// and owning loops bump their failure streak. `DimsMismatch` means
-/// the stored embeddings stamp names a vector width this embedder
-/// cannot produce — unrecoverable for now; callers log once and park
-/// rather than wipe (a model swap is a deliberate future operation).
+/// What one tick did. `Failed`: at least one embed call failed and NOTHING was written — those
+/// messages stay claimable and owning loops bump the streak. `DimsMismatch`: the stamp names a
+/// width this embedder cannot produce — callers log once and park rather than wipe (a model swap
+/// is a deliberate future operation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EmbeddingTick {
     Ran,
@@ -78,9 +52,7 @@ struct ClaimedRow {
     body_version: i64,
 }
 
-/// What the work phase produced for one message, computed with no
-/// store lock held. `EmptyPassages` writes the terminal zero-chunk
-/// shape; `Failed` writes nothing at all — the message stays
+/// Computed with no store lock held; `Failed` writes nothing at all — the message stays
 /// claimable and is retried on a later tick.
 enum SweepOutcome {
     Embedded(Vec<Vec<f32>>),
@@ -88,10 +60,8 @@ enum SweepOutcome {
     Failed,
 }
 
-/// One bounded sweep step: claim, process outside the lock, write
-/// guarded outcomes plus the cursor in a single transaction. An idle
-/// store costs one existence probe — the claim scan is skipped while
-/// nothing is claimable.
+/// One bounded sweep step: claim, process outside the lock, write guarded outcomes plus the
+/// cursor in a single transaction. An idle store costs one existence probe.
 pub(crate) fn embedding_backfill_tick(
     store: &Store,
     embedder: &mut dyn Embedder,
@@ -114,9 +84,8 @@ pub(crate) fn embedding_backfill_tick(
         Some(result) => result?,
         None => return Ok(EmbeddingTick::Idle),
     };
-    // Nothing claimable: skip the scan and leave the cursor stale on
-    // purpose — the empty-claim rotation inside claim_batch
-    // self-corrects it within a tick of new work appearing.
+    // Nothing claimable: skip the scan and leave the cursor stale on purpose — empty-claim
+    // rotation self-corrects within a tick of new work appearing.
     if !claimable {
         return Ok(EmbeddingTick::Idle);
     }
@@ -167,19 +136,16 @@ pub(crate) fn embedding_backfill_tick(
     Ok(EmbeddingTick::Ran)
 }
 
-/// Cumulative embedding-state counts for progress reporting — the
-/// honest source is the tables, not per-tick deltas. Universe is
-/// body-ready messages with a known body version (the claim domain),
-/// deduplicated on message_id.
+/// Cumulative counts from the tables — the honest source, not per-tick deltas. Universe:
+/// body-ready messages with a known body version, deduplicated on message_id.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EmbeddingStateCounts {
     /// Body-ready messages with no bookkeeping row.
     pub(crate) pending: u64,
     /// Current-stamp rows with vectors stored.
     pub(crate) embedded: u64,
-    /// Current-stamp rows with zero chunks: empty passages —
-    /// terminal until a staleness axis moves. A failed embed writes
-    /// no row at all, so failures count as pending, never skipped.
+    /// Current-stamp zero-chunk rows: empty passages, terminal until a staleness axis moves; a
+    /// failed embed writes no row, so failures count as pending.
     pub(crate) skipped: u64,
     /// Bookkeeping exists but the claim predicate would take it again.
     pub(crate) stale: u64,
@@ -210,10 +176,8 @@ pub(crate) fn embedding_state_counts(
         .and_then(|r| r.ok())
 }
 
-/// Embedding-backfill slot decision from cumulative counts, the
-/// body_progress law: remaining claimable work is Running, a drained
-/// mirror is an idempotent Done, an empty mirror stays unsaid (the
-/// slot keeps Idle instead of flashing Done 0/0).
+/// Slot decision from cumulative counts: remaining claimable work is Running, a drained store is
+/// an idempotent Done, an empty store stays Idle instead of flashing Done 0/0.
 pub(crate) fn embedding_progress(counts: &EmbeddingStateCounts) -> Option<(JobPhase, u64, u64)> {
     let total = counts.total();
     if total == 0 {
@@ -268,12 +232,10 @@ fn count_states(conn: &Connection, model_hash: &str) -> Result<EmbeddingStateCou
     Ok(counts)
 }
 
-/// The one predicate, reused as the claim filter AND the write guard:
-/// a body-ready message with a known body version whose stored set —
-/// if any — was not written by this build's version at this model
-/// hash over this body version. Newer-build stamps are untouchable
-/// whatever their hash or body. The model hash is always bound
-/// parameter ?1.
+/// The one predicate, reused as the claim filter AND the write guard: a body-ready message with
+/// a known body version whose stored set was not written by this build's version at this model
+/// hash over this body version. Newer-build stamps are untouchable; the model hash is always
+/// bound ?1.
 fn claimable(prefix: &str) -> String {
     format!(
         "({prefix}body_state = 'ready'
@@ -295,12 +257,9 @@ fn claimable_exists(conn: &Connection, model_hash: &str) -> Result<bool, SyncErr
     conn.query_row(&sql, params![model_hash], |r| r.get(0))
 }
 
-/// Claim the rows below the rotating cursor, cursor semantics copied
-/// from body_sync: 0 means start above the max; an empty claim jumps
-/// above the max (rowids are never reused, so only newly arrived rows
-/// remain). Duplicate mailbox rows of one message_id may claim
-/// together — the work phase deduplicates and the write guard makes
-/// the survivors no-ops.
+/// Claim the rows below the rotating cursor (0 starts above the max; an empty claim jumps above
+/// it — rowids are never reused). Duplicate mailbox rows of one message_id may claim together:
+/// the work phase deduplicates and the write guard makes the survivors no-ops.
 fn claim_batch(conn: &Connection, model_hash: &str) -> Result<Vec<ClaimedRow>, SyncError> {
     let tx = immediate_transaction(conn)?;
     let mut cursor = state_get(&tx, EMBEDDING_CURSOR_KEY)?;
@@ -351,9 +310,7 @@ fn next_after_max(conn: &Connection) -> Result<i64, SyncError> {
     )
 }
 
-/// Passage splitting and model inference happen here, outside the
-/// store lock. Duplicate message_ids embed once — bookkeeping is
-/// keyed on message_id, so the first row's write retires the rest.
+/// Passage splitting and inference happen here, outside the store lock; duplicate message_ids embed once.
 fn process_batch(
     claimed: Vec<ClaimedRow>,
     embedder: &mut dyn Embedder,
@@ -379,14 +336,10 @@ fn process_batch(
     processed
 }
 
-/// Guarded writes in one transaction. The guard is the claim
-/// predicate re-checked per message, so a re-run after a crash (or a
-/// racing write) is a no-op on already-decided rows, and a row
-/// stamped by a newer build is never downgraded. Failed messages
-/// write nothing — no row means still claimable, so a later tick
-/// retries them. The layer stamp is written when the model identity
-/// changes, and the cursor lands in the same transaction — it never
-/// advances past work that did not commit.
+/// Guarded writes in one transaction; the guard re-checks the claim predicate per message, so a
+/// re-run after a crash is a no-op on decided rows and a newer-build stamp is never downgraded.
+/// Failed messages write nothing (no row means still claimable). The cursor lands in the same
+/// transaction — it never advances past work that did not commit.
 fn write_outcomes(
     conn: &Connection,
     processed: &[(ClaimedRow, SweepOutcome)],
@@ -494,8 +447,7 @@ mod tests {
         Rehashed(FakeEmbedder::new(), hash)
     }
 
-    /// A body-ready, body-versioned message row with caller-chosen
-    /// subject, body, and conversation.
+    /// A body-ready, body-versioned message row with caller-chosen subject, body, and conversation.
     fn embed_row(
         store: &Store,
         rowid: i64,
@@ -544,8 +496,7 @@ mod tests {
     /// Enough ticks for any batch split plus the rotation ticks.
     fn drain(store: &Store, embedder: &mut dyn Embedder) {
         for _ in 0..25 {
-            // An Err here fails the test: the sweep must never error
-            // on a healthy store.
+            // An Err here fails the test: the sweep must never error on a healthy store.
             embedding_backfill_tick(store, embedder, 10_000).unwrap();
         }
     }
@@ -558,10 +509,8 @@ mod tests {
         (0..4_000).map(|i| format!("sentence-{i:05} ")).collect()
     }
 
-    /// The full happy path: short, multi-chunk, threaded, and
-    /// empty-passage messages; bookkeeping matches the chunker,
-    /// vectors are searchable, unthreaded messages ride
-    /// conversation_id 0, and the layer stamp records the model.
+    /// The full happy path: multi-chunk, threaded, and empty-passage messages; bookkeeping
+    /// matches the chunker, vectors are searchable, unthreaded messages ride conversation_id 0.
     #[test]
     fn sweep_roundtrip_with_fake_embedder() {
         let (store, dir) = crafted("embed-roundtrip");
@@ -675,12 +624,6 @@ mod tests {
             .unwrap();
     }
 
-    /// The claim predicate, row by row: fresh claims; current
-    /// version+hash+body does not; a body bump, a hash change, or an
-    /// older version re-claims; a newer-build stamp and a terminal
-    /// zero-chunk row (empty passages — the only zero-chunk writer)
-    /// never re-claim at the same version; non-ready bodies and
-    /// unknown body versions are outside the domain.
     #[test]
     fn claim_predicate_table() {
         let (store, dir) = crafted("embed-claim-predicate");
@@ -753,9 +696,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A body re-derivation re-embeds and replaces chunks wholesale:
-    /// no orphaned vec0 rows, bookkeeping tracks the new source
-    /// version.
+    /// A body re-derivation re-embeds and replaces chunks wholesale — no orphaned vec0 rows.
     #[test]
     fn stale_after_body_rederive_replaces_chunks() {
         let (store, dir) = crafted("embed-body-rederive");
@@ -788,10 +729,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A failing embed call writes nothing: no bookkeeping row, no
-    /// vectors, the message stays claimable, and the tick reports
-    /// Failed — a transient failure window never becomes a permanent
-    /// skip.
+    /// A failing embed writes nothing — no bookkeeping row, no vectors, still claimable; a
+    /// transient failure window never becomes a permanent skip.
     #[test]
     fn embed_failure_writes_nothing_and_stays_claimable() {
         let (store, dir) = crafted("embed-failure");
@@ -825,9 +764,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A failure window that ends: the first two embed calls fail
-    /// (one message of the first batch still lands), later ticks
-    /// re-claim the failures, and every message ends embedded.
     #[test]
     fn transient_embed_failures_recover_fully() {
         struct Flaky {
@@ -879,10 +815,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Persistent failures never turn into Done: the messages keep no
-    /// bookkeeping (still claimable — the re-claim a restart needs),
-    /// progress stays Running until the owning loop's failure budget
-    /// parks the slot, and a healthy embedder then drains them.
+    /// Persistent failures never turn into Done: the messages keep no bookkeeping (still
+    /// claimable — the re-claim a restart needs), and progress stays Running until the loop
+    /// parks.
     #[test]
     fn persistent_embed_failure_never_reports_done() {
         let (store, dir) = crafted("embed-persistent-failure");
@@ -907,8 +842,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A model change re-embeds everything at the new hash and the
-    /// layer stamp follows.
+    /// A model change re-embeds everything at the new hash and the layer stamp follows.
     #[test]
     fn model_hash_change_reembeds_and_restamps() {
         let (store, dir) = crafted("embed-hash-change");
@@ -930,8 +864,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A stored stamp naming other dims parks the sweep without
-    /// touching a single row: loud, not destructive.
+    /// A stored stamp naming other dims parks the sweep without touching a single row: loud, not destructive.
     #[test]
     fn dims_mismatch_parks_without_writing() {
         let (store, dir) = crafted("embed-dims-mismatch");
@@ -1009,9 +942,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Duplicate mailbox rows of one message embed once: the first
-    /// row's write retires its twin through the message_id-keyed
-    /// bookkeeping, and the cursor still advances past both.
+    /// Duplicate mailbox rows embed once; the first row's write retires its twin.
     #[test]
     fn duplicate_mailbox_rows_embed_once() {
         let (store, dir) = crafted("embed-duplicates");
@@ -1037,9 +968,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The cursor rests at the last claim's floor on idle ticks, and
-    /// a message arriving later is still claimed (rotation
-    /// self-corrects within a tick of new work appearing).
+    /// The cursor rests at the last claim's floor on idle ticks; a message arriving later is still claimed.
     #[test]
     fn late_arriving_message_is_swept() {
         let (store, dir) = crafted("embed-late");
@@ -1053,9 +982,8 @@ mod tests {
         assert_eq!(cursor, 1);
 
         embed_row(&store, 5, 105, Some("late"), "late body", None);
-        // The first tick after the insert may come back empty (it only
-        // rotates the cursor above the new max); draining covers the
-        // rotation plus the claim that follows.
+        // The first tick after the insert may come back empty (rotation only); draining covers
+        // the follow-up claim.
         drain(&store, &mut fake);
         assert_eq!(bookkeeping(&store, 105).3, 1);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1076,12 +1004,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Two Store instances on the same file sweeping concurrently
-    /// (separate embedders, racing claims and writes) converge on
-    /// single consistent bookkeeping: one current row per message, no
-    /// duplicate (message_id, chunk_index) vec rows, and chunk totals
-    /// matching — the write guard plus SQLite write serialization are
-    /// the whole arbitration contract.
+    /// Two Store instances on the same file sweeping concurrently converge on single consistent
+    /// bookkeeping — the write guard plus SQLite write serialization are the whole arbitration
+    /// contract.
     #[test]
     fn concurrent_sweeps_land_single_consistent_bookkeeping() {
         let (store_a, dir) = crafted("embed-concurrent");
@@ -1099,9 +1024,8 @@ mod tests {
         let store_b = Store::new(db.clone());
         store_b.ensure_open(10_000).unwrap();
 
-        // Two consecutive drained probes mean quiescence — a
-        // rotation idle is always followed by a claiming tick while
-        // work remains.
+        // Two consecutive drained probes mean quiescence — a rotation idle is always followed by
+        // a claiming tick while work remains.
         fn drained(store: &Store) -> bool {
             embedding_state_counts(store, "fake-384")
                 .map(|counts| counts.claimable == 0)

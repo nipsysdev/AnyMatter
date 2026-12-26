@@ -2,13 +2,11 @@ use serde::Serialize;
 
 pub(crate) const ACCOUNT_EVENT: &str = "account://progress";
 
-/// The importing event's emission cadence: the pre-count, the first
-/// message, the last, and every PROGRESS_EVERY_NTH — a 10k-message
+/// The pre-count, the first message, the last, and every PROGRESS_EVERY_NTH — a 10k-message
 /// import must not flood the event bus.
 pub(crate) const PROGRESS_EVERY_NTH: u64 = 25;
 
-/// Import progress for the dialog. `importing` fires during the write
-/// (throttled); flow control rides the importMbox promise, so the
+/// `importing` fires during the write, throttled; flow control rides the importMbox promise; the
 /// event carries no terminal variants.
 #[derive(Clone, Serialize)]
 #[serde(
@@ -40,9 +38,8 @@ mod tests {
         assert!(!progress_emit_due(99, 100));
     }
 
-    /// Rust↔TS drift guard: the account progress event name the
-    /// backend emits must appear literally in the frontend's ipc
-    /// mirror, or the dialog silently receives nothing.
+    /// Rust↔TS drift guard: the event name the backend emits must appear literally in the
+    /// frontend's ipc mirror, or the dialog silently receives nothing.
     #[test]
     fn the_account_event_is_pinned_in_the_frontend_ipc_mirror() {
         const FRONTEND_IPC: &str = include_str!("../../../src/modules/ipc.ts");

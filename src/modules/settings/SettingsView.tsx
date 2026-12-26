@@ -107,7 +107,7 @@ function SettingsView() {
       <section className="settings-row">
         {confirmingReset ? (
           <>
-            <span className="settings-row-title">Wipe mirror and ledger?</span>
+            <span className="settings-row-title">Wipe archive and ledger?</span>
             <div className="settings-confirm-row">
               <button className="settings-action danger" onClick={onReset}>
                 Confirm
@@ -127,8 +127,7 @@ function SettingsView() {
           <>
             <span className="settings-row-title">Reset local data</span>
             <p className="settings-row-desc">
-              Wipes the mirrored mail and the classification ledger, then
-              re-syncs from your mail client.
+              Wipes the imported archive and the classification ledger.
             </p>
             <button
               className="settings-action danger"

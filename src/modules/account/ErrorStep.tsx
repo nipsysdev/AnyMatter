@@ -11,17 +11,17 @@ export default function ErrorStep({
 }: {
   readonly flow: AddAccountFlow;
 }) {
-  const view = flow.view;
-  if (view.name !== "error") return null;
+  const step = flow.step;
+  if (step.name !== "error") return null;
   const canStartOver =
-    view.code === "source_exists" || view.code === "rollback_failed";
+    step.code === "source_exists" || step.code === "rollback_failed";
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{view.title}</DialogTitle>
-        {view.detail !== null && (
+        <DialogTitle>{step.title}</DialogTitle>
+        {step.detail !== null && (
           <DialogDescription role="alert">
-            {view.detail}
+            {step.detail}
           </DialogDescription>
         )}
       </DialogHeader>

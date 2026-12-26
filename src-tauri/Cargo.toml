@@ -38,7 +38,6 @@ mail-parser = "=0.11.8"
 # network fetch at build or runtime (the list ships inside the crate)
 psl = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
-rusqlite_migration = "2.6"
 # vec0 virtual tables for message embeddings; exact pin — pre-1.0, schema
 # may change across versions. Registered via rusqlite auto_extension, never
 # load_extension (no dylib, no version skew with the bundled SQLite).
@@ -57,7 +56,9 @@ tauri-plugin-dialog = "2"
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
-# The feature-"test" mock runtime drives the runtime-generic phase-fold helpers.
+# The feature-'test' mock runtime + tauri::test::mock_app in
+# account/gating.rs drive the AppHandle-dependent tests, including the
+# account-clear reset.
 tauri = { version = "2", features = ["test"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

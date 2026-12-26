@@ -2,21 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { unlistenSafely } from "@/lib/unlisten";
 
 const MBOX_EXTENSION = /\.mbox$/i;
-
-// An Apple Mail "Export Mailbox" lands on disk as a .mbox package (a
-// directory holding an inner "mbox" file); the backend resolves it to
-// the inner file, so any path ending in .mbox is accepted here.
 
 export const NOT_MBOX_MESSAGE =
   "That's not a .mbox file. Choose a file whose name ends in .mbox.";
 
 export const MULTIPLE_FILES_MESSAGE = "Choose one file at a time.";
 
-// The webview's native drag-drop is enabled (Tauri default), so file
-// drops arrive as onDragDropEvent paths — HTML5 drop events never fire
-// for files while it is on.
+// The webview's native drag-drop is enabled (Tauri default), so file drops arrive as
+// onDragDropEvent paths — HTML5 drop events never fire for files while it is on.
 export default function MboxDropZone({
   onFile,
 }: {
@@ -27,21 +23,15 @@ export default function MboxDropZone({
   const zoneRef = useRef<HTMLDivElement | null>(null);
   const acceptInFlight = useRef(false);
 
-  // The reset keeps the guard tied to one accept: if the zone is ever
-  // kept mounted across an error recovery, a stuck guard would
-  // silently ignore every later drop.
+  //  The reset keeps the guard tied to one accept: a stuck guard would silently ignore every later drop.
   useEffect(() => {
     return () => {
       acceptInFlight.current = false;
     };
   }, []);
 
-  // The drag-drop event is webview-scoped: its position is physical
-  // pixels relative to the webview's top-left corner (Tauri
-  // DragDropEvent), while getBoundingClientRect is CSS pixels from the
-  // same corner, so the payload is divided by the device scale factor
-  // before the hit-test. Without it the zone highlights and accepts
-  // drops anywhere in the window.
+  // DragDropEvent position is physical pixels vs CSS pixels — the device-scale division before
+  // the hit-test is why the zone does not highlight drops anywhere in the window.
   function isInsideZone(position: PhysicalPosition): boolean {
     const element = zoneRef.current;
     if (element === null) return false;
@@ -90,13 +80,7 @@ export default function MboxDropZone({
       }
     });
     return () => {
-      void subscription
-        .then((unlisten) => {
-          unlisten();
-        })
-        .catch((cause: unknown) => {
-          console.error("[anymatter] drag-drop unlisten failed:", cause);
-        });
+      unlistenSafely(subscription, "drag-drop");
     };
   }, [accept]);
 
@@ -121,7 +105,7 @@ export default function MboxDropZone({
         ref={zoneRef}
         role="button"
         tabIndex={0}
-        aria-label="Drop your .mbox file or exported mailbox here"
+        aria-label="Drop your .mbox file here"
         data-drag-over={dragOver || undefined}
         className="flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 border-dashed border-border px-6 py-10 text-center transition-colors hover:bg-accent aria-disabled:cursor-default data-drag-over:bg-accent"
         onClick={pickFile}
@@ -130,7 +114,7 @@ export default function MboxDropZone({
         }}
       >
         <span className="text-sm font-medium">
-          Drop your .mbox file or exported mailbox here
+          Drop your .mbox file here
         </span>
         <span className="text-xs text-muted-foreground">
           or click to browse your files

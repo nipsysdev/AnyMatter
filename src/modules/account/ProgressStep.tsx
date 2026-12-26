@@ -11,8 +11,8 @@ export default function ProgressStep({
 }: {
   readonly flow: AddAccountFlow;
 }) {
-  const view = flow.view;
-  if (view.name !== "progress") return null;
+  const step = flow.step;
+  if (step.name !== "progress") return null;
   return (
     <>
       {flow.closeReady ? (
@@ -25,7 +25,7 @@ export default function ProgressStep({
       ) : (
         <DialogHeader>
           <DialogTitle>
-            {`Importing ${view.fileLabel ?? "your file"}`}
+            {`Importing ${step.fileLabel ?? "your file"}`}
           </DialogTitle>
           <DialogDescription>{flow.progressLineText}</DialogDescription>
         </DialogHeader>

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
-import { basename } from "@tauri-apps/api/path";
-import { toError } from "../ipc";
 import { percent } from "@/lib/format";
+import { unlistenSafely } from "@/lib/unlisten";
 import {
   ARCHIVE_UNREADABLE_DETAIL,
   ERROR_COPY,
   GENERIC_ERROR_TITLE,
+  UNKNOWN_ERROR_DETAIL,
   progressLine,
 } from "./copy";
+import { fileLabel } from "./basename";
 import {
   $accountStatus,
   $accountStatusFailed,
@@ -28,7 +29,7 @@ import {
   type AccountProgressEvent,
   type AccountSource,
 } from "./ipc";
-import { ACCOUNT_CLOSE_CONDITION, closeConditionMet } from "./closeCondition";
+import { closeConditionMet } from "./closeCondition";
 
 export const CONNECTED_SCREEN_MS = 1200;
 
@@ -63,11 +64,15 @@ function unreadableArchiveStep(): Step {
 function errorStep(cause: unknown): Step {
   const code = accountErrorCode(cause);
   if (code === null) {
+    // An unknown code is backend prose the dialog never promised to
+    // show: name the generic failure, not the raw message. The cause
+    // still lands in the webview console once, for diagnosis.
+    console.error("[anymatter:account] import failed:", cause);
     return {
       name: "error",
       code: null,
       title: GENERIC_ERROR_TITLE,
-      detail: toError(cause),
+      detail: UNKNOWN_ERROR_DETAIL,
     };
   }
   return {
@@ -80,7 +85,7 @@ function errorStep(cause: unknown): Step {
 
 export type AddAccountFlow = {
   step: Step;
-  view: Step;
+  startOverPending: boolean;
   swapTarget: string | null;
   currentSource: AccountSource | null;
   closable: boolean;
@@ -92,6 +97,8 @@ export type AddAccountFlow = {
   cancelSwap: () => void;
   retryFromError: () => void;
   startOver: () => void;
+  confirmStartOver: () => void;
+  cancelStartOver: () => void;
   backToImport: () => void;
   close: () => void;
 };
@@ -105,6 +112,9 @@ export function useAddAccountFlow(
   // The file a swap would import, held while the wipe confirmation is
   // on screen; the import starts only after the user confirms.
   const [swapTarget, setSwapTarget] = useState<string | null>(null);
+  // The wipe behind the first-run Start over is held open until the
+  // user confirms it, exactly like the switcher's swap wipe.
+  const [startOverPending, setStartOverPending] = useState(false);
   const [importDone, setImportDone] = useState(false);
   const importInFlight = useRef(false);
   const account = useStore($accountStatus);
@@ -118,11 +128,13 @@ export function useAddAccountFlow(
     // first throttled progress event — and holds through the handoff
     // to the backfill jobs (see the importing atom in account/store).
     openImportWindow();
-    void basename(path)
-      .then((fileLabel) => {
-        setStep({ name: "progress", fileLabel, done: 0, total: 0 });
-        return importMbox(path);
-      })
+    setStep({
+      name: "progress",
+      fileLabel: fileLabel(path),
+      done: 0,
+      total: 0,
+    });
+    void importMbox(path)
       .then((status) => {
         importInFlight.current = false;
         $accountStatus.set(status);
@@ -178,12 +190,10 @@ export function useAddAccountFlow(
     setSwapTarget(null);
   }, []);
 
-  // The subscription lives with the flow, not with the progress step:
-  // the backend emits the pre-count progress(0, total) immediately after
-  // the import invoke, and a subscription created in the progress
-  // step's own effect loses that first event ("0 of 0" stays on
-  // screen). Non-importing payloads are ignored — only the importing
-  // shape carries counters.
+  // The subscription lives with the flow, not with the progress step: the backend emits the
+  // pre-count progress(0, total) immediately after the import invoke, and a subscription created
+  // in the progress step's own effect loses that first event ("0 of 0" stays on screen). Only
+  // the importing shape carries counters.
   const handleAccountProgress = useCallback(
     (progress: AccountProgressEvent) => {
       if (progress.phase !== "importing") return;
@@ -201,21 +211,15 @@ export function useAddAccountFlow(
   useEffect(() => {
     const subscription = onAccountProgress(handleAccountProgress);
     return () => {
-      void subscription
-        .then((unlisten) => {
-          unlisten();
-        })
-        .catch((cause: unknown) => {
-          console.error("[anymatter] progress unlisten failed:", cause);
-        });
+      unlistenSafely(subscription, "progress");
     };
   }, [handleAccountProgress]);
 
   // The connected screen is derived, not a step: closeConditionMet turns
   // true from the store updates that arrive while the step is still
-  // "progress" — see ACCOUNT_CLOSE_CONDITION.
+  // "progress".
   const closeReady =
-    step.name === "progress" && closeConditionMet(ACCOUNT_CLOSE_CONDITION, { importDone });
+    step.name === "progress" && closeConditionMet({ importDone });
 
   useEffect(() => {
     if (!closeReady) return;
@@ -228,10 +232,8 @@ export function useAddAccountFlow(
     };
   }, [closeReady]);
 
-  const view = step;
-
   const retryFromError = useCallback(() => {
-    if (view.name !== "error") return;
+    if (step.name !== "error") return;
     void retryAccountStatus()
       .then((status) => {
         if (status.source !== null) {
@@ -244,15 +246,14 @@ export function useAddAccountFlow(
       .catch(() => {
         setStep(unreadableArchiveStep());
       });
-  }, [view]);
+  }, [step]);
 
-  // The escape hatch from any walled-in state: source_exists (and a
-  // rollback that failed mid-import) leave an active source behind, so
-  // only a wipe returns the dialog to a usable import step. The status
-  // is refreshed first: a source that is already gone goes straight
-  // back without a second wipe.
+  // The escape hatch from any walled-in state: source_exists (and a failed rollback) leave an
+  // active source behind, so only a wipe returns the dialog to a usable import step. The status
+  // is refreshed first; a remaining source arms the same wipe confirmation the switcher shows —
+  // the clear never runs on a single click.
   const startOver = useCallback(() => {
-    if (view.name !== "error") return;
+    if (step.name !== "error") return;
     void fetchAccountStatus()
       .then((status) => {
         $accountStatus.set(status);
@@ -260,33 +261,46 @@ export function useAddAccountFlow(
           setStep({ name: "mbox" });
           return;
         }
-        return clearAccount().then((cleared) => {
-          $accountStatus.set(cleared);
-          setStep({ name: "mbox" });
-        });
+        setStartOverPending(true);
       })
       .catch((cause: unknown) => {
         setStep(errorStep(cause));
       });
-  }, [view]);
+  }, [step]);
+
+  const cancelStartOver = useCallback(() => {
+    setStartOverPending(false);
+  }, []);
+
+  const confirmStartOver = useCallback(() => {
+    setStartOverPending(false);
+    void clearAccount()
+      .then((cleared) => {
+        $accountStatus.set(cleared);
+        setStep({ name: "mbox" });
+      })
+      .catch((cause: unknown) => {
+        setStep(errorStep(cause));
+      });
+  }, []);
 
   const backToImport = useCallback(() => {
     setStep({ name: "mbox" });
   }, []);
 
   let progressLineText: string | null = null;
-  if (view.name === "progress" && !closeReady) {
-    progressLineText = progressLine(view.done, view.total);
+  if (step.name === "progress" && !closeReady) {
+    progressLineText = progressLine(step.done, step.total);
   }
 
   const progressPercent =
-    view.name === "progress" && view.total > 0
-      ? percent(view.done, view.total)
+    step.name === "progress" && step.total > 0
+      ? percent(step.done, step.total)
       : undefined;
 
   return {
     step,
-    view,
+    startOverPending,
     swapTarget,
     currentSource,
     closable,
@@ -298,6 +312,8 @@ export function useAddAccountFlow(
     cancelSwap,
     retryFromError,
     startOver,
+    confirmStartOver,
+    cancelStartOver,
     backToImport,
     close,
   };

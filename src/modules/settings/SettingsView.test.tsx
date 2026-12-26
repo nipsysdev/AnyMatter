@@ -53,7 +53,7 @@ describe("SettingsView", () => {
     render(<SettingsView />);
 
     expect(screen.getByText("Reset local data")).toBeDefined();
-    expect(screen.getByText(/re-syncs from your mail client/)).toBeDefined();
+    expect(screen.getByText(/Wipes the imported archive/)).toBeDefined();
     expect(screen.getByRole("button", { name: "Quit AnyMatter" })).toBeDefined();
     expect(screen.getByText(/stop the local model/)).toBeDefined();
   });
@@ -63,7 +63,7 @@ describe("SettingsView", () => {
     render(<SettingsView />);
 
     armReset();
-    expect(screen.getByText("Wipe mirror and ledger?")).toBeDefined();
+    expect(screen.getByText("Wipe archive and ledger?")).toBeDefined();
     expect(calls).not.toContain(COMMANDS.storeReset);
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

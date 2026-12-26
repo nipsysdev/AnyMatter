@@ -6,21 +6,18 @@ use crate::store::Store;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
-    Apple,
     Mbox,
 }
 
 impl SourceKind {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::Apple => "apple",
             Self::Mbox => "mbox",
         }
     }
 
     fn from_db(value: &str) -> Option<Self> {
         match value {
-            "apple" => Some(Self::Apple),
             "mbox" => Some(Self::Mbox),
             _ => None,
         }
@@ -34,9 +31,8 @@ pub(crate) struct ActiveSource {
     pub address: Option<String>,
 }
 
-/// The registry row one command call created, with the full identity
-/// captured at insert: the rollback may only ever delete THIS row,
-/// even if a wipe + re-insert later reused the id.
+/// The full identity captured at insert: the rollback may only ever delete THIS row, even if a
+/// wipe + re-insert later reused the id.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct ActiveSourceRow {
     pub id: i64,
@@ -54,9 +50,7 @@ pub struct AccountSource {
     pub address: Option<String>,
 }
 
-/// The one active-source SELECT: the row's identity and kind read
-/// together, so every consumer (status reads, guards, the import
-/// freshness gate) runs one query shape.
+/// Row identity and kind read together; every consumer runs one query shape.
 pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     use rusqlite::OptionalExtension;
     let row: Option<(String, String, Option<String>, i64)> = store
@@ -97,9 +91,9 @@ pub(crate) fn active_source_row_id(store: &Store) -> Option<i64> {
     active_source_row(store).map(|(_, id)| id)
 }
 
-/// Insert the one active source and return its row identity. A lost
-/// check-then-insert race lands on the partial unique index and
-/// answers `source_exists`.
+/// Stable error codes only: the raw sqlite/open detail goes to stderr, the code reaches the
+/// webview. A lost check-then-insert race lands on the partial unique index and answers
+/// `source_exists`.
 pub(crate) fn insert_active(
     store: &Store,
     kind: SourceKind,
@@ -120,10 +114,10 @@ pub(crate) fn insert_active(
             eprintln!("[anymatter:account] source insert failed: store closed");
             Err(ERR_STORE_UNAVAILABLE)
         }
-        Some(Err(error)) => {
+        Some(Err(e)) => {
             let unique_race =
-                error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation);
-            let sql_code = error.sqlite_error_code();
+                e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation);
+            let sql_code = e.sqlite_error_code();
             eprintln!("[anymatter:account] source insert failed (sql_code={sql_code:?})");
             if unique_race {
                 Err(ERR_SOURCE_EXISTS)
@@ -139,13 +133,10 @@ pub(crate) fn insert_active(
     }
 }
 
-/// Roll back the row a failed import created: matched by the full
-/// identity captured at insert, so a row a different, later command
-/// created can never be deleted even if a wipe made SQLite reuse the
-/// id. A failed or store-closed first attempt gets one reopen-and-
-/// retry; when even that leaves the row behind the dedicated
-/// `rollback_failed` code answers — the command must never report the
-/// original import failure as if the row were gone.
+/// Rollback matches by the FULL identity captured at insert, not the id — a wipe can make SQLite reuse ids, and
+/// a row a different, later command created must never be deleted. A failed or store-closed first attempt gets
+/// one reopen-and-retry; when even that leaves the row behind, the dedicated `rollback_failed` code answers —
+/// never report the import failure as if the row were gone.
 pub(crate) fn delete_source_row(store: &Store, row: &ActiveSourceRow) -> Result<(), &'static str> {
     use super::errors::ERR_ROLLBACK_FAILED;
     let delete = || -> Option<rusqlite::Result<usize>> {
@@ -188,7 +179,7 @@ pub(crate) fn set_source_address(
     let written = store.with_conn(|conn| -> rusqlite::Result<usize> {
         conn.execute(
             "UPDATE sources SET address = ?1 WHERE id = ?2",
-            params![address, row_id],
+            rusqlite::params![address, row_id],
         )
     });
     match written {
@@ -245,23 +236,9 @@ mod tests {
     }
 
     #[test]
-    fn the_derived_address_round_trips_through_the_active_row() {
-        let (store, dir) = open_store("registry-address");
-        let created = insert_active(&store, SourceKind::Mbox, "Archive.mbox").unwrap();
-        set_source_address(&store, created.id, "owner@example.test").unwrap();
-        let active = active_source(&store).unwrap();
-        assert_eq!(active.address.as_deref(), Some("owner@example.test"));
-        assert_eq!(
-            active.label, "Archive.mbox",
-            "the label is untouched by the address stamp"
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn second_active_row_answers_the_stable_code_and_the_index_backstops() {
         let (store, dir) = open_store("registry-one-active");
-        insert_active(&store, SourceKind::Apple, "Apple Mail").unwrap();
+        insert_active(&store, SourceKind::Mbox, "Archive 2023").unwrap();
         assert_eq!(
             insert_active(&store, SourceKind::Mbox, "Archive"),
             Err(ERR_SOURCE_EXISTS),
@@ -280,6 +257,20 @@ mod tests {
     }
 
     #[test]
+    fn the_derived_address_round_trips_through_the_active_row() {
+        let (store, dir) = open_store("registry-address");
+        let created = insert_active(&store, SourceKind::Mbox, "Archive.mbox").unwrap();
+        set_source_address(&store, created.id, "owner@example.test").unwrap();
+        let active = active_source(&store).unwrap();
+        assert_eq!(active.address.as_deref(), Some("owner@example.test"));
+        assert_eq!(
+            active.label, "Archive.mbox",
+            "the label is untouched by the address stamp"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_closed_store_insert_answers_the_stable_code() {
         let dir = crate::store::testutil::scratch("registry-closed");
         let store = Store::new(dir.join("anymatter.db"));
@@ -293,7 +284,7 @@ mod tests {
     #[test]
     fn reset_wipes_the_registry() {
         let (store, dir) = open_store("registry-reset");
-        insert_active(&store, SourceKind::Apple, "Apple Mail").unwrap();
+        insert_active(&store, SourceKind::Mbox, "Archive 2023").unwrap();
         store.reset(2_000).unwrap();
         assert_eq!(active_source(&store), None);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -385,8 +376,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(survivors(&store), 1, "the other command's row survives");
-        // A near-miss identity (same id and label, different created_at)
-        // must not delete either.
+        // A near-miss identity (same id and label, different created_at) must not delete either.
         let stale = ActiveSourceRow {
             created_at_unix_ms: created.created_at_unix_ms + 1,
             ..created.clone()
@@ -423,9 +413,8 @@ mod tests {
         let dir = crate::store::testutil::scratch("rollback-unopenable");
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, b"").unwrap();
-        // The db path runs through a regular file, so neither the
-        // first attempt nor the reopen inside the rollback can reach
-        // the row: the failure must be answered, never swallowed.
+        // Neither the first attempt nor the reopen can reach the row: the failure must be
+        // answered, never swallowed.
         let store = Store::new(blocker.join("anymatter.db"));
         let row = ActiveSourceRow {
             id: 1,

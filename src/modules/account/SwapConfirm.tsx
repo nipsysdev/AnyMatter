@@ -8,14 +8,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import type { AddAccountFlow } from "./useAddAccountFlow";
-
-// The swap target is the dropped file's path; name it the way the
-// dialog did when the user chose it.
-function basenameLabel(path: string | null): string | null {
-  if (path === null) return null;
-  const lastSlash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return path.slice(lastSlash + 1);
-}
+import { WIPE_ALL_WARNING } from "./copy";
+import { fileLabel } from "./basename";
 
 export default function SwapConfirm({
   flow,
@@ -27,12 +21,10 @@ export default function SwapConfirm({
       <AlertDialogHeader>
         <AlertDialogTitle>
           Replace {flow.currentSource?.label ?? "your current source"} with{" "}
-          {basenameLabel(flow.swapTarget) ?? "a .mbox file"}?
+          {fileLabel(flow.swapTarget) ?? "a .mbox file"}?
         </AlertDialogTitle>
         <AlertDialogDescription>
-          Switching replaces your current source. Everything AnyMatter
-          holds goes — the mail, the index, and every note, fact, and
-          filing made on it. This cannot be undone.
+          Switching replaces your current source. {WIPE_ALL_WARNING}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>

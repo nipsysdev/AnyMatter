@@ -1,13 +1,8 @@
-//! Aggregated progress registry for the app's static set of
-//! background jobs (extraction backfill, embedding backfill).
-//! One slot per job id, updated at the owning loop's tick boundaries;
-//! a `jobs://status` event (full snapshot, change-only) and the
-//! `jobs_status` command expose it.
-//!
-//! PRIVACY: slots carry phases, aggregate counts, static ids, and
-//! fixed-string messages (fetch failures) only — never
-//! message-derived data. A job that hasn't advanced doesn't re-emit;
-//! a timestamp-only touch is not an advance.
+//! Aggregated progress registry for the app's static set of background jobs: one slot per job id, updated at
+//! the owning loop's tick boundaries; exposed through the `jobs://status` event (full snapshot, change-only)
+//! and the `jobs_status` command. PRIVACY: slots carry phases, aggregate counts, static ids, and fixed-string
+//! messages only, never message-derived data; a job that hasn't advanced doesn't re-emit, a timestamp-only
+//! touch is not an advance.
 
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,9 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const JOBS_EVENT: &str = "jobs://status";
 
-/// The static job set — wire ids are the snake_case names; labels are
-/// frontend-side. `ALL` fixes both the slot order and the snapshot
-/// order to the declaration order below.
+/// `ALL` fixes both the slot order and the snapshot order to the declaration order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobId {
@@ -51,9 +44,7 @@ pub struct JobProgress {
     pub processed: u64,
     pub total: u64,
     pub updated_at_unix_ms: u64,
-    /// Plain-language error detail for Error phases that carry one
-    /// (fixed strings, e.g. the model-fetch failures); absent
-    /// otherwise.
+    /// Fixed strings, e.g. the model-fetch failures; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -107,9 +98,7 @@ fn status_of(slots: &[JobProgress; 2]) -> JobsStatus {
     }
 }
 
-/// Pure slot update: mutate one job's slot, refreshing its timestamp
-/// from `now_ms`, and return the full snapshot only when
-/// (phase, processed, total, message) actually moved.
+/// Return the full snapshot only when (phase, processed, total, message) actually moved.
 fn apply_slot(
     slots: &mut [JobProgress; 2],
     id: JobId,
@@ -146,9 +135,7 @@ fn apply_slot_with_message(
     Some(status_of(slots))
 }
 
-/// Pure registry reset: drive every slot to its initial state. The
-/// returned snapshot (when anything moved) is taken after the last
-/// applied slot, so it already reflects every slot.
+/// The returned snapshot is taken after the last applied slot, so it already reflects every slot.
 fn apply_reset(slots: &mut [JobProgress; 2], now_ms: u64) -> Option<JobsStatus> {
     let mut status = None;
     for id in JobId::ALL {
@@ -157,8 +144,7 @@ fn apply_reset(slots: &mut [JobProgress; 2], now_ms: u64) -> Option<JobsStatus> 
     status
 }
 
-/// Change-only slot write under the lock: apply, log the transition
-/// (counts only), emit the full snapshot.
+/// Change-only slot write under the lock: apply, log the transition (counts only), emit the full snapshot.
 fn slot_write(
     app: &AppHandle,
     server: &JobsServer,
@@ -189,8 +175,7 @@ pub fn update(app: &AppHandle, id: JobId, phase: JobPhase, processed: u64, total
     }
 }
 
-/// Sticky error: the phase flips, the last counts stay, any earlier
-/// message clears.
+/// Sticky error: the phase flips, the last counts stay, any earlier message clears.
 pub fn report_error(app: &AppHandle, id: JobId) {
     let Some(server) = app.try_state::<JobsServer>() else {
         return;
@@ -225,9 +210,7 @@ pub fn report_error_with_message(app: &AppHandle, id: JobId, message: &str) {
     );
 }
 
-/// Registry-wide reset for a wiped store: the slots described data
-/// that no longer exists, so every slot returns to its initial state.
-/// A registry that is already fresh emits nothing.
+/// The slots described data that no longer exists; a registry that is already fresh emits nothing.
 pub fn reset(app: &AppHandle) {
     let Some(server) = app.try_state::<JobsServer>() else {
         return;
@@ -480,8 +463,7 @@ mod tests {
         );
     }
 
-    /// The embedding slot reports progress through the same apply path
-    /// as its sibling.
+    /// The embedding slot reports progress through the same apply path as its sibling.
     #[test]
     fn embedding_backfill_slot_updates_and_resets() {
         let mut slots = initial_slots();
@@ -570,8 +552,7 @@ mod tests {
             "wire shape: {wire}"
         );
 
-        // Same error twice emits nothing; a later plain update clears
-        // the message.
+        // Same error twice emits nothing; a later plain update clears the message.
         assert!(apply_slot_with_message(
             &mut slots,
             JobId::EmbeddingBackfill,

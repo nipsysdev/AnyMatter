@@ -25,24 +25,17 @@ fn shutdown(app: &tauri::AppHandle) {
     }
 }
 
-/// Close the main window's app: shut the MLX server down and exit.
-/// Called from the window-close path so closing the window quits the
-/// app.
+/// Closing the main window quits the app; called from the window-close path so shutdown still runs.
 fn quit_now(app: &tauri::AppHandle) {
     shutdown(app);
     app.exit(0);
 }
 
-/// CLI counterpart of the app's startup sweep: kill orphaned sidecar
-/// debris (ppid-1 processes executing the exact sidecar binary) before
-/// the front door may spawn a fresh instance. The sweep's job is
-/// old-world and dynamic-port debris only — the crash window between a
-/// consumer's death and its watchdog belongs to the watchdog's idle
-/// reaper, and a candidate whose argv speaks the front-door port is
-/// spared for adoption. The CLI has no bundled resources, so only an
-/// explicit ANYMATTER_MLX_SIDECAR resolves a path; external and
-/// model-less modes never spawn and never sweep. Best-effort — the
-/// result is ignored.
+/// CLI counterpart of the app's startup sweep: kill orphaned sidecar debris (ppid-1 processes executing the
+/// exact sidecar binary) before the front door may spawn a fresh instance; the crash window between a
+/// consumer's death and its watchdog belongs to the watchdog's idle reaper, and a candidate whose argv speaks
+/// the front-door port is spared for adoption. Only an explicit ANYMATTER_MLX_SIDECAR resolves a path; external
+/// and model-less modes never spawn and never sweep; best-effort — the result is ignored.
 pub fn cli_startup_sweep() {
     if let mlx::runtime::Runtime::Sidecar {
         sidecar: Some(bin), ..
@@ -58,13 +51,9 @@ fn quit(app: tauri::AppHandle) {
     quit_now(&app);
 }
 
-/// Standard macOS menu bar. The predefined Quit (⌘Q) terminates
-/// through ExitRequested — so shutdown still runs — and Close Window
-/// (⌘W) lands on our windows as a preventable CloseRequested. The
-/// Edit submenu exists for its key equivalents: WKWebView text
-/// fields have no working ⌘Z/⌘C/⌘V/⌘A without the menu items.
-/// Settings… (⌘,) raises the settings window in Rust — no webview
-/// event round-trip.
+/// The Edit submenu exists for its key equivalents: WKWebView text fields have no working
+/// ⌘Z/⌘C/⌘V/⌘A without the menu items. Quit (⌘Q) terminates through ExitRequested, so shutdown
+/// still runs; Settings… (⌘,) raises the settings window in Rust, no webview round-trip.
 fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let app_submenu = Submenu::with_items(
@@ -74,9 +63,8 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         &[
             &PredefinedMenuItem::about(
                 app,
-                // Explicit title and identity: the dev binary's
-                // executable name would otherwise title and fill the
-                // panel lowercase ("About anymatter").
+                // The dev binary's executable name would otherwise title the panel lowercase
+                // ("About anymatter").
                 Some("About AnyMatter"),
                 Some(AboutMetadata {
                     name: Some("AnyMatter".into()),
@@ -125,20 +113,16 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// SF Symbols are unreachable through tauri's menu API (its native
-/// icons are the frozen legacy NSImageName set), so symbol-backed
-/// rows get their glyphs set on the NSMenuItem directly —
-/// template-rendered, matched to the menu text in both appearances.
-/// Re-apply after any future set_menu call replaces the NSMenu.
+/// SF Symbols are unreachable through tauri's menu API (its native icons are the frozen legacy
+/// NSImageName set), so symbol-backed rows get their glyphs set on the NSMenuItem directly —
+/// template-rendered; re-apply after any future set_menu call.
 #[cfg(target_os = "macos")]
 fn set_menu_item_symbols() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{NSSize, NSString};
 
-    // Titles must match the ones used at item construction in
-    // build_app_menu ("Settings…", "About AnyMatter"): itemWithTitle
-    // is a literal match, and drift is visible only through the
+    // itemWithTitle is a literal match, and drift is visible only through the
     // missing-item/symbol log lines below.
     const ITEM_SYMBOLS: &[(&str, &str)] = &[
         ("Settings…", "gearshape"),
@@ -176,7 +160,7 @@ fn set_menu_item_symbols() {
 }
 
 /// ⌘, handler: the settings window is an ordinary window raised in
-/// Rust; a missing window is a no-op (nothing to raise).
+/// Rust. A missing window is a no-op (nothing to raise).
 fn open_settings_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
         ui::main_window::raise(app, &win);
@@ -185,10 +169,9 @@ fn open_settings_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Panic payloads can embed message-derived text (std slicing
-    // panics quote the offending string). Keep the location, drop the
-    // payload — unwinding containment in the body pipeline still
-    // catches the panic itself.
+    // Panic payloads can embed message-derived text (std slicing panics quote the offending
+    // string): keep the location, drop the payload — the body pipeline's unwinding containment
+    // still catches the panic.
     std::panic::set_hook(Box::new(|info| match info.location() {
         Some(loc) => eprintln!("[anymatter] panic at {loc}"),
         None => eprintln!("[anymatter] panic"),
@@ -197,9 +180,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .on_menu_event(|app, event| {
-            // ⌘,/Settings… raises the settings window in Rust — no
-            // webview event round-trip. The predefined Quit (⌘Q)
-            // terminates through ExitRequested, where shutdown runs.
+            // ⌘,/Settings… raises the settings window in Rust — no webview event round-trip.
             if event.id().as_ref() == "settings" {
                 open_settings_window(app);
             }
@@ -207,15 +188,12 @@ pub fn run() {
         .setup(|app| {
             build_app_menu(app)?;
 
-            // Data dir first: every managed server below needs it. The
-            // override env var and the default resolve in paths.rs —
-            // the only place in the app allowed to know the base.
+            // Data dir first: every managed server below needs it; paths.rs is the only place
+            // allowed to know the base.
             let data_dir = paths::data_dir(app.handle());
             match std::fs::create_dir_all(&data_dir) {
                 Ok(()) => {
-                    // The chmod runs even when the dir already existed
-                    // and the app owns it: a pre-created override dir
-                    // must not stay world-readable. Best-effort — the
+                    // A pre-created override dir must not stay world-readable; best-effort — the
                     // failure is logged and the launch continues.
                     let private = std::fs::Permissions::from_mode(0o700);
                     if let Err(error) = std::fs::set_permissions(&data_dir, private) {
@@ -232,47 +210,35 @@ pub fn run() {
                     );
                 }
             }
-            // The app-owned store (FTS index + classification ledger
-            // over the imported archive). Managed before the loops so
-            // that first call finds it.
+            // Managed before the loops so that first call finds it.
             let db_exists = data_dir.join("anymatter.db").exists();
             app.manage(store::Store::new(data_dir.join("anymatter.db")));
 
-            // A database on disk must be open before anything reads
-            // it: a closed store reads as empty through every registry
-            // query, which presents a working account as absent. The
-            // startup plan decides which loops run once the store is
-            // open.
+            // A database on disk must be open before anything reads it: a closed store reads as
+            // empty through every registry query, which presents a working account as absent.
             if let Some(store) = app.try_state::<store::Store>() {
                 if db_exists && store.ensure_open(store::now_unix_ms()).is_err() {
-                    // Error detail stays out of the log — it can
-                    // embed the db path; the store surfaces its
-                    // last_error through store_status.
+                    // Error detail can embed the db path; the store surfaces its last_error
+                    // through store_status.
                     eprintln!("[anymatter:store] startup open failed");
                 }
             }
 
-            // Aggregated background-job progress: one slot per static
-            // job id, fed by the ingest loops at their tick
-            // boundaries. Managed before autostart spawns them.
+            // Managed before autostart spawns them.
             app.manage(jobs::JobsServer::new());
 
             // Cancellation flags for in-flight asks, keyed by the
             // panel's request ids. Managed before the window can send.
             app.manage(ask::AskAborts::default());
 
-            // The loops are spawn-once guarded, so the plan's
-            // actions never multiply threads, and the plan is
-            // idempotent — the account_status read path runs it again
-            // after a successful late reopen. The open above is the
-            // plan's unconditional prefix; the plan decides only the
-            // source-dependent actions.
+            // The loops are spawn-once guarded and the plan is idempotent — the account_status
+            // read path runs it again after a successful late reopen; the open above is the
+            // plan's unconditional prefix.
             account::run_startup_plan(app.handle());
 
-            // MLX server lifecycle: acquire the shared SwiftLM sidecar through
-            // the front door; dev override ANYMATTER_MLX_BASE_URL reuses an
-            // external server instead of spawning. The sweep runs first so
-            // orphans from a crashed launch die before a fresh spawn.
+            // Acquire the shared SwiftLM sidecar through the front door; dev override
+            // ANYMATTER_MLX_BASE_URL reuses an external server instead. The sweep runs first so
+            // orphans die before a fresh spawn.
             app.manage(mlx::MlxServer::new());
             mlx::startup_sweep(app.handle());
             mlx::start(app.handle().clone());

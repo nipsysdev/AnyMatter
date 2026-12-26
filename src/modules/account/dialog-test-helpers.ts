@@ -6,7 +6,6 @@ import { $accountStatus, $accountStatusFailed } from "./store";
 import { mboxAccount, noSourceAccount } from "./fixtures";
 import { $jobs } from "../jobs/store";
 import { $mlxStatus } from "../mlx/store";
-import type { AccountStatus } from "./ipc";
 
 export const freshStatus = noSourceAccount();
 export const archiveStatus = mboxAccount("Archive");
@@ -24,20 +23,6 @@ export function loggingHandler(
   };
 }
 
-// The dialog reads the file label through the Tauri path API; answer
-// it the way the real command would.
-export function withBasename(
-  answers: Partial<Record<string, (payload?: unknown) => unknown>>,
-): Partial<Record<string, (payload?: unknown) => unknown>> {
-  return {
-    ...answers,
-    "plugin:path|basename": (payload?: unknown) => {
-      const path = (payload as { path: string }).path;
-      return path.slice(path.lastIndexOf("/") + 1);
-    },
-  };
-}
-
 // Fake timers power the connected-screen countdown, so all async
 // settling goes through timer advancement — waitFor's real timers
 // would hang under them.
@@ -47,8 +32,7 @@ export async function flush(ms = 0) {
   });
 }
 
-export const DROP_ZONE_LABEL =
-  "Drop your .mbox file or exported mailbox here";
+export const DROP_ZONE_LABEL = "Drop your .mbox file here";
 export const DRAG_INSIDE = { x: 60, y: 40 };
 export const DRAG_OUTSIDE = { x: 420, y: 320 };
 
@@ -75,11 +59,9 @@ export function dropFile(paths: string[], position: { x: number; y: number }) {
 
 export function setupDialogTest() {
   beforeEach(() => {
-    // Reset before the test installs its own mock, never after it: RTL's
-    // global cleanup unmounts at the end of the NEXT hook cycle, and an
-    // unmount whose unlisten lands on a cleared mock rejects unhandled
-    // (the rejection is created inside the API's combined unlisten, out
-    // of reach of any local catch).
+    // Reset before the test installs its own mock, never after it: RTL's global cleanup unmounts
+    // at the end of the NEXT hook cycle, and an unmount whose unlisten lands on a cleared mock
+    // rejects unhandled.
     clearMocks();
     vi.useFakeTimers();
     $accountStatus.set(null);
@@ -101,8 +83,4 @@ export async function dropAndSettle(path = "/Users/x/Mail/Archive.mbox") {
     dropFile([path], DRAG_INSIDE);
     await vi.advanceTimersByTimeAsync(0);
   });
-}
-
-export function mboxStatusFixture(): AccountStatus {
-  return mboxAccount("Archive");
 }

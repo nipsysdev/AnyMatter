@@ -13,7 +13,6 @@ import {
   loggingHandler,
   setupDialogTest,
   stubDropZoneRect,
-  withBasename,
 } from "./dialog-test-helpers";
 import { mockCommands } from "../../testing/mock-commands";
 import { $accountStatus } from "./store";
@@ -39,10 +38,10 @@ describe("switcher mode", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           account_clear: () => freshStatus,
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     $accountStatus.set(archiveStatus);
@@ -83,7 +82,7 @@ describe("switcher mode", () => {
     expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
     expect(
       screen.getByRole("button", {
-        name: "Drop your .mbox file or exported mailbox here",
+        name: "Drop your .mbox file here",
       }),
     ).toBeDefined();
   });
@@ -93,17 +92,17 @@ describe("switcher mode", () => {
     mockCommands(
       loggingHandler(
         log,
-        withBasename({
+        {
           jobs_status: () => jobsStatus(),
           // The backend answers the clear only after emitting the
-          // jobs://status reset; the real listener (initJobs) carries
-          // it into the atom.
+          // jobs://status reset. The real listener (initJobs)
+          // carries it into the atom.
           account_clear: () => {
             void emit(EVENTS.jobsStatus, jobsStatus());
             return freshStatus;
           },
           account_import_mbox: () => new Promise<AccountStatus>(() => {}),
-        }),
+        },
       ),
     );
     initJobs();

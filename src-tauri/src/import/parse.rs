@@ -1,11 +1,7 @@
-//! RFC 5322 message bytes → the import row fields, matching the
-//! parity shapes the Apple mirror writes (sync.rs): bare sender
-//! address, space-joined To+Cc recipients in header order, to_names
-//! JSON keyed by To-address in insertion order, unix-seconds dates
-//! from the Date header, plus the mids in-app threading consumes.
-//! Unparseable bytes yield an empty row — the message still imports,
-//! with NULL columns and a body the cleaning layer will reject; only
-//! the envelope sender is kept.
+//! RFC 5322 message bytes → the import row fields: bare sender address, space-joined To+Cc
+//! recipients, to_names JSON keyed by To-address in insertion order, unix-seconds dates, plus
+//! the mids threading consumes. Unparseable bytes yield an empty row — the message still
+//! imports, with only the envelope sender kept.
 
 use mail_parser::{Address, DateTime, MessageParser};
 use serde_json::{Map, Value};
@@ -49,10 +45,9 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     // a separate concern from body parseability.
     let sniff = SniffHeaders::from_raw_message(raw);
     // Delivered-To stamps the receiving mailbox; the raw scan reads it
-    // even when the MIME parse rejects the message. Trim: folded
-    // continuations are joined with spaces.
+    // even when the MIME parse rejects the message.
     let delivered_to =
-        raw_header(raw, "Delivered-To").and_then(|value| envelope_address(value.trim()));
+        raw_header(raw, b"Delivered-To").and_then(|value| envelope_address(value.trim()));
     let Some(message) = MessageParser::default().parse(raw) else {
         return ParsedMessage {
             sender: envelope_sender.and_then(envelope_address),
@@ -87,10 +82,8 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
             .find_map(|addr| addr.name.as_deref())
             .map(str::to_string),
     };
-    // When the From: header names no address and no display name
-    // either, the mbox delivery line's sender stands in — the
-    // identity the delivering agent recorded, kept only when it is
-    // itself an address.
+    // When the From: header names no address and no display name, the mbox delivery line's
+    // sender stands in — kept only when it is itself an address.
     let sender = from
         .and_then(|addr| addr.address.as_deref().map(str::to_string))
         .or_else(|| {
@@ -125,11 +118,9 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     }
 }
 
-/// The mbox delivery line's sender joins the row only when it is
-/// itself an address: one optional bracket pair around a local@domain
-/// token with both sides non-empty, at most 254 chars, no stray
-/// brackets. Anything else — MAILER-DAEMON, bare names, oversized or
-/// malformed tokens — leaves the sender column NULL.
+/// The delivery line's sender joins only when it is itself an address: one optional bracket pair
+/// around a local@domain token, ≤254 chars, no stray brackets; anything else leaves the sender
+/// NULL.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
@@ -152,9 +143,7 @@ fn addresses<'a>(header: Option<&'a Address<'_>>) -> Vec<&'a mail_parser::Addr<'
     }
 }
 
-/// JSON object mapping To-address → display name or null, insertion
-/// order preserved (serde_json preserve_order) — the shape the Apple
-/// mirror's `json_group_object` subquery writes.
+/// JSON object mapping To-address → display name or null, insertion order preserved.
 fn to_names_json(to: &[&mail_parser::Addr]) -> String {
     let mut map = Map::new();
     for addr in to {
@@ -170,12 +159,10 @@ fn to_names_json(to: &[&mail_parser::Addr]) -> String {
     serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// The parser accepts impossible dates (Feb 30 rolls forward in the
-/// timestamp) and rewrites non-compliant ones into unrelated fields,
-/// so the parsed day/month/year are checked against the Date header's
-/// own tokens and the month's length. A header without an extractable
-/// day-month-year triple keeps the parser's verdict — obsolete forms
-/// it already handles must not gain new NULLs.
+/// The parser accepts impossible dates (Feb 30 rolls forward) and rewrites non-compliant ones
+/// into unrelated fields, so the parsed day/month/year are checked against the header's own
+/// tokens and the month's length; a header without an extractable triple keeps the parser's
+/// verdict.
 fn checked_date_sent(date: &DateTime, raw: &[u8]) -> Option<i64> {
     if let Some((day, month, year)) = raw_date_header(raw).as_deref().and_then(date_tokens) {
         if (day, month, year) != (date.day, date.month, date.year)
@@ -187,13 +174,18 @@ fn checked_date_sent(date: &DateTime, raw: &[u8]) -> Option<i64> {
     Some(date.to_timestamp())
 }
 
+/// The Date header's raw text with folded lines joined — the parsed value can disagree with
+/// exactly these tokens.
+fn raw_date_header(raw: &[u8]) -> Option<String> {
+    raw_header(raw, b"Date")
+}
+
 /// One message header's raw text with folded continuation lines
 /// joined, read straight from the message bytes — the parsed value can
 /// disagree with exactly these tokens. The first occurrence wins; a
 /// folded continuation never opens a header, and any later
 /// non-continuation line ends the scan.
-fn raw_header(raw: &[u8], name: &str) -> Option<String> {
-    let name_bytes = name.as_bytes();
+fn raw_header(raw: &[u8], name: &[u8]) -> Option<String> {
     let mut value: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
         // The CR belongs to the line ending: a lone CR is the blank
@@ -213,23 +205,17 @@ fn raw_header(raw: &[u8], name: &str) -> Option<String> {
             }
         } else if value.is_some() {
             break;
-        } else if line.len() > name_bytes.len()
-            && line[..name_bytes.len()].eq_ignore_ascii_case(name_bytes)
-            && line[name_bytes.len()] == b':'
+        } else if line.len() > name.len()
+            && line[..name.len()].eq_ignore_ascii_case(name)
+            && line[name.len()] == b':'
         {
-            value = Some(line[name_bytes.len() + 1..].to_vec());
+            value = Some(line[name.len() + 1..].to_vec());
         }
     }
     Some(String::from_utf8_lossy(&value?).into_owned())
 }
 
-fn raw_date_header(raw: &[u8]) -> Option<String> {
-    raw_header(raw, "Date")
-}
-
-/// First occurrence of each RFC 5322 core date token in the header:
-/// a 1–2 digit day, a 3-letter month name, a 4-digit year. Both
-/// token orders occur (day-month-year compliant, month-day asctime).
+/// First occurrence of each core date token; both token orders occur (day-month-year and month-day asctime).
 fn date_tokens(header: &str) -> Option<(u8, u8, u16)> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -407,17 +393,14 @@ mod tests {
         assert_eq!(parsed.sender_name, None);
     }
 
-    /// The fallback fires only when the From: header yields no
-    /// address — a parsed header sender wins.
+    /// The fallback fires only when the From: header yields no address — a parsed header sender wins.
     #[test]
     fn header_sender_wins_over_envelope_sender() {
         let parsed = parse_message(b"From: ann@x.test\n\nbody\n", Some("daemon@example.com"));
         assert_eq!(parsed.sender.as_deref(), Some("ann@x.test"));
     }
 
-    /// A From: header with a display name but no address keeps the
-    /// header's name and stays sender-less — the envelope never
-    /// mixes into a header-declared identity.
+    /// A display name without an address keeps the header's name and stays sender-less.
     #[test]
     fn display_name_only_header_keeps_name_and_skips_envelope() {
         let parsed = parse_message(b"From: Foo Bar\n\nbody\n", Some("daemon@example.com"));
@@ -425,8 +408,7 @@ mod tests {
         assert_eq!(parsed.sender_name.as_deref(), Some("Foo Bar"));
     }
 
-    /// The envelope token stands in only when it is itself an
-    /// address: bare, or one bracket pair around one.
+    /// The envelope token stands in only when it is itself an address: bare, or one bracket pair around one.
     #[test]
     fn envelope_sender_kept_only_when_it_is_an_address() {
         let parsed = parse_message(b"Subject: bare\n\nbody\n", Some("<bounce@host.example>"));
@@ -464,9 +446,7 @@ mod tests {
         assert_eq!(parsed.sender, None);
     }
 
-    /// A Feb 30 header parses silently into a March timestamp, and a
-    /// missing-comma header parses into unrelated fields — both yield
-    /// NULL rather than a wrong date.
+    /// A Feb 30 header and a missing-comma header both yield NULL rather than a wrong date.
     #[test]
     fn impossible_and_noncompliant_dates_are_rejected() {
         let parsed = parse_message(
@@ -512,9 +492,7 @@ mod tests {
         assert_eq!(parsed.date_sent, Some(1_740_060_245));
     }
 
-    /// CRLF headers: a lone CR is the blank line ending the header
-    /// block, not a folded continuation — body text never joins the
-    /// Date value.
+    /// CRLF headers: a lone CR is the blank line ending the header block, not a folded continuation.
     #[test]
     fn crlf_blank_line_ends_the_header_scan() {
         let raw =
@@ -531,8 +509,7 @@ mod tests {
         assert!(parsed.date_sent.is_some());
     }
 
-    /// Single-digit days are compliant RFC 5322; the guard passes
-    /// them through unchanged.
+    /// Single-digit days are compliant RFC 5322; the guard passes them through unchanged.
     #[test]
     fn single_digit_day_date_is_unchanged() {
         let parsed = parse_message(

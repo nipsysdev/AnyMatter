@@ -1,8 +1,6 @@
-//! Deterministic seed of the person/shared-mailbox projection:
-//! existence by query over the mirror (no model, no facts), aliases
-//! with the strongest available provenance, display names through
-//! the survivorship tiers, and person sightings for every live
-//! message. The laws live in the `super` module docblock.
+//! Deterministic seed of the person/shared-mailbox projection: existence by query, aliases with
+//! the strongest provenance, display names through the survivorship tiers, sightings for every
+//! live message. The laws live in the `super` module docblock.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,9 +12,8 @@ use crate::store::facts::{effective_facts_by_kind, FactOutcome, FactStatus};
 
 use super::{KbCounts, MATTER_ID_BAND_BASE};
 
-/// Canonical addresses observed as senders of live messages, in
-/// ascending BINARY lexicographic order — the first-assignment order
-/// for addresses the map does not hold yet.
+/// Canonical addresses observed as senders, ascending BINARY order — the first-assignment order
+/// for addresses the map does not hold.
 fn observed_addresses(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     let mut stmt = tx.prepare(
         "SELECT DISTINCT lower(sender) FROM messages
@@ -27,16 +24,10 @@ fn observed_addresses(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
     rows.collect()
 }
 
-/// The next free person id. With an empty map (a store's first ever
-/// allocation, or the one-time upgrade from stores whose events were
-/// written against the lexicographic allocation) allocation starts
-/// at 1 and reproduces that order, so pre-map events bind exactly
-/// where their writers saw them. Once the map holds anything, the
-/// next id is one past the largest id below the matter band that the
-/// map, the live projection, or any ledger event column names — an
-/// id is never offered to a second address, and the band bound keeps
-/// person allocation out of the matter and org bands. Allocation
-/// refuses at the band boundary rather than leaking into it.
+/// The next free person id: with an empty map allocation starts at 1 and reproduces the binary lexicographic
+/// order, so pre-map events bind exactly where their writers saw them; once the map holds anything, the next id
+/// is one past the largest id below the matter band that the map, the projection, or any ledger event column
+/// names — an id is never offered twice, and allocation refuses at the band boundary.
 fn next_person_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     let map_largest: Option<i64> = tx.query_row(
         "SELECT MAX(entity_id) FROM entity_id_assignments",
@@ -71,9 +62,7 @@ fn next_person_entity_id(tx: &Transaction<'_>) -> rusqlite::Result<i64> {
     Ok(next)
 }
 
-/// The fixed refusal for a person id space consumed up to the matter
-/// band — unreachable with real address volumes, but the band law
-/// holds by construction, not by luck.
+/// Unreachable with real address volumes, but the band law holds by construction, not by luck.
 fn person_id_space_exhausted() -> rusqlite::Error {
     rusqlite::Error::InvalidParameterName("person entity id space exhausted".to_string())
 }
@@ -86,9 +75,8 @@ fn assigned_ids(tx: &Transaction<'_>) -> rusqlite::Result<HashMap<String, i64>> 
     rows.collect()
 }
 
-/// Earliest live message per canonical address (date, then rowid): the
-/// alias row's provenance anchor and first-seen date — one ordered
-/// pass over the mirror instead of a query per address.
+/// Earliest live message per canonical address — alias provenance anchor and first-seen date in
+/// one ordered pass.
 fn first_messages(
     tx: &Transaction<'_>,
 ) -> rusqlite::Result<HashMap<String, (Option<String>, i64)>> {
@@ -113,9 +101,8 @@ fn first_messages(
     Ok(first)
 }
 
-/// The fact-backed display tiers per canonical address: the newest
-/// user word, else the newest live model row (layer-0 promotes model
-/// rows only at at-least-two distinct-message sightings).
+/// The newest user word, else the newest live model row (layer-0 promotes model rows only at ≥2
+/// distinct-message sightings).
 pub(super) struct NameTiers {
     user: Option<FactOutcome>,
     signature: Option<FactOutcome>,
@@ -176,10 +163,8 @@ pub(super) fn contact_fact_tiers(
     Ok(tiers)
 }
 
-/// The header-tier name per canonical address: the variant with the
-/// latest sighting date wins, equal dates break lexicographically to
-/// the greater name. One GROUP BY pass instead of a query per entity,
-/// so the first-open heal stays linear in the mirror.
+/// The header-tier name: latest sighting date wins, equal dates break lexicographically to the
+/// greater name — one GROUP BY pass.
 pub(super) type HeaderNames = HashMap<String, (String, i64)>;
 
 pub(super) fn newest_header_names(tx: &Transaction<'_>) -> rusqlite::Result<HeaderNames> {
@@ -214,9 +199,7 @@ pub(super) fn newest_header_names(tx: &Transaction<'_>) -> rusqlite::Result<Head
     Ok(best)
 }
 
-/// The survivorship rule over one entity's canonical addresses:
-/// user word > corroborated fact name > most-recent header name >
-/// smallest bare address. Returns the display value and its tier.
+/// Survivorship: user word > corroborated fact name > most-recent header name > smallest bare address.
 pub(super) fn survivorship(
     tiers: &HashMap<String, NameTiers>,
     headers: &HeaderNames,
@@ -262,10 +245,8 @@ pub(super) fn survivorship(
     (bare.to_string(), "header")
 }
 
-/// The latest user-override name alias on the entity: the top
-/// survivorship tier. Recomputes resolve it before any fact or
-/// header tier, so an override pin survives later merges, splits,
-/// and unlinks regardless of replay order.
+/// The latest user-override name alias on the entity: recomputes resolve it before any fact or
+/// header tier, so a pin survives later merges, splits, and unlinks regardless of replay order.
 fn pinned_user_name(tx: &Transaction<'_>, entity_id: i64) -> rusqlite::Result<Option<String>> {
     tx.query_row(
         "SELECT value FROM entity_aliases
@@ -277,10 +258,8 @@ fn pinned_user_name(tx: &Transaction<'_>, entity_id: i64) -> rusqlite::Result<Op
     .optional()
 }
 
-/// Recompute one entity's display columns from its current address
-/// aliases; a no-op for entities without a persons row. `at_ms` is
-/// the ledger event driving the recompute — the projection is
-/// clock-free, so wall time never lands in the row.
+/// Recompute one entity's display columns from its current address aliases; `at_ms` is the
+/// driving ledger event — the projection is clock-free.
 pub(super) fn recompute_person_display(
     tx: &Transaction<'_>,
     tiers: &HashMap<String, NameTiers>,
@@ -312,8 +291,7 @@ pub(super) fn recompute_person_display(
     Ok(())
 }
 
-/// An entity's canonical address aliases, ascending — the first is
-/// the bare-address fallback.
+/// An entity's canonical address aliases, ascending — the first is the bare-address fallback.
 pub(super) fn entity_addresses(
     tx: &Transaction<'_>,
     entity_id: i64,
@@ -327,14 +305,9 @@ pub(super) fn entity_addresses(
     rows.collect()
 }
 
-/// Seed entities, type-detail rows, aliases, and display names for
-/// every observed sender address; the caller's transaction makes the
-/// whole pass atomic with the sightings and replay that follow.
-/// Ids come from the persistent assignment map: an address the map
-/// holds keeps its id forever, an unseen address takes the next free
-/// id and its assignment row lands in the same transaction. All
-/// stamps derive from the mirror (first-seen dates); the pass is
-/// clock-free.
+/// Seed entities, type-detail rows, aliases, and display names for every observed sender address; the caller's
+/// transaction makes the pass atomic with the sightings and replay that follow. Ids come from the persistent
+/// assignment map; all stamps derive from the messages — the pass is clock-free.
 pub(super) fn rebuild_persons(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts> {
     let addresses = observed_addresses(tx)?;
     let tiers = contact_fact_tiers(tx)?;
@@ -424,10 +397,8 @@ pub(super) fn rebuild_persons(tx: &Transaction<'_>) -> rusqlite::Result<KbCounts
     Ok(counts)
 }
 
-/// One sighting row per (person entity, message, role): senders map
-/// to 'from', recipient tokens to 'to' (to_names membership) or
-/// 'cc', direction follows the own-address set, conversation ids and
-/// dates pass through from the message.
+/// One sighting row per (person entity, message, role): senders→'from', recipient tokens→'to' or
+/// 'cc', direction follows the own-address set.
 pub(super) fn record_sightings(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     let mut persons_by_address: HashMap<String, Vec<i64>> = HashMap::new();
     {
@@ -451,9 +422,7 @@ pub(super) fn record_sightings(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     write_sightings(tx, &persons_by_address)
 }
 
-/// Mint the sighting rows for every (address, entity) pair in the
-/// map across all live messages — the seed pass over the full person
-/// book and the retype arm over one entity share this walk.
+/// The seed pass over the full person book and the retype arm share this walk.
 pub(super) fn write_sightings(
     tx: &Transaction<'_>,
     persons_by_address: &HashMap<String, Vec<i64>>,
