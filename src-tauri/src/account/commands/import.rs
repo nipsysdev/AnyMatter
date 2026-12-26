@@ -9,7 +9,8 @@ use crate::account::errors::{
 };
 use crate::account::progress::{progress_emit_due, AccountProgress, ACCOUNT_EVENT};
 use crate::account::registry::{
-    active_source_row_id, delete_source_row, insert_active, ActiveSourceRow, SourceKind,
+    active_source_row_id, delete_source_row, insert_active, set_source_address, ActiveSourceRow,
+    SourceKind,
 };
 
 /// Backend path validation for mbox imports (the webview check is advisory only): accepts a
@@ -90,7 +91,13 @@ fn import_body(app: &AppHandle, path: &str) -> Result<AccountStatus, String> {
     );
 
     match result {
-        Ok(_) => {
+        Ok(report) => {
+            // The address stamp is presentation metadata: a failed stamp keeps the import's success on the label fallback.
+            if let Some(address) = report.owner_address.as_deref() {
+                if let Err(code) = set_source_address(&store, created.id, address) {
+                    eprintln!("[anymatter:account] address stamp failed (code={code})");
+                }
+            }
             crate::ingest::spawn_kb_loops(app.clone());
             eprintln!("[anymatter:account] source active (kind=mbox)");
             Ok(account_status_snapshot(app))

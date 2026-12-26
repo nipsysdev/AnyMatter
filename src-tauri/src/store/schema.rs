@@ -30,7 +30,7 @@ pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 /// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped
 /// and recreated at open; every schema change ships as a SCHEMA_VERSION bump plus the CREATE
 /// text below, never an in-place upgrade.
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 /// The complete current schema, created in one transaction on a fresh file or after a stamp-mismatch wipe.
 /// Facts, filings, extractions and the KB-adjacent tables carry no FK to the message store on purpose — their
@@ -471,6 +471,8 @@ CREATE TABLE sources (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('mbox')),
   label TEXT NOT NULL,
+  -- The mailbox owner's derived address; NULL keeps the label as the identity.
+  address TEXT,
   active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at_unix_ms INTEGER NOT NULL
 );

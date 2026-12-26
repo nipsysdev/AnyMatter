@@ -13,7 +13,9 @@ import { fileLabel } from "./basename";
 import {
   $accountStatus,
   $accountStatusFailed,
+  $importing,
   closeAccountDialog,
+  openImportWindow,
   retryAccountStatus,
   type AccountDialogMode,
 } from "./store";
@@ -117,11 +119,12 @@ export function useAddAccountFlow(
   const importInFlight = useRef(false);
   const account = useStore($accountStatus);
   const currentSource = account?.source ?? null;
-  const closable = mode === "switcher";
+  const closable = mode !== "first-run";
 
   const runImport = useCallback((path: string) => {
     if (importInFlight.current) return;
     importInFlight.current = true;
+    openImportWindow();
     setStep({
       name: "progress",
       fileLabel: fileLabel(path),
@@ -136,6 +139,8 @@ export function useAddAccountFlow(
       })
       .catch((cause: unknown) => {
         importInFlight.current = false;
+        // The error step owns the flow; close the header loader here.
+        $importing.set(false);
         setStep(errorStep(cause));
       });
   }, []);

@@ -6,6 +6,7 @@
 //! counts and fixed codes only.
 
 mod mboxrd;
+mod owner;
 mod parse;
 mod threading;
 
@@ -79,13 +80,14 @@ impl MailboxKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportReport {
     pub messages: u64,
     pub conversations: u64,
     pub bodies_ready: u64,
     pub bodies_unavailable: u64,
     pub mailbox_mail_rowid: i64,
+    pub owner_address: Option<String>,
 }
 
 pub fn import_mbox(
@@ -171,6 +173,7 @@ fn import_mbox_bytes_with_progress(
         .iter()
         .map(|m| parse_message(&m.bytes, Some(&m.envelope_sender)))
         .collect();
+    let owner_address = owner::derive_owner_address(kind, &parsed);
     let bodies: Vec<Option<String>> = messages
         .iter()
         .map(|m| clean_message_bytes(&m.bytes))
@@ -196,6 +199,7 @@ fn import_mbox_bytes_with_progress(
                 bodies: &bodies,
                 messages: &threading_input,
                 threads: &threads,
+                owner_address,
                 progress,
             },
         )
@@ -422,6 +426,7 @@ struct ImportBatch<'a> {
     bodies: &'a [Option<String>],
     messages: &'a [ThreadMessage],
     threads: &'a Threads,
+    owner_address: Option<String>,
     progress: &'a mut dyn FnMut(u64, u64),
 }
 
@@ -435,6 +440,7 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
         bodies,
         messages,
         threads,
+        owner_address,
         progress,
     } = batch;
     let tx = conn.unchecked_transaction().map_err(store_err)?;
@@ -612,6 +618,7 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
         bodies_ready,
         bodies_unavailable: bodies.len() as u64 - bodies_ready,
         mailbox_mail_rowid: ids.mailbox_rowid,
+        owner_address,
     })
 }
 

@@ -9,14 +9,13 @@
   flex-direction: column;
 }
 
-/* Overlay title bar: the traffic lights sit over the toolbar's left
-   pad; the bar itself is the window drag region. */
+/* macOS title-bar height (32pt on Tahoe): the system centers the traffic lights in that band. */
 .toolbar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 52px;
+  height: 32px;
   padding: 0 12px 0 84px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.08);
   user-select: none;

@@ -12,7 +12,7 @@ import {
   stubDropZoneRect,
 } from "./dialog-test-helpers";
 import { $accountStatusFailed } from "./store";
-import { mboxAccount } from "./account-test-fixtures";
+import { mboxAccount } from "./fixtures";
 import { mockCommands } from "../../testing/mock-commands";
 
 setupDialogTest();
@@ -143,7 +143,7 @@ describe("escape hatch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start over" }));
     await flush();
 
-    //  A source stands behind Start over, so the wipe waits behind the same confirmation the switcher shows.
+    // A source stands behind Start over, so the wipe waits behind the same confirmation the switcher shows.
     expect(log.some((call) => call.cmd === "account_clear")).toBe(false);
     expect(screen.getByText(/Everything AnyMatter holds goes/)).toBeDefined();
 

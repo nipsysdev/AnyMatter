@@ -42,6 +42,7 @@ pub(super) fn account_status_snapshot(app: &AppHandle) -> AccountStatus {
         source: source.map(|active| AccountSource {
             kind: active.kind,
             label: active.label,
+            address: active.address,
         }),
         message_count,
     }
@@ -86,6 +87,7 @@ mod tests {
         let mbox = ActiveSource {
             kind: SourceKind::Mbox,
             label: "Archive".to_string(),
+            address: None,
         };
         assert_eq!(source_guard(None), Ok(()));
         // Any active source blocks: a same-stem retry could import a

@@ -31,4 +31,10 @@ mod tests {
         assert!(source_active(app.handle()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn the_gate_defaults_to_inactive() {
+        let app = tauri::test::mock_app();
+        assert!(!source_active(app.handle()));
+    }
 }

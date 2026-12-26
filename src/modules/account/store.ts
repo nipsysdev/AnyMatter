@@ -1,8 +1,13 @@
 import { atom } from "nanostores";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { fetchAccountStatus, type AccountStatus } from "./ipc";
+import {
+  fetchAccountStatus,
+  onAccountProgress,
+  type AccountStatus,
+} from "./ipc";
+import { $jobs, type JobsStatus } from "../jobs/store";
 
-export type AccountDialogMode = "first-run" | "switcher";
+export type AccountDialogMode = "first-run" | "switcher" | "settings";
 
 export type AccountDialog = { mode: AccountDialogMode } | null;
 
@@ -15,6 +20,39 @@ export const $accountStatus = atom<AccountStatus | null>(null);
 export const $accountStatusFailed = atom(false);
 
 export const $accountDialog = atom<AccountDialog>(null);
+
+// Holds from the import invocation until both backfill slots report — the import's answer and a mid-import status refresh both land too early to close it; a slot error or a source wipe closes it early.
+export const $importing = atom(false);
+
+// A slot stamp only satisfies the handoff once it lands after the import started — leftovers from a swapped-out import never count.
+let importStartedAtMs = 0;
+
+function importHandoverReached(status: JobsStatus | null): boolean {
+  const jobs = status?.jobs ?? [];
+  return (
+    jobs.length > 0 &&
+    jobs.every((job) => job.updatedAtUnixMs > importStartedAtMs)
+  );
+}
+
+$jobs.subscribe((status) => {
+  if (!$importing.get()) return;
+  const failed = status?.jobs.some((job) => job.phase === "error") ?? false;
+  if (failed || importHandoverReached(status)) {
+    $importing.set(false);
+  }
+});
+
+$accountStatus.subscribe((status) => {
+  // A wipe leaves nothing for the loader to cover.
+  if (status !== null && status.source === null) $importing.set(false);
+});
+
+// Opens at the import invocation, not the first throttled progress event.
+export function openImportWindow(): void {
+  importStartedAtMs = Date.now();
+  $importing.set(true);
+}
 
 export const STATUS_RETRY_DELAYS_MS = [250, 1000, 4000] as const;
 
@@ -92,6 +130,13 @@ export function initAccount(): void {
   if (inited) return;
   inited = true;
   pullAccountStatus();
+  onAccountProgress((progress) => {
+    if (progress.phase === "importing") {
+      openImportWindow();
+    }
+  }).catch((cause: unknown) => {
+    console.error("[anymatter] account progress listener failed:", cause);
+  });
   getCurrentWindow()
     .onFocusChanged(({ payload: focused }) => {
       if (focused) pullAccountStatus();

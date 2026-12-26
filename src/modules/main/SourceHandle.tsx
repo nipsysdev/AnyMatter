@@ -1,87 +1,210 @@
 import "./SourceHandle.css";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
-import {
-  $accountStatus,
-  openAccountDialog,
-} from "../account/store";
+import { $accountStatus, $importing } from "../account/store";
+import { sourceIdentity } from "../account/identity";
 import type { AccountStatus } from "../account/ipc";
 import { $jobs, type JobsStatus } from "../jobs/store";
+import {
+  EtaTracker,
+  selectActiveJob,
+  type ProgressSample,
+} from "../jobs/eta";
+import {
+  hasRecordedError,
+  isPipelineBusy,
+  selectPopoverStatus,
+} from "../pipeline-status";
 import { $mlxStatus, type MlxStatus } from "../mlx/store";
 import { $storeStatus, type StoreStatus } from "../store/store";
-import { formatCount, percent } from "../../lib/format";
+import { percent } from "../../lib/format";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
-export type HandleState = { label: string; trailing: string | null };
+export type HandleIndicator =
+  | { kind: "spinner" }
+  | { kind: "progress"; percent: number }
+  | { kind: "error" };
 
-const SYNC_ERROR_TRAILING = "Sync error - open for details";
+export type HandleState = { label: string; indicator: HandleIndicator | null };
 
-// Trailing state priority: lifecycle ("Starting...") first, then any
-// recorded error, then the quiet index percentage. Error and state
-// text lives here. The detail rows (store notices, job progress)
-// live inside the dialog the handle opens.
+// Re-render cadence so the estimate ages even without job events.
+const TICK_MS = 1_000;
+
+// Deliberately not state-driven: the words are a heartbeat, not a phase readout.
+const AMBIENT_WORDS = ["Reading…", "Indexing…", "Preparing…"];
+const AMBIENT_ROTATE_MS = 3_000;
+const AMBIENT_FADE_MS = 200;
+
+function prefersReducedMotion(): boolean {
+  // jsdom and older webviews may not carry matchMedia at all.
+  return typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    : false;
+}
+
+// Priority: import spinner, then recorded error (the dot wins, loaders stop), then a loader while a job runs or the model has not landed — thin bar when the total is known, spinner when not.
 export function selectHandleState(
   account: AccountStatus | null,
+  importing: boolean,
   mlx: MlxStatus | null,
   store: StoreStatus | null,
   jobs: JobsStatus | null,
 ): HandleState | null {
   if (account === null || account.source === null) return null;
-  const label = accountLabel(account);
-  if (mlx === null || (mlx.phase !== "ready" && mlx.phase !== "failed")) {
-    return { label, trailing: "Starting..." };
+  const identity = sourceIdentity(account);
+  if (identity === null) return null;
+  if (importing) return { label: identity, indicator: { kind: "spinner" } };
+  if (hasRecordedError(mlx, store, jobs)) {
+    return { label: identity, indicator: { kind: "error" } };
   }
-  if (mlx.phase === "failed") {
-    return { label, trailing: "Model error - open for details" };
+  const runningJob = selectActiveJob(jobs);
+  if (runningJob !== null) {
+    return {
+      label: identity,
+      indicator: {
+        kind: "progress",
+        percent: percent(runningJob.processed, runningJob.total),
+      },
+    };
   }
-  if (jobs?.jobs.some((job) => job.phase === "error")) {
-    return { label, trailing: SYNC_ERROR_TRAILING };
-  }
-  if (store?.lastError !== null && store?.lastError !== undefined) {
-    return { label, trailing: SYNC_ERROR_TRAILING };
-  }
-  if (store?.lastSyncError !== null && store?.lastSyncError !== undefined) {
-    return { label, trailing: SYNC_ERROR_TRAILING };
-  }
-  const indexJob = jobs?.jobs.find((job) => job.id === "embedding_backfill");
-  if (
-    indexJob !== undefined &&
-    (indexJob.phase === "running" || indexJob.phase === "fetching_model") &&
-    indexJob.total > 0
-  ) {
-    const percentValue = percent(indexJob.processed, indexJob.total);
-    return { label, trailing: `Index ${formatCount(percentValue)}%` };
-  }
-  return { label, trailing: null };
+  if (isPipelineBusy(importing, mlx, store, jobs))
+    return { label: identity, indicator: { kind: "spinner" } };
+  return { label: identity, indicator: null };
 }
 
-function accountLabel(account: AccountStatus): string {
-  const source = account.source;
-  if (source === null) return "";
-  return `${source.label} - ${formatCount(account.messageCount)} messages`;
+// The address shows in exactly one place at a time: header when idle or errored, popover while processing.
+function isProcessingIndicator(
+  indicator: HandleIndicator | null,
+): boolean {
+  return indicator !== null && indicator.kind !== "error";
+}
+
+function Indicator({ indicator }: { readonly indicator: HandleIndicator }) {
+  if (indicator.kind === "spinner") {
+    return <span className="source-handle-spinner" aria-hidden="true" />;
+  }
+  if (indicator.kind === "progress") {
+    return (
+      <span className="source-handle-progress" aria-hidden="true">
+        <span
+          className="source-handle-progress-fill"
+          style={{ width: `${String(indicator.percent)}%` }}
+        />
+      </span>
+    );
+  }
+  return <span className="source-handle-error-dot" aria-hidden="true" />;
 }
 
 function SourceHandle() {
   const account = useStore($accountStatus);
+  const importing = useStore($importing);
   const mlx = useStore($mlxStatus);
   const store = useStore($storeStatus);
   const jobs = useStore($jobs);
-  const state = selectHandleState(account, mlx, store, jobs);
+  const [open, setOpen] = useState(false);
+  const [reducedMotion] = useState(prefersReducedMotion);
+  const [wordIndex, setWordIndex] = useState(0);
+  const [fading, setFading] = useState(false);
+  // Status inputs live in state, not refs: the estimate changes only on job events and on the tick, never mid-render.
+  const [snapshot, setSnapshot] = useState<{
+    samples: ProgressSample[];
+    nowMs: number;
+  }>(() => ({ samples: [], nowMs: 0 }));
+  const tracker = useRef<EtaTracker | null>(null);
+  if (tracker.current === null) tracker.current = new EtaTracker();
+
+  const activeJob = selectActiveJob(jobs);
+  const hasActiveJob = activeJob !== null;
+
+  useEffect(() => {
+    const current = tracker.current;
+    if (current === null) return;
+    const observedAt = Date.now();
+    current.observe(activeJob, observedAt);
+    setSnapshot({ samples: current.samples(), nowMs: Date.now() });
+  }, [activeJob]);
+
+  useEffect(() => {
+    if (!hasActiveJob) return;
+    const interval = setInterval(() => {
+      setSnapshot((previous) => ({ ...previous, nowMs: Date.now() }));
+    }, TICK_MS);
+    return () => {
+      clearInterval(interval);
+    };
+  }, [hasActiveJob]);
+
+  const busy = isPipelineBusy(importing, mlx, store, jobs);
+
+  // A single timer owns the rotation: the word index changes only here, so the one-second estimate tick never disturbs the cycle.
+  useEffect(() => {
+    if (!busy || reducedMotion) return undefined;
+    let swap: ReturnType<typeof setTimeout> | undefined;
+    const interval = setInterval(() => {
+      setFading(true);
+      swap = setTimeout(() => {
+        setWordIndex((previous) => (previous + 1) % AMBIENT_WORDS.length);
+        setFading(false);
+      }, AMBIENT_FADE_MS);
+    }, AMBIENT_ROTATE_MS);
+    return () => {
+      clearInterval(interval);
+      if (swap !== undefined) clearTimeout(swap);
+      setFading(false);
+      setWordIndex(0);
+    };
+  }, [busy, reducedMotion]);
+
+  const state = selectHandleState(account, importing, mlx, store, jobs);
   if (state === null) return null;
+  const processing = isProcessingIndicator(state.indicator);
+
+  const status = selectPopoverStatus(
+    mlx,
+    store,
+    jobs,
+    snapshot.samples,
+    snapshot.nowMs,
+  );
 
   return (
     <div className="source-handle">
-      <button
-        type="button"
-        className="source-handle-button"
-        aria-haspopup="dialog"
-        onClick={() => {
-          openAccountDialog("switcher");
-        }}
-      >
-        <span className="source-handle-name">{state.label}</span>
-        {state.trailing !== null && (
-          <span className="source-handle-trailing">{state.trailing}</span>
-        )}
-      </button>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="source-handle-button"
+            aria-haspopup="dialog"
+          >
+            {!processing && (
+              <span className="source-handle-name">{state.label}</span>
+            )}
+            {busy && (
+              <span
+                className={`source-handle-ambient${
+                  fading ? " source-handle-ambient-fading" : ""
+                }`}
+              >
+                {AMBIENT_WORDS[reducedMotion ? 0 : wordIndex]}
+              </span>
+            )}
+            {state.indicator !== null && <Indicator indicator={state.indicator} />}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="w-64" align="start" aria-label={state.label}>
+          {processing && (
+            <div className="text-muted-foreground text-xs">{state.label}</div>
+          )}
+          <div className="text-muted-foreground text-xs" data-status={status.kind}>
+            {status.text}
+          </div>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

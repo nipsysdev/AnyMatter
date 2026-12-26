@@ -8,6 +8,10 @@ import {
 } from "react";
 import { useStore } from "@nanostores/react";
 import { $mlxStatus } from "../mlx/store";
+import { $importing } from "../account/store";
+import { $jobs } from "../jobs/store";
+import { $storeStatus } from "../store/store";
+import { isPipelineBusy } from "../pipeline-status";
 import {
   $error,
   $form,
@@ -89,6 +93,9 @@ function responseBody(response: {
 
 function ChatPanel() {
   const status = useStore($mlxStatus);
+  const importing = useStore($importing);
+  const jobs = useStore($jobs);
+  const storeStatus = useStore($storeStatus);
   const input = useStore($input);
   const reply = useStore($reply);
   const sending = useStore($sending);
@@ -101,6 +108,7 @@ function ChatPanel() {
   const ready = !!status?.ready;
   const failed = status?.phase === "failed";
   const waking = !ready && !failed;
+  const busy = isPipelineBusy(importing, status, storeStatus, jobs);
 
   useEffect(() => {
     if (ready) void loadGreeting();
@@ -167,6 +175,11 @@ function ChatPanel() {
           {waking && !sending && (
             <div className="generating" role="status">
               {status?.detail ?? "Starting…"}
+            </div>
+          )}
+          {busy && (
+            <div className="busy-hint">
+              Still reading your mail — answers might miss things
             </div>
           )}
           <div className="input-row">

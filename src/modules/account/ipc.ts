@@ -7,6 +7,7 @@ export type SourceKind = "mbox";
 export type AccountSource = {
   kind: SourceKind;
   label: string;
+  address: string | null;
 };
 
 export type AccountStatus = {

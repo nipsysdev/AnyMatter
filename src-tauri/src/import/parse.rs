@@ -15,10 +15,12 @@ pub(crate) struct ParsedMessage {
     pub sender: Option<String>,
     pub sender_name: Option<String>,
     pub recipients: Option<String>,
+    pub to_addresses: Vec<String>,
     pub to_names: String,
     pub date_sent: Option<i64>,
     pub threading: ThreadMessage,
     pub sniff: SniffHeaders,
+    pub delivered_to: Option<String>,
 }
 
 impl Default for ParsedMessage {
@@ -28,10 +30,12 @@ impl Default for ParsedMessage {
             sender: None,
             sender_name: None,
             recipients: None,
+            to_addresses: Vec::new(),
             to_names: "{}".to_string(),
             date_sent: None,
             threading: ThreadMessage::default(),
             sniff: SniffHeaders::default(),
+            delivered_to: None,
         }
     }
 }
@@ -40,9 +44,13 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     // The header scan runs even when the MIME parse fails: headers are
     // a separate concern from body parseability.
     let sniff = SniffHeaders::from_raw_message(raw);
+    // Raw scan, like the sniff: survives a failed MIME parse.
+    let delivered_to =
+        raw_header(raw, b"Delivered-To").and_then(|value| envelope_address(value.trim()));
     let Some(message) = MessageParser::default().parse(raw) else {
         return ParsedMessage {
             sender: envelope_sender.and_then(envelope_address),
+            delivered_to,
             sniff,
             ..ParsedMessage::default()
         };
@@ -89,6 +97,10 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
         sender,
         sender_name,
         recipients,
+        to_addresses: to
+            .iter()
+            .filter_map(|addr| addr.address.as_deref().map(str::to_string))
+            .collect(),
         to_names: to_names_json(&to),
         date_sent: message.date().and_then(|date| checked_date_sent(date, raw)),
         threading: ThreadMessage {
@@ -101,17 +113,21 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
                 .unwrap_or_default(),
         },
         sniff,
+        delivered_to,
     }
 }
 
 /// The delivery line's sender joins only when it is itself an address: one optional bracket pair
 /// around a local@domain token, ≤254 chars, no stray brackets; anything else leaves the sender
-/// NULL.
+/// NULL. Control characters never pass.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
         .and_then(|rest| rest.strip_suffix('>'))
         .unwrap_or(token);
+    if bare.chars().any(|c| c.is_control()) {
+        return None;
+    }
     let (local, domain) = bare.rsplit_once('@')?;
     let is_address =
         !local.is_empty() && !domain.is_empty() && !bare.contains(['<', '>']) && bare.len() <= 254;
@@ -163,6 +179,12 @@ fn checked_date_sent(date: &DateTime, raw: &[u8]) -> Option<i64> {
 /// The Date header's raw text with folded lines joined — the parsed value can disagree with
 /// exactly these tokens.
 fn raw_date_header(raw: &[u8]) -> Option<String> {
+    raw_header(raw, b"Date")
+}
+
+/// One header's raw text with folded lines joined — the parsed value can disagree with exactly these tokens.
+/// First occurrence wins; a folded continuation never opens a new header.
+fn raw_header(raw: &[u8], name: &[u8]) -> Option<String> {
     let mut value: Option<Vec<u8>> = None;
     for line in raw.split(|byte| *byte == b'\n') {
         // The CR belongs to the line ending: a lone CR is the blank
@@ -182,8 +204,11 @@ fn raw_date_header(raw: &[u8]) -> Option<String> {
             }
         } else if value.is_some() {
             break;
-        } else if line.len() >= 5 && line[..4].eq_ignore_ascii_case(b"Date") && line[4] == b':' {
-            value = Some(line[5..].to_vec());
+        } else if line.len() > name.len()
+            && line[..name.len()].eq_ignore_ascii_case(name)
+            && line[name.len()] == b':'
+        {
+            value = Some(line[name.len() + 1..].to_vec());
         }
     }
     Some(String::from_utf8_lossy(&value?).into_owned())
@@ -418,6 +443,26 @@ mod tests {
         let one_over = format!("{}@host.example", "a".repeat(242));
         let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(one_over.as_str()));
         assert_eq!(parsed.sender, None);
+    }
+
+    #[test]
+    fn an_address_with_control_bytes_is_rejected() {
+        for token in [
+            "a\u{1}@host.example",
+            "a@host\u{7f}.example",
+            "\u{00}a@host.example",
+            "a@host.example\u{9b}",
+            "a@host.example\n",
+        ] {
+            let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(token));
+            assert_eq!(
+                parsed.sender, None,
+                "token {token:?} must not become a sender"
+            );
+        }
+
+        let parsed = parse_message(b"Delivered-To: owner\x01@example.test\n\nbody\n", None);
+        assert_eq!(parsed.delivered_to, None);
     }
 
     /// A Feb 30 header and a missing-comma header both yield NULL rather than a wrong date.
