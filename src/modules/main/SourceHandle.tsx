@@ -170,6 +170,10 @@ function progressLine(
   nowMs: number,
 ): string {
   const base = `${jobVerb(job.id)} ${formatCount(job.processed)} of ${formatCount(job.total)}`;
+  // No samples yet: the plain count is the honest line — there is
+  // nothing to estimate from. "Estimating" only fits while samples
+  // exist but are still insufficient.
+  if (samples.length === 0) return base;
   const eta = estimateEta(samples, nowMs);
   if (eta.kind === "estimating") return `${base} — estimating…`;
   if (eta.kind === "stable") return `${base} — ${formatEta(eta.etaMs)}`;

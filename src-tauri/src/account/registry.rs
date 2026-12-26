@@ -53,18 +53,32 @@ pub struct AccountSource {
 /// Row identity and kind read together; every consumer runs one query shape.
 pub(crate) fn active_source_row(store: &Store) -> Option<(ActiveSource, i64)> {
     use rusqlite::OptionalExtension;
-    let row: Option<(String, String, Option<String>, i64)> = store
-        .with_conn(|conn| {
-            conn.query_row(
-                "SELECT kind, label, address, id FROM sources WHERE active = 1 LIMIT 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()
-            .ok()
-            .flatten()
-        })
-        .flatten();
+    let read = store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT kind, label, address, id FROM sources WHERE active = 1 LIMIT 1",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()
+    });
+    let row = match read {
+        Some(Ok(row)) => row,
+        // A read failure (schema mismatch, locked db) reads as absent
+        // only once it is named — never swallowed.
+        Some(Err(error)) => {
+            let sql_code = error.sqlite_error_code();
+            eprintln!("[anymatter:account] active source read failed (sql_code={sql_code:?})");
+            None
+        }
+        None => None,
+    };
     row.and_then(
         |(kind, label, address, id)| match SourceKind::from_db(&kind) {
             Some(parsed_kind) => Some((
@@ -183,6 +197,12 @@ pub(crate) fn set_source_address(
         )
     });
     match written {
+        // A 0-row UPDATE means the stamp never happened: the stamp
+        // contract must answer, never report silent success.
+        Some(Ok(0)) => {
+            eprintln!("[anymatter:account] address stamp failed (code=no_row_stamped)");
+            Err(ERR_SOURCE_STORE)
+        }
         Some(Ok(_)) => Ok(()),
         Some(Err(error)) => {
             let sql_code = error.sqlite_error_code();
@@ -210,7 +230,9 @@ pub(crate) fn message_count(store: &Store) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::account::errors::{ERR_ROLLBACK_FAILED, ERR_SOURCE_EXISTS, ERR_STORE_UNAVAILABLE};
+    use crate::account::errors::{
+        ERR_ROLLBACK_FAILED, ERR_SOURCE_EXISTS, ERR_SOURCE_STORE, ERR_STORE_UNAVAILABLE,
+    };
     use crate::account::test_support::open_store;
     use crate::import::testdata::two_message_mbox;
 
@@ -266,6 +288,17 @@ mod tests {
         assert_eq!(
             active.label, "Archive.mbox",
             "the label is untouched by the address stamp"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_address_stamp_on_a_missing_row_answers_an_error() {
+        let (store, dir) = open_store("registry-address-missing-row");
+        assert_eq!(
+            set_source_address(&store, 42, "owner@example.test"),
+            Err(ERR_SOURCE_STORE),
+            "a 0-row UPDATE is never reported as a stamp"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

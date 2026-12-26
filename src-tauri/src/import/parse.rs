@@ -120,12 +120,16 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
 
 /// The delivery line's sender joins only when it is itself an address: one optional bracket pair
 /// around a local@domain token, ≤254 chars, no stray brackets; anything else leaves the sender
-/// NULL.
+/// NULL. C0/C1 control characters are stripped from consideration before validation — an
+/// address carrying any never passes.
 fn envelope_address(token: &str) -> Option<String> {
     let bare = token
         .strip_prefix('<')
         .and_then(|rest| rest.strip_suffix('>'))
         .unwrap_or(token);
+    if bare.chars().any(|c| c.is_control()) {
+        return None;
+    }
     let (local, domain) = bare.rsplit_once('@')?;
     let is_address =
         !local.is_empty() && !domain.is_empty() && !bare.contains(['<', '>']) && bare.len() <= 254;
@@ -444,6 +448,28 @@ mod tests {
         let one_over = format!("{}@host.example", "a".repeat(242));
         let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(one_over.as_str()));
         assert_eq!(parsed.sender, None);
+    }
+
+    /// C0/C1 control bytes never pass into a stored address — neither
+    /// on the envelope line nor in a crafted Delivered-To header.
+    #[test]
+    fn an_address_with_control_bytes_is_rejected() {
+        for token in [
+            "a\u{1}@host.example",
+            "a@host\u{7f}.example",
+            "\u{00}a@host.example",
+            "a@host.example\u{9b}",
+            "a@host.example\n",
+        ] {
+            let parsed = parse_message(b"Subject: bare\n\nbody\n", Some(token));
+            assert_eq!(
+                parsed.sender, None,
+                "token {token:?} must not become a sender"
+            );
+        }
+
+        let parsed = parse_message(b"Delivered-To: owner\x01@example.test\n\nbody\n", None);
+        assert_eq!(parsed.delivered_to, None);
     }
 
     /// A Feb 30 header and a missing-comma header both yield NULL rather than a wrong date.

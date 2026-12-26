@@ -30,7 +30,7 @@ pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 /// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped
 /// and recreated at open; every schema change ships as a SCHEMA_VERSION bump plus the CREATE
 /// text below, never an in-place upgrade.
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 /// The complete current schema, created in one transaction on a fresh file or after a stamp-mismatch wipe.
 /// Facts, filings, extractions and the KB-adjacent tables carry no FK to the message store on purpose — their

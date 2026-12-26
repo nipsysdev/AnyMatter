@@ -204,9 +204,8 @@ describe("mail source section", () => {
     );
     render(<SettingsView />);
 
-    expect(
-      screen.getByText("Reading 3,000 of 31,000 — estimating…"),
-    ).toBeDefined();
+    expect(screen.getByText("Reading 3,000 of 31,000")).toBeDefined();
+    expect(screen.queryByText(/estimating/)).toBeNull();
     expect(screen.queryByText("Up to date")).toBeNull();
   });
 
@@ -240,18 +239,20 @@ describe("mail source section", () => {
     expect(screen.getByText(SINGLE_SOURCE_NOTE)).toBeDefined();
   });
 
-  it("Add source… opens the add-account dialog in first-run mode", async () => {
+  it("Add source… opens a closable add-account dialog — the user can back out of Settings", async () => {
     mockCommands(() => null);
     $accountStatus.set(noSourceAccount());
     render(<SettingsView />);
 
     fireEvent.click(screen.getByRole("button", { name: "Add source…" }));
 
-    expect($accountDialog.get()).toEqual({ mode: "first-run" });
+    expect($accountDialog.get()).toEqual({ mode: "settings" });
     expect(
       await screen.findByRole("dialog", { name: "Connect a .mbox file" }),
     ).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    // An explicit open from Settings is never a trap: the close
+    // button is there, unlike the main window's first-run blocker.
+    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
   });
 
   it("offers no action while the source status is still unknown", () => {

@@ -119,7 +119,7 @@ export function useAddAccountFlow(
   const importInFlight = useRef(false);
   const account = useStore($accountStatus);
   const currentSource = account?.source ?? null;
-  const closable = mode === "switcher";
+  const closable = mode !== "first-run";
 
   const runImport = useCallback((path: string) => {
     if (importInFlight.current) return;

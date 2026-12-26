@@ -38,17 +38,24 @@ pub(crate) fn derive_owner_address(kind: MailboxKind, parsed: &[ParsedMessage]) 
 }
 
 /// The address occurring strictly more often than every other
-/// candidate. A tie at the top — or no occurrences at all — is no
-/// winner: the caller falls through rather than guessing.
+/// candidate. Occurrences are counted case-insensitively — one address
+/// in two letter cases is one candidate — while the winner keeps its
+/// original casing. A tie at the top — or no occurrences at all — is
+/// no winner: the caller falls through rather than guessing.
 fn majority<'a>(occurrences: impl Iterator<Item = &'a str>) -> Option<String> {
-    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut counts: HashMap<String, (&str, usize)> = HashMap::new();
     for address in occurrences {
-        *counts.entry(address).or_default() += 1;
+        let entry = counts.entry(address.to_lowercase()).or_insert((address, 0));
+        entry.1 += 1;
     }
-    let mut ranked: Vec<(&str, usize)> = counts.into_iter().collect();
-    ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let mut ranked: Vec<(String, (&str, usize))> = counts.into_iter().collect();
+    ranked.sort_unstable_by(|(_, (left, left_count)), (_, (right, right_count))| {
+        right_count.cmp(left_count).then_with(|| left.cmp(right))
+    });
     match ranked.first() {
-        Some((winner, count)) if ranked.iter().skip(1).all(|(_, other)| other < count) => {
+        Some((_, (winner, count)))
+            if ranked.iter().skip(1).all(|(_, (_, other))| other < count) =>
+        {
             Some((*winner).to_string())
         }
         _ => None,
@@ -158,6 +165,21 @@ mod tests {
         assert_eq!(derive_owner_address(MailboxKind::Archive, &parsed), None);
         assert_eq!(derive_owner_address(MailboxKind::Sent, &parsed), None);
         assert_eq!(derive_owner_address(MailboxKind::Archive, &[]), None);
+    }
+
+    #[test]
+    fn two_letter_cases_of_one_address_count_as_one_candidate() {
+        let parsed = vec![
+            message(Some("Owner@Example.com"), &[], None),
+            message(Some("owner@example.com"), &[], None),
+            message(Some("other@example.test"), &[], None),
+        ];
+        // Case-insensitively two occurrences against one; the winner
+        // keeps its original casing.
+        assert_eq!(
+            derive_owner_address(MailboxKind::Archive, &parsed),
+            Some("Owner@Example.com".to_string())
+        );
     }
 
     #[test]

@@ -135,6 +135,59 @@ describe("the importing atom's handoff to the job registry", () => {
     expect($importing.get()).toBe(false);
   });
 
+  it("never accepts a running slot stamped before the import as the handoff", () => {
+    // The loops keep running across a source replacement, so a running
+    // event emitted before this import began is a leftover — fresh
+    // phase or not.
+    vi.useFakeTimers();
+    vi.setSystemTime(T0 - 1_000);
+    $jobs.set(
+      jobsStatus({
+        extraction_backfill: {
+          phase: "running",
+          processed: 3,
+          total: 9,
+          updatedAtUnixMs: T0 - 1_000,
+        },
+      }),
+    );
+
+    vi.setSystemTime(T0);
+    openImportWindow();
+    expect($importing.get()).toBe(true);
+
+    $jobs.set(
+      jobsStatus({
+        extraction_backfill: {
+          phase: "running",
+          processed: 3,
+          total: 9,
+          updatedAtUnixMs: T0 - 1_000,
+        },
+      }),
+    );
+    expect($importing.get()).toBe(true);
+
+    // Running reports stamped after the start satisfy the handoff.
+    $jobs.set(
+      jobsStatus({
+        extraction_backfill: {
+          phase: "running",
+          processed: 4,
+          total: 9,
+          updatedAtUnixMs: T0 + 1,
+        },
+        embedding_backfill: {
+          phase: "running",
+          processed: 0,
+          total: 9,
+          updatedAtUnixMs: T0 + 1,
+        },
+      }),
+    );
+    expect($importing.get()).toBe(false);
+  });
+
   it("closes on a job error so the red dot wins", () => {
     openAt(T0);
     $jobs.set(

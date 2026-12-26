@@ -64,7 +64,7 @@ function MailSourceSection() {
         <button
           className="settings-action"
           onClick={() => {
-            openAccountDialog(source === null ? "first-run" : "switcher");
+            openAccountDialog(source === null ? "settings" : "switcher");
           }}
         >
           {source === null ? "Add source…" : "Replace source…"}

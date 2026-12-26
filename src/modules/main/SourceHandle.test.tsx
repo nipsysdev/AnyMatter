@@ -333,6 +333,27 @@ describe("selectPopoverStatus", () => {
     });
   });
 
+  it("renders the plain progress line while no samples exist — estimating needs something to estimate from", () => {
+    const status = selectPopoverStatus(
+      readyStatus,
+      storeStatus(),
+      jobsStatus({
+        extraction_backfill: {
+          phase: "running",
+          processed: 3_000,
+          total: 31_000,
+          updatedAtUnixMs: T0,
+        },
+      }),
+      [],
+      T0,
+    );
+    expect(status).toEqual({
+      kind: "progress",
+      text: "Reading 3,000 of 31,000",
+    });
+  });
+
   it("keeps narrating without an ETA until the rate is trustworthy", () => {
     const status = selectPopoverStatus(
       readyStatus,

@@ -5,9 +5,12 @@ import {
   onAccountProgress,
   type AccountStatus,
 } from "./ipc";
-import { $jobs, type JobProgress, type JobsStatus } from "../jobs/store";
+import { $jobs, type JobsStatus } from "../jobs/store";
 
-export type AccountDialogMode = "first-run" | "switcher";
+// "first-run" is the main window's deliberate blocker; "switcher"
+// replaces an existing source; "settings" is an explicit open from the
+// Settings window — closable like the switcher, so the user can back out.
+export type AccountDialogMode = "first-run" | "switcher" | "settings";
 
 export type AccountDialog = { mode: AccountDialogMode } | null;
 
@@ -32,23 +35,18 @@ export const $accountDialog = atom<AccountDialog>(null);
 // (the error dot wins), or until the source is gone.
 export const $importing = atom(false);
 
-// The handoff's freshness baseline: a slot stamp left over from a
-// swapped-out import must never satisfy the handoff, so a terminal
-// stamp only counts once it landed after the import started. An
-// actively working slot counts regardless — its loader is already
-// narrating.
+// The handoff's freshness baseline: any slot stamp left over from a
+// previous run's loops must never satisfy the handoff, so every phase —
+// running included — counts only once its stamp lands after the import
+// started. The backfill loops are never stopped between imports, so a
+// running event can predate the import it must not cover.
 let importStartedAtMs = 0;
-
-function slotReportedSince(job: JobProgress, startedAtMs: number): boolean {
-  if (job.phase === "running" || job.phase === "fetching_model") return true;
-  return job.updatedAtUnixMs > startedAtMs;
-}
 
 function importHandoverReached(status: JobsStatus | null): boolean {
   const jobs = status?.jobs ?? [];
   return (
     jobs.length > 0 &&
-    jobs.every((job) => slotReportedSince(job, importStartedAtMs))
+    jobs.every((job) => job.updatedAtUnixMs > importStartedAtMs)
   );
 }
 
