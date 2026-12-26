@@ -95,8 +95,6 @@ describe("chat busy hint", () => {
     expect(reduced?.[0]).toContain("animation: none");
   });
 
-  // Asserted at stylesheet level: the hint must be centered and spaced
-  // with the app's 8px related-group value, not a section gap.
   it("centers the hint and spaces it 8px above the input row", () => {
     const css = readFileSync(
       join(process.cwd(), "src", "modules", "chat", "ChatPanel.css"),

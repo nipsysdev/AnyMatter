@@ -39,8 +39,6 @@ describe("ambient rotating label", () => {
 
     expect(screen.getByText("Reading…")).toBeDefined();
 
-    // The rotation interval fires: the current word fades out first —
-    // the old word is still on screen through the fade window.
     act(() => {
       vi.advanceTimersByTime(3_000);
     });
@@ -51,7 +49,6 @@ describe("ambient rotating label", () => {
     );
     expect(screen.getByText("Reading…")).toBeDefined();
 
-    // The fade completes and the next word is in, holding its opacity.
     act(() => {
       vi.advanceTimersByTime(200);
     });
@@ -65,7 +62,6 @@ describe("ambient rotating label", () => {
     });
     expect(screen.getByText("Preparing…")).toBeDefined();
 
-    // And the cycle wraps back to the first word.
     act(() => {
       vi.advanceTimersByTime(3_200);
     });
@@ -134,7 +130,6 @@ describe("ambient rotating label", () => {
     render(<SourceHandle />);
 
     expect(screen.getByText("Reading…")).toBeDefined();
-    // Far past several rotation periods: no advance, no fade out.
     act(() => {
       vi.advanceTimersByTime(10_000);
     });

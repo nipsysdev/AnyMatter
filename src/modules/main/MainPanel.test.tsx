@@ -118,10 +118,7 @@ describe("MainPanel composition", () => {
 });
 
 describe("MainPanel toolbar chrome", () => {
-  // The bar height is a macOS chrome concern, so the assertion stays at
-  // stylesheet level: the toolbar must be the platform title-bar height
-  // (32px on Tahoe, where the system centers the traffic lights in that
-  // band) and keep its 84px left pad clearing the overlaid buttons.
+  // Asserted at stylesheet level: the toolbar height is macOS chrome the DOM cannot express.
   it("sizes the toolbar to the macOS title-bar height with the traffic-light pad", () => {
     vi.useFakeTimers();
     const css = readFileSync(

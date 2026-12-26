@@ -32,12 +32,9 @@ describe("the importing atom's handoff to the job registry", () => {
     openAt(T0);
     expect($importing.get()).toBe(true);
 
-    // The import command has answered but neither backfill slot has
-    // reported: the loader must keep covering the pipeline.
     $jobs.set(jobsStatus());
     expect($importing.get()).toBe(true);
 
-    // One report is not a handoff — the other slot still says nothing.
     $jobs.set(
       jobsStatus({
         extraction_backfill: {
@@ -50,7 +47,6 @@ describe("the importing atom's handoff to the job registry", () => {
     );
     expect($importing.get()).toBe(true);
 
-    // Both slots have reported: the registry narrates from here.
     $jobs.set(
       jobsStatus({
         extraction_backfill: {
@@ -71,8 +67,6 @@ describe("the importing atom's handoff to the job registry", () => {
   });
 
   it("never accepts a swapped-out import's slot stamps as the handoff", () => {
-    // A complete store before the swap: both slots carry terminal
-    // stamps from the previous import.
     vi.useFakeTimers();
     vi.setSystemTime(T0 - 1_000);
     $jobs.set(
@@ -92,7 +86,6 @@ describe("the importing atom's handoff to the job registry", () => {
       }),
     );
 
-    // The new import starts; the old stamps are stale now.
     vi.setSystemTime(T0);
     openImportWindow();
     expect($importing.get()).toBe(true);
@@ -115,7 +108,6 @@ describe("the importing atom's handoff to the job registry", () => {
     );
     expect($importing.get()).toBe(true);
 
-    // Fresh reports for the new import satisfy the handoff.
     $jobs.set(
       jobsStatus({
         extraction_backfill: {
@@ -136,9 +128,6 @@ describe("the importing atom's handoff to the job registry", () => {
   });
 
   it("never accepts a running slot stamped before the import as the handoff", () => {
-    // The loops keep running across a source replacement, so a running
-    // event emitted before this import began is a leftover — fresh
-    // phase or not.
     vi.useFakeTimers();
     vi.setSystemTime(T0 - 1_000);
     $jobs.set(
@@ -168,7 +157,6 @@ describe("the importing atom's handoff to the job registry", () => {
     );
     expect($importing.get()).toBe(true);
 
-    // Running reports stamped after the start satisfy the handoff.
     $jobs.set(
       jobsStatus({
         extraction_backfill: {

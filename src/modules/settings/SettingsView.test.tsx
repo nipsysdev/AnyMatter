@@ -18,10 +18,7 @@ import { $storeStatus } from "../store/store";
 import { storeStatus } from "../store/fixtures";
 
 beforeEach(() => {
-  // Reset before the mock install, never after it: the add-account
-  // dialog's always-on progress subscription unlistens during RTL
-  // cleanup, and an unlisten landing on a cleared mock rejects
-  // unhandled.
+  // Reset before the mock install, never after it: the dialog's always-on progress subscription unlistens during RTL cleanup, and an unlisten landing on a cleared mock rejects unhandled.
   clearMocks();
   $accountStatus.set(null);
   $accountStatusFailed.set(false);
@@ -31,7 +28,6 @@ beforeEach(() => {
   $storeStatus.set(null);
 });
 
-// The section's standing explanation, asserted byte for byte.
 const SINGLE_SOURCE_NOTE =
   "AnyMatter works with a single mail source; choosing another replaces it, and the derived data is reset";
 
@@ -225,7 +221,6 @@ describe("mail source section", () => {
     expect($accountDialog.get()).toEqual({ mode: "switcher" });
     expect(await screen.findByRole("dialog")).toBeDefined();
     expect(screen.getByText("Connection")).toBeDefined();
-    // Switcher mode stays closable — the user can back out.
     expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
   });
 
@@ -250,8 +245,6 @@ describe("mail source section", () => {
     expect(
       await screen.findByRole("dialog", { name: "Connect a .mbox file" }),
     ).toBeDefined();
-    // An explicit open from Settings is never a trap: the close
-    // button is there, unlike the main window's first-run blocker.
     expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
   });
 

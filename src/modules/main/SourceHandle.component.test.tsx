@@ -87,8 +87,6 @@ describe("SourceHandle popover", () => {
   it("keeps the loader through the import-to-jobs handoff — the address only at rest", () => {
     useFakeClock();
     setHealthy();
-    // Both backfill slots pristine: the import command answered but
-    // no loop has reported yet.
     $jobs.set(jobsStatus());
     act(() => {
       $importing.set(true);
@@ -99,8 +97,6 @@ describe("SourceHandle popover", () => {
     expect(container.querySelector(".source-handle-spinner")).not.toBeNull();
     expect(screen.queryByText(owner)).toBeNull();
 
-    // First reports from both loops: the running-job loader takes
-    // over seamlessly — the address still stays out of the header.
     act(() => {
       $jobs.set(
         jobsStatus({
@@ -123,7 +119,6 @@ describe("SourceHandle popover", () => {
     expect(container.querySelector(".source-handle-progress")).not.toBeNull();
     expect(screen.queryByText(owner)).toBeNull();
 
-    // Both sweeps done — and only now the header shows the address.
     act(() => {
       $jobs.set(
         jobsStatus({
@@ -153,8 +148,6 @@ describe("SourceHandle popover", () => {
     });
     const { container } = render(<SourceHandle />);
 
-    // A focus pull mid-import reads the registry row the import
-    // already stamped — the loader must not drop.
     act(() => {
       $accountStatus.set(
         mboxAccount("Archive.mbox", { source: mboxSource("Archive.mbox", owner) }),
