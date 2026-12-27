@@ -173,7 +173,7 @@ fn import_mbox_bytes_with_progress(
         .iter()
         .map(|m| parse_message(&m.bytes, Some(&m.envelope_sender)))
         .collect();
-    let owner_address = owner::derive_owner_address(kind, &parsed);
+    let owner_address = owner::derive_owner_address(&parsed);
     let bodies: Vec<Option<String>> = messages
         .iter()
         .map(|m| clean_message_bytes(&m.bytes))

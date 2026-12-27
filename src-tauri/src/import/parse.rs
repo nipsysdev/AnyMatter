@@ -15,7 +15,6 @@ pub(crate) struct ParsedMessage {
     pub sender: Option<String>,
     pub sender_name: Option<String>,
     pub recipients: Option<String>,
-    pub to_addresses: Vec<String>,
     pub to_names: String,
     pub date_sent: Option<i64>,
     pub threading: ThreadMessage,
@@ -30,7 +29,6 @@ impl Default for ParsedMessage {
             sender: None,
             sender_name: None,
             recipients: None,
-            to_addresses: Vec::new(),
             to_names: "{}".to_string(),
             date_sent: None,
             threading: ThreadMessage::default(),
@@ -97,10 +95,6 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
         sender,
         sender_name,
         recipients,
-        to_addresses: to
-            .iter()
-            .filter_map(|addr| addr.address.as_deref().map(str::to_string))
-            .collect(),
         to_names: to_names_json(&to),
         date_sent: message.date().and_then(|date| checked_date_sent(date, raw)),
         threading: ThreadMessage {

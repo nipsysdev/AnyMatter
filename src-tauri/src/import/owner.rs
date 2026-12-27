@@ -1,34 +1,18 @@
-//! Owner address: Delivered-To, then To (received mail only), then From — every step needs a strict majority; a tie falls through, and no winner keeps the label.
+//! Owner address: the Delivered-To strict majority — a tie or no stamps answers None and the label stays.
 
 use std::collections::HashMap;
 
 use super::parse::ParsedMessage;
-use super::MailboxKind;
 
-pub(crate) fn derive_owner_address(kind: MailboxKind, parsed: &[ParsedMessage]) -> Option<String> {
+pub(crate) fn derive_owner_address(parsed: &[ParsedMessage]) -> Option<String> {
     majority(
         parsed
             .iter()
             .filter_map(|message| message.delivered_to.as_deref()),
     )
-    .or_else(|| match kind {
-        MailboxKind::Archive => majority(
-            parsed
-                .iter()
-                .flat_map(|message| message.to_addresses.iter().map(String::as_str)),
-        ),
-        MailboxKind::Sent => None,
-    })
-    .or_else(|| {
-        majority(
-            parsed
-                .iter()
-                .filter_map(|message| message.sender.as_deref()),
-        )
-    })
 }
 
-/// Strict majority only: a tie at the top — or no occurrences — answers None and the chain falls through.
+/// Strict majority only: a tie at the top — or no occurrences — answers None.
 fn majority<'a>(occurrences: impl Iterator<Item = &'a str>) -> Option<String> {
     let mut counts: HashMap<String, (&str, usize)> = HashMap::new();
     for address in occurrences {
@@ -36,8 +20,8 @@ fn majority<'a>(occurrences: impl Iterator<Item = &'a str>) -> Option<String> {
         entry.1 += 1;
     }
     let mut ranked: Vec<(String, (&str, usize))> = counts.into_iter().collect();
-    ranked.sort_unstable_by(|(_, (left, left_count)), (_, (right, right_count))| {
-        right_count.cmp(left_count).then_with(|| left.cmp(right))
+    ranked.sort_unstable_by(|(_, (_, left_count)), (_, (_, right_count))| {
+        right_count.cmp(left_count)
     });
     match ranked.first() {
         Some((_, (winner, count)))
@@ -52,14 +36,13 @@ fn majority<'a>(occurrences: impl Iterator<Item = &'a str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::MailboxKind;
     use crate::store::testutil::scratch;
     use crate::store::Store;
     use std::path::PathBuf;
 
-    fn message(delivered_to: Option<&str>, to: &[&str], sender: Option<&str>) -> ParsedMessage {
+    fn message(delivered_to: Option<&str>) -> ParsedMessage {
         ParsedMessage {
-            sender: sender.map(str::to_string),
-            to_addresses: to.iter().map(|address| address.to_string()).collect(),
             delivered_to: delivered_to.map(str::to_string),
             ..ParsedMessage::default()
         }
@@ -73,122 +56,36 @@ mod tests {
     #[test]
     fn a_clear_delivered_to_majority_wins() {
         let parsed = vec![
-            message(
-                Some("owner@example.test"),
-                &["x@example.test"],
-                Some("x@example.test"),
-            ),
-            message(
-                Some("owner@example.test"),
-                &["y@example.test"],
-                Some("y@example.test"),
-            ),
-            message(Some("other@example.test"), &[], Some("z@example.test")),
+            message(Some("owner@example.test")),
+            message(Some("owner@example.test")),
+            message(Some("other@example.test")),
         ];
         assert_eq!(
-            derive_owner_address(MailboxKind::Archive, &parsed),
+            derive_owner_address(&parsed),
             Some("owner@example.test".to_string())
         );
     }
 
     #[test]
-    fn a_delivered_to_tie_falls_through_to_the_to_majority() {
+    fn no_majority_answers_none_and_keeps_the_label() {
         let parsed = vec![
-            message(Some("a@example.test"), &["owner@example.test"], None),
-            message(Some("b@example.test"), &["owner@example.test"], None),
+            message(Some("a@example.test")),
+            message(Some("b@example.test")),
         ];
-        assert_eq!(
-            derive_owner_address(MailboxKind::Archive, &parsed),
-            Some("owner@example.test".to_string())
-        );
-    }
-
-    #[test]
-    fn an_archive_without_delivered_to_reads_the_owner_from_to() {
-        let parsed = vec![
-            message(
-                None,
-                &["owner@example.test", "list@example.test"],
-                Some("x@example.test"),
-            ),
-            message(None, &["owner@example.test"], Some("y@example.test")),
-        ];
-        assert_eq!(
-            derive_owner_address(MailboxKind::Archive, &parsed),
-            Some("owner@example.test".to_string())
-        );
-    }
-
-    #[test]
-    fn a_sent_mailbox_skips_to_and_reads_the_owner_from_from() {
-        let parsed = vec![
-            message(None, &["client@example.test"], Some("owner@example.test")),
-            message(None, &["other@example.test"], Some("owner@example.test")),
-        ];
-        assert_eq!(
-            derive_owner_address(MailboxKind::Sent, &parsed),
-            Some("owner@example.test".to_string())
-        );
-    }
-
-    #[test]
-    fn an_archive_with_a_to_tie_falls_through_to_from() {
-        let parsed = vec![
-            message(None, &["a@example.test"], Some("owner@example.test")),
-            message(None, &["b@example.test"], Some("owner@example.test")),
-        ];
-        assert_eq!(
-            derive_owner_address(MailboxKind::Archive, &parsed),
-            Some("owner@example.test".to_string())
-        );
-    }
-
-    #[test]
-    fn no_majority_anywhere_answers_none_and_keeps_the_label() {
-        let parsed = vec![
-            message(
-                Some("a@example.test"),
-                &["x@example.test"],
-                Some("p@example.test"),
-            ),
-            message(
-                Some("b@example.test"),
-                &["y@example.test"],
-                Some("q@example.test"),
-            ),
-        ];
-        assert_eq!(derive_owner_address(MailboxKind::Archive, &parsed), None);
-        assert_eq!(derive_owner_address(MailboxKind::Sent, &parsed), None);
-        assert_eq!(derive_owner_address(MailboxKind::Archive, &[]), None);
+        assert_eq!(derive_owner_address(&parsed), None);
+        assert_eq!(derive_owner_address(&[]), None);
     }
 
     #[test]
     fn two_letter_cases_of_one_address_count_as_one_candidate() {
         let parsed = vec![
-            message(Some("Owner@Example.com"), &[], None),
-            message(Some("owner@example.com"), &[], None),
-            message(Some("other@example.test"), &[], None),
+            message(Some("Owner@Example.com")),
+            message(Some("owner@example.com")),
+            message(Some("other@example.test")),
         ];
         assert_eq!(
-            derive_owner_address(MailboxKind::Archive, &parsed),
+            derive_owner_address(&parsed),
             Some("Owner@Example.com".to_string())
-        );
-    }
-
-    #[test]
-    fn every_to_address_occurrence_counts_per_message() {
-        let parsed = vec![
-            message(
-                None,
-                &["owner@example.test", "list@example.test"],
-                Some("x@example.test"),
-            ),
-            message(None, &["owner@example.test"], Some("y@example.test")),
-            message(None, &["other@example.test"], Some("z@example.test")),
-        ];
-        assert_eq!(
-            derive_owner_address(MailboxKind::Archive, &parsed),
-            Some("owner@example.test".to_string())
         );
     }
 
@@ -229,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn import_falls_back_to_to_when_delivered_to_has_no_winner() {
+    fn import_answers_none_when_delivered_to_has_no_winner() {
         let (store, dir) = store_with("owner-to-fallback");
         let mbox = b"From a@example.test Thu Feb 20 14:04:05 2025\n\
              Delivered-To: a@example.test\n\
@@ -250,12 +147,12 @@ mod tests {
              Second body.\n";
         let report =
             crate::import::import_mbox_bytes(&store, mbox, "corpus", MailboxKind::Archive).unwrap();
-        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
+        assert_eq!(report.owner_address, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn a_sent_import_derives_the_owner_address_from_from() {
+    fn a_sent_import_answers_none_without_a_delivered_to_winner() {
         let (store, dir) = store_with("owner-from-fallback");
         let mbox = b"From owner@example.test Thu Feb 20 14:04:05 2025\n\
              From: owner@example.test\n\
@@ -274,7 +171,7 @@ mod tests {
              Second body.\n";
         let report =
             crate::import::import_mbox_bytes(&store, mbox, "sent", MailboxKind::Sent).unwrap();
-        assert_eq!(report.owner_address, Some("owner@example.test".to_string()));
+        assert_eq!(report.owner_address, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
