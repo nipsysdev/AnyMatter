@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FileUpIcon } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { PhysicalPosition } from "@tauri-apps/api/dpi";
@@ -113,6 +114,10 @@ export default function MboxDropZone({
           if (event.key === "Enter" || event.key === " ") pickFile();
         }}
       >
+        <FileUpIcon
+          className="size-7 text-muted-foreground"
+          aria-hidden="true"
+        />
         <span className="text-sm font-medium">
           Drop your .mbox file here
         </span>

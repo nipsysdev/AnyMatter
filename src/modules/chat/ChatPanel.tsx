@@ -1,4 +1,5 @@
 import "./ChatPanel.css";
+import { ArrowUpIcon, SquareIcon } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -199,7 +200,7 @@ function ChatPanel() {
                 aria-label="Stop"
                 title="Stop (Esc)"
               >
-                ⏹
+                <SquareIcon aria-hidden="true" />
               </button>
             ) : (
               <button
@@ -208,7 +209,7 @@ function ChatPanel() {
                 disabled={!ready || !input.trim()}
                 aria-label="Send"
               >
-                ➤
+                <ArrowUpIcon aria-hidden="true" />
               </button>
             )}
           </div>

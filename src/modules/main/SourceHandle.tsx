@@ -1,4 +1,5 @@
 import "./SourceHandle.css";
+import { LoaderCircleIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { $accountStatus, $importing } from "../account/store";
@@ -85,7 +86,9 @@ function isProcessingIndicator(
 
 function Indicator({ indicator }: { readonly indicator: HandleIndicator }) {
   if (indicator.kind === "spinner") {
-    return <span className="source-handle-spinner" aria-hidden="true" />;
+    return (
+      <LoaderCircleIcon className="source-handle-spinner" aria-hidden="true" />
+    );
   }
   if (indicator.kind === "progress") {
     return (
