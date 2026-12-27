@@ -18,13 +18,6 @@ export type JobsStatus = { jobs: JobProgress[] };
 
 export const $jobs = atom<JobsStatus | null>(null);
 
-export function findJob(
-  status: JobsStatus | null,
-  id: JobId,
-): JobProgress | null {
-  return status?.jobs.find((job) => job.id === id) ?? null;
-}
-
 export function initJobs(): void {
   initStatusStream(EVENTS.jobsStatus, COMMANDS.jobsStatus, $jobs);
 }

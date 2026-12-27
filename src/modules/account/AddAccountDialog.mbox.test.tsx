@@ -265,4 +265,14 @@ describe("drop zone guards", () => {
     });
     expect(screen.queryByText(/That's not a \.mbox file/)).toBeNull();
   });
+
+  it("keeps the first-run dialog unclosable: no Close button and Escape does not dismiss it", async () => {
+    mockCommands(loggingHandler([], {}));
+    render(<AddAccountDialog mode="first-run" />);
+    await flush();
+
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeDefined();
+  });
 });

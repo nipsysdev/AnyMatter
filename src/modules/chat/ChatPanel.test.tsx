@@ -12,6 +12,9 @@ import { COMMANDS } from "../ipc";
 import { mockCommands } from "../../testing/mock-commands";
 import ChatPanel from "./ChatPanel";
 import { $mlxStatus } from "../mlx/store";
+import { $importing } from "../account/store";
+import { $jobs } from "../jobs/store";
+import { $storeStatus } from "../store/store";
 import {
   failedStatus,
   readyStatus,
@@ -45,6 +48,9 @@ function queryAllByClassName(className: string): HTMLElement[] {
 
 beforeEach(() => {
   $mlxStatus.set(null);
+  $importing.set(false);
+  $storeStatus.set(null);
+  $jobs.set(null);
   $input.set("");
   $reply.set("");
   $sending.set(false);

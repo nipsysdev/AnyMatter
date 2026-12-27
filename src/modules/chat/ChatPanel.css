@@ -11,7 +11,7 @@
 
 .progress-text {
   font-size: 12px;
-  color: rgba(0, 0, 0, 0.6);
+  color: color-mix(in srgb, var(--foreground) 60%, transparent);
   line-height: 1.35;
 }
 
@@ -26,18 +26,18 @@
 }
 
 .muted {
-  color: rgba(0, 0, 0, 0.4);
+  color: color-mix(in srgb, var(--foreground) 40%, transparent);
   font-style: italic;
 }
 
 .err {
-  color: #ff3b30;
+  color: var(--destructive);
 }
 
 .generating {
   flex: 0 0 auto;
   font-size: 11px;
-  color: rgba(0, 0, 0, 0.4);
+  color: color-mix(in srgb, var(--foreground) 40%, transparent);
   font-style: italic;
 }
 
@@ -48,32 +48,65 @@
   align-items: center;
 }
 
+/* Centered; the 8px gap to the input is the app's small related-group spacing. */
+.busy-hint {
+  flex: 0 0 auto;
+  text-align: center;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--foreground) 40%, transparent);
+  animation: busy-hint-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes busy-hint-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy-hint {
+    animation: none;
+  }
+}
+
 .input-row input {
   flex: 1 1 auto;
   font-size: 13px;
   font-family: inherit;
   padding: 6px 9px;
   border-radius: 8px;
-  border: 1px solid rgba(0, 0, 0, 0.14);
-  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--input);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
   color: inherit;
   outline: none;
 }
 .input-row input:focus {
-  border-color: rgba(0, 122, 255, 0.6);
+  border-color: var(--ring);
 }
 
 .send {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   border-radius: 8px;
   padding: 6px 11px;
   font-size: 13px;
   font-family: inherit;
-  color: #fff;
-  background-color: #007aff;
+  color: var(--primary-foreground);
+  background-color: var(--primary);
   cursor: pointer;
   transition: filter 0.15s;
+}
+.send svg {
+  width: 14px;
+  height: 14px;
 }
 .send:hover:not(:disabled) {
   filter: brightness(0.94);
@@ -83,29 +116,13 @@
   cursor: default;
 }
 .send.stop {
-  background-color: rgba(142, 142, 147, 0.9);
+  background-color: color-mix(in srgb, var(--muted-foreground) 90%,
+    transparent);
 }
 .err-action {
   margin-top: 4px;
   font-size: 12px;
   opacity: 0.7;
-}
-
-@media (prefers-color-scheme: dark) {
-  .progress-text {
-    color: rgba(255, 255, 255, 0.62);
-  }
-  .muted {
-    color: rgba(255, 255, 255, 0.4);
-  }
-  .generating {
-    color: rgba(255, 255, 255, 0.45);
-  }
-  .input-row input {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: rgba(255, 255, 255, 0.9);
-  }
 }
 
 .greeting {
@@ -120,8 +137,9 @@
   gap: 6px;
 }
 .example {
-  background: rgba(127, 127, 127, 0.1);
-  border: 1px solid rgba(127, 127, 127, 0.22);
+  background: color-mix(in srgb, var(--muted-foreground) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted-foreground) 22%,
+    transparent);
   border-radius: 8px;
   color: inherit;
   font: inherit;
@@ -131,18 +149,9 @@
   transition: background 0.15s;
 }
 .example:hover {
-  background: rgba(127, 127, 127, 0.18);
+  background: color-mix(in srgb, var(--muted-foreground) 18%, transparent);
 }
 .privacy-line {
   font-size: 0.82em;
   opacity: 0.55;
-}
-@media (prefers-color-scheme: dark) {
-  .example {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.16);
-  }
-  .example:hover {
-    background: rgba(255, 255, 255, 0.12);
-  }
 }
