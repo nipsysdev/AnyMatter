@@ -13,7 +13,8 @@
   gap: 8px;
   height: 32px;
   padding: 0 12px 0 84px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 8%,
+    transparent);
   user-select: none;
 }
 
@@ -21,7 +22,7 @@
   flex: 1 1 auto;
   font-size: 13px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.9);
+  color: var(--foreground);
 }
 
 .main-body {
@@ -44,7 +45,7 @@
   height: 7px;
   border-radius: 50%;
   flex: 0 0 auto;
-  background: rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--foreground) 30%, transparent);
 }
 
 .dot[data-state="ready"] {
@@ -56,19 +57,5 @@
 }
 
 .dot[data-state="failed"] {
-  background: #ff3b30;
-}
-
-@media (prefers-color-scheme: dark) {
-  .toolbar {
-    border-bottom-color: rgba(255, 255, 255, 0.1);
-  }
-
-  .toolbar-title {
-    color: rgba(255, 255, 255, 0.95);
-  }
-
-  .dot {
-    background: rgba(255, 255, 255, 0.35);
-  }
+  background: var(--destructive);
 }

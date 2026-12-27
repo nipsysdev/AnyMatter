@@ -11,7 +11,8 @@
   align-items: flex-start;
   gap: 5px;
   padding: 12px 2px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 7%,
+    transparent);
 }
 
 .settings-row:last-child {
@@ -27,11 +28,11 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.4;
-  color: rgba(0, 0, 0, 0.55);
+  color: color-mix(in srgb, var(--foreground) 55%, transparent);
 }
 
 .settings-owner-address {
-  color: rgba(0, 0, 0, 0.85);
+  color: var(--foreground);
   font-weight: 500;
 }
 
@@ -43,16 +44,16 @@
   font-size: 12px;
   font-family: inherit;
   cursor: pointer;
-  background: rgba(0, 0, 0, 0.07);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
   color: inherit;
 }
 
 .settings-action:hover {
-  background: rgba(0, 0, 0, 0.11);
+  background: color-mix(in srgb, var(--foreground) 11%, transparent);
 }
 
 .settings-action.danger {
-  color: #ff3b30;
+  color: var(--destructive);
 }
 
 .settings-confirm-row {
@@ -62,27 +63,5 @@
 
 .settings-error {
   font-size: 11px;
-  color: #ff3b30;
-}
-
-@media (prefers-color-scheme: dark) {
-  .settings-row {
-    border-bottom-color: rgba(255, 255, 255, 0.1);
-  }
-
-  .settings-row-desc {
-    color: rgba(255, 255, 255, 0.55);
-  }
-
-  .settings-owner-address {
-    color: rgba(255, 255, 255, 0.9);
-  }
-
-  .settings-action {
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  .settings-action:hover {
-    background: rgba(255, 255, 255, 0.16);
-  }
+  color: var(--destructive);
 }
