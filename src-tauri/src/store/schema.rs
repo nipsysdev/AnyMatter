@@ -1,18 +1,3 @@
-//! Schema + lifecycle for the AnyMatter-owned database: WAL, per-connection FK enforcement, one
-//! create-current-schema path with a version-stamp wipe on open, and 0600 file permissions — the
-//! database holds message-derived PII.
-//!
-//! Table wipe classes. DERIVED (job-recomputable): mailboxes, messages, conversations, conversation_members,
-//! contacts, messages_fts, sync_state; imported rows (origin='import' mailboxes, import-band conversations)
-//! survive every wipe — no source to re-derive. AUTHORED (only store_reset deletes): user classifications +
-//! classification_current pointers, user facts, meta. MIXED (documented, never wiped): model/rules
-//! classifications and model facts — no re-derivation job exists, so deletion is permanent; per-row
-//! prompt_version/model_id enables selective distrust; any future re-derivation needs a user-wins source guard.
-//! Each layer repeats the law under its own stamp: kb (entities/persons/orgs/matters/… derived; entity_events,
-//! matter_status_events, entity_id_assignments authored — ids are data, hence FK-free), occasions (user
-//! tags/assignments authored; auto rows version-stamped detector output; authored delete/unassign markers
-//! survive). Bodies are per-row versioned (messages.body_version), no open-time wipe.
-
 use std::fmt;
 use std::fs::Permissions;
 use std::io;
@@ -408,7 +393,8 @@ CREATE VIRTUAL TABLE message_vectors USING vec0(
 );
 
 -- Occasion tags: the governed vocabulary naming recurring series
--- across years, attached to matters. MIXED law (see header): rows
+-- across years, attached to matters. MIXED law (see the wipe law on the
+-- open reset path): rows
 -- with origin/source 'user' are authored and survive every
 -- derivation wipe; 'auto' rows are detector output re-derived under
 -- the derivation.occasions stamp. No FKs, same convention as the
@@ -431,7 +417,8 @@ CREATE TABLE matter_occasion_tags (
 
 -- Occasion suppressions: the authored delete markers keeping the
 -- detector from re-minting a tag the user deleted. AUTHORED law (see
--- header): rows survive every derivation wipe; only store_reset,
+-- the wipe law on the open reset path): rows survive every derivation
+-- wipe; only store_reset,
 -- which deletes the database files wholesale, clears them.
 CREATE TABLE occasion_suppressions (
   normalized_name TEXT PRIMARY KEY,
@@ -442,7 +429,8 @@ CREATE TABLE occasion_suppressions (
 -- the detector from re-attaching a pair the user removed. Keyed by
 -- (matter, tag normalized name), not tag id — a derivation wipe
 -- re-mints an auto series at a new id and the authored unassign must
--- keep holding. AUTHORED law (see header): rows survive every
+-- keep holding. AUTHORED law (see the wipe law on the open reset
+-- path): rows survive every
 -- derivation wipe; only store_reset, which deletes the database
 -- files wholesale, clears them. Assign deletes the pair's row by the
 -- tag's current name — a fresh user attach outranks a past unassign.
@@ -531,6 +519,15 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
         if stamped != 0 {
             eprintln!("[anymatter:store] schema version mismatch — store reset");
         }
+        // The wipe law, for this wholesale reset and `store_reset` alike (both delete the database
+        // files). DERIVED (job-recomputable): mailboxes, messages, conversations, conversation_members,
+        // contacts, messages_fts, sync_state — imported rows survive every derivation wipe (no source to
+        // re-derive). AUTHORED (only a wholesale reset deletes): user classifications +
+        // classification_current pointers, user facts, meta. MIXED (documented, never wiped):
+        // model/rules classifications and model facts — no re-derivation job exists, so deletion is
+        // permanent; per-row prompt_version/model_id enables selective distrust; any future
+        // re-derivation needs a user-wins source guard. Each layer repeats the law under its own
+        // stamp in CREATE_SQL below.
         drop(conn);
         crate::store::reset_files(path)?;
         conn = connect(path)?;

@@ -1,10 +1,3 @@
-//! mbox import: mboxrd file → store rows, indistinguishable downstream; threading computed in-app at import
-//! time; a batch mid matching an existing import message joins its conversation, several cited conversations
-//! merge. Import mail_rowids/message_ids are strictly negative (never collide with or swept by positive-range
-//! sweeps); conversation ids live in a reserved high band; ids ≤ 0 mean unthreaded. Bodies are cleaned before
-//! the store lock, so imported rows are never left `pending` — each inserts `ready` or `unavailable`. PRIVACY:
-//! counts and fixed codes only.
-
 mod mboxrd;
 mod owner;
 mod parse;
@@ -216,6 +209,7 @@ fn import_mbox_bytes_with_progress(
         }
         None => return Err(ImportError::StoreInactive),
     };
+    // PRIVACY: the import log carries counts and fixed codes only.
     eprintln!(
         "[anymatter:import] mbox imported (messages={} conversations={} bodies_ready={} bodies_unavailable={})",
         report.messages,
@@ -432,6 +426,7 @@ struct ImportBatch<'a> {
 
 /// The whole import lands in one transaction. Parse and body cleaning
 /// happened before the store lock was taken; this closure only writes.
+/// Imported rows are indistinguishable downstream.
 fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportReport, ImportError> {
     let ImportBatch {
         stem,
@@ -527,6 +522,7 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
             let message_id = ids.first_message_id - i as i64;
             let conversation_id = group_conversation[threads.group_of[i]];
             let (body_text, body_state) = match bodies[i] {
+                // Imported rows are never left `pending`: each inserts `ready` or `unavailable`.
                 Some(ref text) => (Some(text.as_str()), "ready"),
                 None => (None, "unavailable"),
             };

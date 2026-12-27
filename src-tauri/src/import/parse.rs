@@ -1,8 +1,3 @@
-//! RFC 5322 message bytes → the import row fields: bare sender address, space-joined To+Cc
-//! recipients, to_names JSON keyed by To-address in insertion order, unix-seconds dates, plus
-//! the mids threading consumes. Unparseable bytes yield an empty row — the message still
-//! imports, with only the envelope sender kept.
-
 use mail_parser::{Address, DateTime, MessageParser};
 use serde_json::{Map, Value};
 
@@ -46,6 +41,7 @@ pub(crate) fn parse_message(raw: &[u8], envelope_sender: Option<&str>) -> Parsed
     let delivered_to =
         raw_header(raw, b"Delivered-To").and_then(|value| envelope_address(value.trim()));
     let Some(message) = MessageParser::default().parse(raw) else {
+        // Unparseable bytes yield an empty row: the message still imports, with only the envelope sender kept.
         return ParsedMessage {
             sender: envelope_sender.and_then(envelope_address),
             delivered_to,

@@ -1,7 +1,3 @@
-/* Main window surface: app shell (toolbar / content) and
-   the shared status-dot primitive used by the pill and the status
-   rows. Document-level base styles live in styles/base.css. */
-
 .main {
   height: 100vh;
   box-sizing: border-box;

@@ -1,5 +1,3 @@
-//! Owner address: the Delivered-To strict majority — a tie or no stamps answers None and the label stays.
-
 use std::collections::HashMap;
 
 use super::parse::ParsedMessage;
