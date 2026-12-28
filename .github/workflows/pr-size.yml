@@ -8,7 +8,7 @@ name: pr-size
 # above the red line is named "size/emergency-override".
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: pr-size-${{ github.event.pull_request.number }}
@@ -53,8 +53,8 @@ jobs:
     # Idempotent — stale size/* labels are removed and the current one added
     # only when they differ, so nothing is written on a no-op rerun.
     needs: size
-    # Runs even when the gate fails so a stale size/* label never survives;
-    # the non-empty output guard keeps an infra failure from pinning a label.
+    # Fail-safe: on an infra failure this job skips and a stale size/* label may
+    # remain beside a red check; the red check is the source of truth.
     if: ${{ always() && needs.size.outputs.label != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

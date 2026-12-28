@@ -21,12 +21,30 @@ def plural(count, word):
     return word if count == 1 else word + "s"
 
 
+def validate(entries):
+    # The API never sends negatives; fail closed on garbage with a distinct code.
+    if not isinstance(entries, list):
+        sys.exit(invalid_input("file list is not a JSON array"))
+    for entry in entries:
+        if not isinstance(entry, dict) or "filename" not in entry or "additions" not in entry:
+            sys.exit(invalid_input("entry missing filename or additions"))
+        additions = entry["additions"]
+        if isinstance(additions, bool) or not isinstance(additions, int) or additions < 0:
+            sys.exit(invalid_input("additions is not a non-negative integer"))
+
+
+def invalid_input(reason):
+    print("invalid input: %s" % reason, file=sys.stderr)
+    return 2
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: pr_size.py <files.json>", file=sys.stderr)
         sys.exit(2)
     with open(sys.argv[1]) as files_file:
         entries = json.load(files_file)
+    validate(entries)
 
     exclude = os.environ.get("PR_SIZE_EXCLUDE", "")
     excluded = re.compile(exclude) if exclude else None

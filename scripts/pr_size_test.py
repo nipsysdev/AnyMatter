@@ -14,10 +14,12 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "pr-s
 
 def workflow_exclude():
     # The production value is the only source of truth; a private copy here would drift.
-    match = re.search(r"^\s*PR_SIZE_EXCLUDE: '(.*)'\s*$", WORKFLOW.read_text(), re.MULTILINE)
-    if not match:
-        raise AssertionError("PR_SIZE_EXCLUDE missing from %s" % WORKFLOW)
-    return match.group(1).replace("''", "'")
+    matches = re.findall(r"^  PR_SIZE_EXCLUDE: '(.*)'\s*$", WORKFLOW.read_text(), re.MULTILINE)
+    if len(matches) != 1:
+        raise AssertionError(
+            "expected exactly one workflow-level PR_SIZE_EXCLUDE in %s, found %d"
+            % (WORKFLOW, len(matches)))
+    return matches[0].replace("''", "'")
 
 
 def fixture(name):
@@ -33,7 +35,8 @@ def run_gate(entries, labels="[]", exclude=None):
         env.pop("GITHUB_STEP_SUMMARY", None)
         result = subprocess.run([sys.executable, str(SCRIPT), str(files_path)],
                                 capture_output=True, text=True, env=env)
-        return result, Path(env["GITHUB_OUTPUT"]).read_text()
+        output_path = Path(env["GITHUB_OUTPUT"])
+        return result, output_path.read_text() if output_path.exists() else ""
 
 
 class ExclusionTests(unittest.TestCase):
@@ -99,6 +102,33 @@ class OverrideTests(unittest.TestCase):
         result, _ = run_gate(fixture("over-the-line.json"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("1001 added lines across 2 files", result.stderr)
+
+
+class InvalidInputTests(unittest.TestCase):
+    # Malformed input is not a red-line verdict; it must exit 2 with a clean message.
+    def test_missing_fields_exit_2(self):
+        result, _ = run_gate([{"additions": 1}])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid input", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_missing_filename_and_additions_exit_2(self):
+        result, _ = run_gate([{"filename": "src/a.ts"}])
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_non_integer_additions_exit_2(self):
+        for bad in ("many", 1.5):
+            with self.subTest(additions=bad):
+                result, _ = run_gate([{"filename": "src/a.ts", "additions": bad}])
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_negative_additions_exit_2(self):
+        result, _ = run_gate([{"filename": "src/a.ts", "additions": -3}])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid input", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class EmptyInputTests(unittest.TestCase):
