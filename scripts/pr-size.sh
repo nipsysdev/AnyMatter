@@ -15,7 +15,8 @@
 #   - The emergency override label is named in pr-size.yml.
 #
 # Prints one "key=value" summary line and exits nonzero when the pull request
-# crosses the red line without the override label.
+# crosses the red line without the override label. The bucket label name is
+# written to GITHUB_OUTPUT as "label=<name>" when GITHUB_OUTPUT is set.
 set -euo pipefail
 
 readonly RED_LINE_ADDED=1000
@@ -44,6 +45,11 @@ line="$(jq -r --arg re "${PR_SIZE_EXCLUDE:-}" '
 
 echo "$line"
 echo "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+bucket="$(sed -E 's/.*bucket=([^ ]+).*/\1/' <<< "$line")"
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  echo "label=$bucket" >> "$GITHUB_OUTPUT"
+fi
 
 added=$(sed -E 's/.*added=([0-9]+).*/\1/' <<< "$line")
 files=$(sed -E 's/.*files=([0-9]+).*/\1/' <<< "$line")

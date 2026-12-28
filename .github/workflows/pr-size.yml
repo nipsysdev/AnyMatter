@@ -2,10 +2,12 @@ name: pr-size
 
 # Size label and red-line gate for pull requests. Runs on pull_request_target
 # so a pull request cannot change its own gate; the pull-request head is never
-# checked out — the file list and labels come from the GitHub API only.
-# The bucket label for the current size is printed in the job summary; the
-# emergency override label that lets a pull request pass above the red line
-# is named "size/emergency-override".
+# checked out — the file list, labels, and label writes all come from the
+# GitHub API only. The computed bucket label is pinned on the pull request by
+# the "label" job, which holds the only write permission (issues: write, the
+# Issues endpoint that owns labels; pull-request code never runs here).
+# The emergency override label that lets a pull request pass above the red
+# line is named "size/emergency-override".
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, labeled]
@@ -31,13 +33,17 @@ jobs:
   size:
     # GitHub-hosted runner: pull requests, fork or not, never reach the
     # self-hosted macOS runner, and no pull-request code executes here.
+    # Read-only: counts, gates, and reports the bucket label name.
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      label: ${{ steps.count.outputs.label }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Test the counting script against its fixtures
         run: bash scripts/pr-size.test.sh
       - name: Count the pull request
+        id: count
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -47,3 +53,32 @@ jobs:
             "repos/${{ github.repository }}/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[]' | jq -s '.' > files.json
           bash scripts/pr-size.sh files.json
+
+  label:
+    # Pins the computed bucket label on the pull request via the Issues API.
+    # Works for fork pull requests: no checkout, only github.token API calls.
+    # Idempotent — stale size/* labels are removed and the current one added
+    # only when they differ, so nothing is written on a no-op rerun.
+    needs: size
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Pin the size label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LABEL: ${{ needs.size.outputs.label }}
+        run: |
+          gh api --paginate \
+            "repos/${{ github.repository }}/issues/$PR_NUMBER/labels?per_page=100" \
+            --jq '.[].name' > current.txt || true
+          grep -E '^size/[0-9]+$' current.txt | grep -vxF "$LABEL" > stale.txt || true
+          while read -r old; do
+            gh api -X DELETE \
+              "repos/${{ github.repository }}/issues/$PR_NUMBER/labels/$(printf %s "$old" | jq -sRr @uri)"
+          done < stale.txt
+          grep -qxF "$LABEL" current.txt || gh api -X POST \
+            "repos/${{ github.repository }}/issues/$PR_NUMBER/labels" \
+            -f "labels[]=$LABEL"
