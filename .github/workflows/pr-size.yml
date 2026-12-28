@@ -21,13 +21,8 @@ permissions:
   pull-requests: read
 
 env:
-  # The one path list of files that never count toward the size gate:
-  # lockfiles, generated files, vendored code, data and fixtures.
-  # Extended regex, matched against each changed file's full path.
-  PR_SIZE_EXCLUDE: >-
-    (^|/)(deno\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|Podfile\.lock)$|
-    (^|/)(vendor|third_party|dist|build|coverage|fixtures|testdata)/|
-    \.min\.(js|css)$|\.(snap|pb\.go|pb\.ts)$
+  # Files that never count toward the size gate; extended regex over the full path.
+  PR_SIZE_EXCLUDE: '(^|/)(deno\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|Podfile\.lock)$|(^|/)(vendor|third_party|dist|build|coverage|fixtures|testdata)/|\.min\.(js|css)$|\.(snap|pb\.go|pb\.ts)$'
 
 jobs:
   size:
@@ -41,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Test the counting script against its fixtures
-        run: bash scripts/pr-size.test.sh
+        run: python3 scripts/pr_size_test.py
       - name: Count the pull request
         id: count
         env:
@@ -52,7 +47,7 @@ jobs:
           gh api --paginate \
             "repos/${{ github.repository }}/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[]' | jq -s '.' > files.json
-          bash scripts/pr-size.sh files.json
+          python3 scripts/pr_size.py files.json
 
   label:
     # Pins the computed bucket label on the pull request via the Issues API.
