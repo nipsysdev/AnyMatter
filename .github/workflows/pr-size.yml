@@ -3,11 +3,9 @@ name: pr-size
 # Size label and red-line gate for pull requests. Runs on pull_request_target
 # so a pull request cannot change its own gate; the pull-request head is never
 # checked out — the file list, labels, and label writes all come from the
-# GitHub API only. The computed bucket label is pinned on the pull request by
-# the "label" job, which holds the only write permission (issues: write, the
-# Issues endpoint that owns labels; pull-request code never runs here).
-# The emergency override label that lets a pull request pass above the red
-# line is named "size/emergency-override".
+# GitHub API only. The label job holds the only write permission
+# (issues: write). The emergency override label that lets a pull request pass
+# above the red line is named "size/emergency-override".
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, labeled]
@@ -21,14 +19,14 @@ permissions:
   pull-requests: read
 
 env:
-  # Files that never count toward the size gate; extended regex over the full path.
+  # Paths that never count toward the size gate; extended regex over the full path.
   PR_SIZE_EXCLUDE: '(^|/)(deno\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|Podfile\.lock)$|(^|/)(vendor|third_party|dist|build|coverage|fixtures|testdata)/|\.min\.(js|css)$|\.(snap|pb\.go|pb\.ts)$'
 
 jobs:
   size:
     # GitHub-hosted runner: pull requests, fork or not, never reach the
-    # self-hosted macOS runner, and no pull-request code executes here.
-    # Read-only: counts, gates, and reports the bucket label name.
+    # self-hosted macOS runner. Read-only: counts, gates, and reports the
+    # bucket label name.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -44,6 +42,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
+          set -euo pipefail
           gh api --paginate \
             "repos/${{ github.repository }}/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[]' | jq -s '.' > files.json
@@ -51,10 +50,12 @@ jobs:
 
   label:
     # Pins the computed bucket label on the pull request via the Issues API.
-    # Works for fork pull requests: no checkout, only github.token API calls.
     # Idempotent — stale size/* labels are removed and the current one added
     # only when they differ, so nothing is written on a no-op rerun.
     needs: size
+    # Runs even when the gate fails so a stale size/* label never survives;
+    # the non-empty output guard keeps an infra failure from pinning a label.
+    if: ${{ always() && needs.size.outputs.label != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
