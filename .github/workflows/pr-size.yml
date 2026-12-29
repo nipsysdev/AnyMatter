@@ -23,14 +23,11 @@ jobs:
     # Hosted runner: pull requests, fork or not, never reach the self-hosted macOS pool.
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      label: ${{ steps.count.outputs.label }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
       - name: Test the counting script against its fixtures
         run: python3 scripts/pr_size_test.py
       - name: Count the pull request
-        id: count
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -41,36 +38,3 @@ jobs:
             "repos/${{ github.repository }}/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[]' | jq -s '.' > files.json
           python3 scripts/pr_size.py files.json
-
-  label:
-    needs: size
-    # Fail-safe: on infra failure a stale size/* label may remain; the red check is the source of truth.
-    if: ${{ always() && needs.size.outputs.label != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      # Labels are written through the Issues API; no code access.
-      issues: write
-    steps:
-      - name: Report the token permissions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}" | jq '{admin, maintain, push, pull}'
-      - name: Pin the size label
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          LABEL: ${{ needs.size.outputs.label }}
-        run: |
-          gh api --paginate \
-            "repos/${{ github.repository }}/issues/$PR_NUMBER/labels?per_page=100" \
-            --jq '.[].name' > current.txt || true
-          grep -E '^size/[0-9]+$' current.txt | grep -vxF "$LABEL" > stale.txt || true
-          while read -r old; do
-            gh api -X DELETE \
-              "repos/${{ github.repository }}/issues/$PR_NUMBER/labels/$(printf %s "$old" | jq -sRr @uri)"
-          done < stale.txt
-          grep -qxF "$LABEL" current.txt || gh api -X POST \
-            "repos/${{ github.repository }}/issues/$PR_NUMBER/labels" \
-            -f "labels[]=$LABEL"
