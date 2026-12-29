@@ -22,7 +22,7 @@ def plural(count, word):
 
 
 def validate(entries):
-    # The API never sends negatives; fail closed on garbage with a distinct code.
+    # Garbage fails closed with exit 2, not a red-line verdict.
     if not isinstance(entries, list):
         sys.exit(invalid_input("file list is not a JSON array"))
     for entry in entries:

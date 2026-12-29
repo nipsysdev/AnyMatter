@@ -13,7 +13,7 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "pr-s
 
 
 def workflow_exclude():
-    # The production value is the only source of truth; a private copy here would drift.
+    # Production value is the only source of truth; a copy here would drift.
     matches = re.findall(r"^  PR_SIZE_EXCLUDE: '(.*)'\s*$", WORKFLOW.read_text(), re.MULTILINE)
     if len(matches) != 1:
         raise AssertionError(
@@ -105,7 +105,6 @@ class OverrideTests(unittest.TestCase):
 
 
 class InvalidInputTests(unittest.TestCase):
-    # Malformed input is not a red-line verdict; it must exit 2 with a clean message.
     def test_missing_fields_exit_2(self):
         result, _ = run_gate([{"additions": 1}])
         self.assertEqual(result.returncode, 2)
