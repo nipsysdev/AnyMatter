@@ -16,16 +16,52 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  MISE_IGNORED_CONFIG_PATHS: ~/.config/mise/config.toml
+
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: avari-ci
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: anymatter_eval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            anymatter_eval
+            anymatter_eval/gui/src-tauri
+          prefix-key: eval-lint
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - name: GUI Rust lint
+        working-directory: anymatter_eval/gui/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+      - name: GUI TypeScript
+        working-directory: anymatter_eval/gui
+        run: |
+          npm ci --no-fund --no-audit
+          deno task check
+          ./node_modules/.bin/eslint .
+
+  lint-hosted:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 20
     defaults:
       run:
         working-directory: anymatter_eval
     steps:
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -50,12 +86,48 @@ jobs:
 
   test:
     # The eval drives anymatter-cli, which links macOS-only native code (window/AX layer);
-    # that keeps this suite on macos-15.
+    # that keeps this suite on macOS.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: avari-ci
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri
+            anymatter_eval
+            anymatter_eval/gui/src-tauri
+          prefix-key: eval-test
+      # tauri-build validates src-tauri/resources/ existence even for plain bin builds;
+      # those files are gitignored and machine-local, so empty stubs satisfy the check.
+      - run: |
+          mkdir -p resources/swiftlm
+          touch resources/mlx.metallib
+        working-directory: src-tauri
+      - run: cargo build -p anymatter-cli
+        working-directory: src-tauri
+      - run: cargo test
+        working-directory: anymatter_eval
+      - name: GUI Rust tests
+        working-directory: anymatter_eval/gui/src-tauri
+        run: cargo test
+      - name: GUI frontend tests
+        working-directory: anymatter_eval/gui
+        run: |
+          npm ci --no-fund --no-audit
+          deno task test
+
+  test-hosted:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
