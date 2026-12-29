@@ -4,6 +4,7 @@
 //! standing footer caveats. Pure formatting over already-scored cards;
 //! no I/O.
 
+use crate::score::classes::{self, ClassifiedFailure};
 use crate::score::dims::{
     AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine, ResolutionLine,
     ThreadingLine, TrustLine,
@@ -42,6 +43,9 @@ pub struct ReportMeta {
 pub struct ReportInput {
     pub meta: ReportMeta,
     pub cards: Vec<Card>,
+    /// The first scored repeat's failure-class labels; the card's
+    /// per-question diagnostics render beside them.
+    pub failure_classes: Vec<ClassifiedFailure>,
     pub oracle_pass: bool,
     pub baseline_note: String,
     pub comparison: Option<(usize, Vec<ComparisonView>)>,
@@ -66,7 +70,7 @@ pub fn render(input: &ReportInput) -> String {
         ));
     }
     out.push('\n');
-    out.push_str(&dimension_rows(&input.cards));
+    out.push_str(&dimension_rows(&input.cards, &input.failure_classes));
     if let Some((draws, lines)) = &input.comparison {
         out.push('\n');
         out.push_str(&format!(
@@ -169,7 +173,7 @@ pub fn dimensions() -> [DimensionSpec; 7] {
 /// One row per dimension, values from the first card; when several
 /// cards were scored each row carries the cross-run stats of its
 /// primary number.
-fn dimension_rows(cards: &[Card]) -> String {
+fn dimension_rows(cards: &[Card], failure_classes: &[ClassifiedFailure]) -> String {
     let Some(card) = cards.first() else {
         return String::new();
     };
@@ -181,7 +185,7 @@ fn dimension_rows(cards: &[Card]) -> String {
         matters_body(&card.matters),
         extraction_body(&card.extraction),
         resolution_body(&card.resolution),
-        ask_body(&card.ask),
+        ask_body(&card.ask, failure_classes),
         trust_body(&card.trust),
     ];
     let suffixes = [
@@ -346,35 +350,66 @@ fn resolution_body(line: &ResolutionLine) -> String {
     )
 }
 
-fn ask_body(line: &AskLine) -> String {
+fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
     let mut body = format!(
         "{}/{} deterministic answers correct · recorded {} (ungraded) · no-path {} · no-match literals {}",
         line.strict_correct, line.strict_total, line.recorded, line.no_path, line.no_match_literal
     );
+    let class_of: std::collections::HashMap<&str, &ClassifiedFailure> = failure_classes
+        .iter()
+        .map(|failure| (failure.query_id.as_str(), failure))
+        .collect();
     // Failing list questions surface their set difference as
     // diagnostics — never credit: the verdict is already 0.
+    let mut covered: Vec<&str> = Vec::new();
     for detail in &line.list_diagnostics {
-        body.push_str(&format!(
-            "\n{:width$}  {id} list mismatch: got {got}/{expected} · missed: {missed} · invented: {invented}",
-            "",
+        let mut item = format!(
+            "  {id} list mismatch: got {got}/{expected} · missed: {missed} · invented: {invented}",
             id = detail.query_id,
             got = detail.got,
             expected = detail.expected,
             missed = display_cap(&detail.missed),
             invented = display_cap(&detail.invented),
-            width = LABEL_WIDTH
-        ));
+        );
+        if let Some(failure) = class_of.get(detail.query_id.as_str()) {
+            covered.push(detail.query_id.as_str());
+            item.push_str(&format!(" · {}", failure.class));
+        }
+        body.push_str(&format!("\n{:width$}{item}", "", width = LABEL_WIDTH));
     }
     // Failing value questions get the same treatment: gold kind and
     // payload beside what the form actually carried.
     for detail in &line.value_diagnostics {
         let observed = detail.observed.as_deref().unwrap_or("no typed value");
-        body.push_str(&format!(
-            "\n{:width$}  {id} value mismatch: expected {expected} · got {observed}",
-            "",
+        let mut item = format!(
+            "  {id} value mismatch: expected {expected} · got {observed}",
             id = detail.query_id,
             expected = detail.expected,
             observed = observed,
+        );
+        if let Some(failure) = class_of.get(detail.query_id.as_str()) {
+            covered.push(detail.query_id.as_str());
+            item.push_str(&format!(" · {}", failure.class));
+        }
+        body.push_str(&format!("\n{:width$}{item}", "", width = LABEL_WIDTH));
+    }
+    // Classified failures without their own diagnostic line (counts,
+    // projections) each get one, so every classed question is visible.
+    for failure in failure_classes {
+        if covered.contains(&failure.query_id.as_str()) {
+            continue;
+        }
+        let detail = failure
+            .detail
+            .as_deref()
+            .map(|detail| format!(" · {detail}"))
+            .unwrap_or_default();
+        body.push_str(&format!(
+            "\n{:width$}  {id} {class}{detail}",
+            "",
+            id = failure.query_id,
+            class = failure.class,
+            detail = detail,
             width = LABEL_WIDTH
         ));
     }
@@ -388,6 +423,29 @@ fn ask_body(line: &AskLine) -> String {
             actual,
             width = LABEL_WIDTH
         ));
+    }
+    // The three-line class summary: a run's failure shape at a glance.
+    let counts = classes::count(failure_classes);
+    if !failure_classes.is_empty() {
+        body.push_str(&format!(
+            "\n{:width$}Failure classes:",
+            "",
+            width = LABEL_WIDTH
+        ));
+        for (name, count) in [
+            (classes::PEOPLE_MEMORY_MISS, counts.people_memory_miss),
+            (classes::COUNTING_DISAGREEMENT, counts.counting_disagreement),
+            (
+                classes::DATA_PRESENT_ANSWER_MISSED,
+                counts.data_present_answer_missed,
+            ),
+        ] {
+            body.push_str(&format!(
+                "\n{:width$}{name}: {count}",
+                "",
+                width = LABEL_WIDTH
+            ));
+        }
     }
     body
 }
@@ -537,6 +595,7 @@ mod tests {
         ReportInput {
             meta: meta(),
             cards,
+            failure_classes: Vec::new(),
             oracle_pass: true,
             baseline_note: String::new(),
             comparison: None,
@@ -975,6 +1034,74 @@ mod tests {
         assert!(out.contains(&format!(
             "{continuation}  Q25 expected 42 items: P02, P03, P04, P09, P13… · actual {EM_DASH}"
         )));
+    }
+
+    /// The failure classes surface three ways: the class label rides
+    /// the value/list mismatch lines, classed questions without their
+    /// own diagnostic line get one, and the three-line summary block
+    /// closes the ask section.
+    #[test]
+    fn failure_classes_render_on_lines_and_as_a_summary_block() {
+        let mut card = perfect_card();
+        card.ask.strict_correct = 1;
+        card.ask.value_diagnostics = vec![ValueDiagnostic {
+            query_id: "Q41".to_string(),
+            expected: "text 490".to_string(),
+            observed: None,
+        }];
+        let failures = vec![
+            classes::ClassifiedFailure {
+                query_id: "Q41".to_string(),
+                class: classes::DATA_PRESENT_ANSWER_MISSED,
+                detail: None,
+            },
+            classes::ClassifiedFailure {
+                query_id: "Q12".to_string(),
+                class: classes::PEOPLE_MEMORY_MISS,
+                detail: None,
+            },
+            classes::ClassifiedFailure {
+                query_id: "Q30".to_string(),
+                class: classes::COUNTING_DISAGREEMENT,
+                detail: Some("expected 19 · got 13".to_string()),
+            },
+        ];
+        let mut report_input = input(vec![card]);
+        report_input.failure_classes = failures;
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q41 value mismatch: expected text 490 · got no typed value · \
+             {DATA_PRESENT}",
+            DATA_PRESENT = classes::DATA_PRESENT_ANSWER_MISSED
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}  Q12 {}",
+            classes::PEOPLE_MEMORY_MISS
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}  Q30 {} · expected 19 · got 13",
+            classes::COUNTING_DISAGREEMENT
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}Failure classes:\n{continuation}{}: 1\n{continuation}{}: 1\n\
+             {continuation}{}: 1",
+            classes::PEOPLE_MEMORY_MISS,
+            classes::COUNTING_DISAGREEMENT,
+            classes::DATA_PRESENT_ANSWER_MISSED
+        )));
+        assert!(
+            out.find("Ask Answers:").unwrap() < out.find("Failure classes:").unwrap(),
+            "the class block closes the ask section"
+        );
+    }
+
+    /// A clean run carries no class block at all.
+    #[test]
+    fn no_failure_classes_no_summary_block() {
+        let out = render(&input(vec![perfect_card()]));
+        assert!(!out.contains("Failure classes:"));
+        assert!(!out.contains(classes::PEOPLE_MEMORY_MISS));
     }
 
     #[test]
