@@ -1,0 +1,9 @@
+[
+  {"filename": "src/app/main.ts", "additions": 12, "deletions": 3, "status": "modified"},
+  {"filename": "src/app/store.ts", "additions": 8, "deletions": 0, "status": "modified"},
+  {"filename": "src/app/gone.ts", "additions": 0, "deletions": 40, "status": "removed"},
+  {"filename": "src/lib/util.ts", "additions": 11, "deletions": 25, "status": "modified"},
+  {"filename": "deno.lock", "additions": 900, "deletions": 5, "status": "modified"},
+  {"filename": "public/fixtures/sample-data.json", "additions": 500, "deletions": 0, "status": "added"},
+  {"filename": "web/viewer.min.js", "additions": 300, "deletions": 0, "status": "added"}
+]

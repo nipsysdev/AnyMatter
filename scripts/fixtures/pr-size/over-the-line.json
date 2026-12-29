@@ -1,0 +1,4 @@
+[
+  {"filename": "src/a.ts", "additions": 1000, "deletions": 0, "status": "added"},
+  {"filename": "src/b.ts", "additions": 1, "deletions": 0, "status": "added"}
+]
