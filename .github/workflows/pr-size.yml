@@ -52,6 +52,11 @@ jobs:
       # Labels are written through the Issues API; no code access.
       issues: write
     steps:
+      - name: Report the token permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}" | jq '{admin, maintain, push, pull}'
       - name: Pin the size label
         env:
           GH_TOKEN: ${{ github.token }}
