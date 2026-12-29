@@ -17,6 +17,24 @@ permissions:
 # Prefixed job names keep branch-protection required checks distinct from eval-ci's lint and test.
 jobs:
   app-lint:
+    # full_name, not fork: a pull request whose head repository is gone routes to hosted.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: avari-ci
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+      # Root deps are deno-managed (deno.lock, no package-lock); deno install provisions node_modules.
+      - name: App TypeScript
+        run: |
+          deno install
+          ./node_modules/.bin/tsc
+          ./node_modules/.bin/eslint .
+
+  app-lint-hosted:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -32,6 +50,34 @@ jobs:
           ./node_modules/.bin/eslint .
 
   app-test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: avari-ci
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          prefix-key: app-test
+      # tauri-build validates src-tauri/resources/ existence even for plain bin builds;
+      # those files are gitignored and machine-local, so empty stubs satisfy the check.
+      - run: |
+          mkdir -p resources/swiftlm
+          touch resources/mlx.metallib
+        working-directory: src-tauri
+      - name: App Rust tests
+        working-directory: src-tauri
+        run: cargo test --workspace
+      - name: App frontend tests
+        run: |
+          deno install
+          deno task test
+
+  app-test-hosted:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15
     timeout-minutes: 40
     steps:
