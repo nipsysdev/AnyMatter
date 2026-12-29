@@ -83,7 +83,7 @@ jobs:
 
   test:
     # The eval drives anymatter-cli, which links macOS-only native code (window/AX layer);
-    # that keeps this suite on macos-15.
+    # that keeps this suite on macOS.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: avari-ci
     timeout-minutes: 40
