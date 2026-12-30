@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Re: Échéance terrasse Halcyon",
+    "body": "Bonjour Marc,\n\nC'est confirmé pour les deux : les rendez-vous des 26 et 27 juin avec l'équipe d'Enseignes Lumière tiennent, et la maquette de l'enseigne sera approuvée avant le 20 juin. Devi boucle les dernières retouches cette semaine, donc l'échéance d'installation de la terrasse du 3 juillet reste jouable. Je t'écris d'ici vendredi pour verrouiller le tout, au cas où un détail glisserait.\n\nMerci,\nSarah",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

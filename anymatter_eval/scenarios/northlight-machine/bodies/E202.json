@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Re: Invitation : réunion de validation du rapport",
+    "body": "Bonjour Chantal,\n\nMerci pour l'invitation : je serai présente à la réunion de validation le mardi 26 mai à 10 h au Plateau, et nous pourrons y arrêter la couverture ainsi que les dates limites finales. La version intermédiaire vous parviendra comme convenu d'ici le 15 mai ; quelques chiffres manqueront encore, mais la structure du texte sera complète et l'échéance du 5 juin reste tenable pour la version finale. Je note que le montant approuvé de 12 400 $ couvre le tirage des 400 exemplaires ; dès réception de la résolution signée, je la transmets à l'Atelier Presse pour qu'il confirme le papier et le calendrier des presses.\n\nBien à vous,\nSarah Chen",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

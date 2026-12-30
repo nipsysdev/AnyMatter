@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Ouverture de la terrasse",
+    "body": "Bonjour Marc,\n\nHugo m'a fait parvenir le détail de la facture du traiteur pour l'ouverture : 2 450,00 $ au total pour 60 invités. La répartition tient toujours : le studio règle les plateaux et le service, soit 1 980,00 $, et la location du matériel, que tu gardes après la soirée, reste couverte de ton côté comme convenu. Si tu es d'accord avec cette répartition, je confirme le tout au traiteur cette semaine pour que la terrasse soit prête. Dis-moi vite s'il manque quelque chose ou si tu préfères revoir le menu. Le cinq à sept de lancement approche, donc j'aimerais boucler cette partie d'ici la fin de la semaine.\n\nMerci,\nSarah",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

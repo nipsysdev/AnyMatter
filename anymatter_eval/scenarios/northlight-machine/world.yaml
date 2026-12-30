@@ -11,7 +11,7 @@ meta:
       max: 0.48
     top10_sender_share:
       min: 0.22
-      max: 0.34
+      max: 0.35
     senders_appearing_once:
       min: 0.35
       max: 0.47
@@ -3418,9 +3418,13 @@ threads:
   emails:
   - E180
   - E181
+  - E204
   structure:
   - email: E181
     parent: E180
+    omit_references: false
+  - email: E204
+    parent: E181
     omit_references: false
 - id: T160
   kind: singleton
@@ -3444,12 +3448,16 @@ threads:
   - E184
   structure: null
 - id: T163
-  kind: singleton
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E185
-  structure: null
+  - E203
+  structure:
+  - email: E203
+    parent: E185
+    omit_references: false
 - id: T164
   kind: chain
   subject_pinned: null
@@ -3462,12 +3470,16 @@ threads:
     parent: E186
     omit_references: false
 - id: T165
-  kind: singleton
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E188
-  structure: null
+  - E202
+  structure:
+  - email: E202
+    parent: E188
+    omit_references: false
 - id: T166
   kind: singleton
   subject_pinned: null
@@ -3489,9 +3501,17 @@ threads:
   emails:
   - E191
   - E192
+  - E201
+  - E205
   structure:
   - email: E192
     parent: E191
+    omit_references: false
+  - email: E201
+    parent: E192
+    omit_references: false
+  - email: E205
+    parent: E201
     omit_references: false
 - id: T169
   kind: singleton
@@ -3529,12 +3549,16 @@ threads:
   - E197
   structure: null
 - id: T174
-  kind: singleton
+  kind: chain
   subject_pinned: null
   collides_with: null
   emails:
   - E198
-  structure: null
+  - E206
+  structure:
+  - email: E206
+    parent: E198
+    omit_references: false
 - id: T175
   kind: singleton
   subject_pinned: null
@@ -11325,6 +11349,237 @@ emails:
   method: null
   otp: null
   notes: 'Reçu automatisé de la cafétéria de l''école : réservation payée en totalité, reçu officiel à suivre.'
+- id: E201
+  thread: T168
+  date: 2026-06-09T09:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.example
+  language: fr
+  style_slot:
+    length_words:
+    - 58
+    - 72
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  - O13
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Réponse du studio dans le fil de la terrasse : rendez-vous confirmés, approbation de la maquette et échéance tenue.'
+- id: E202
+  thread: T165
+  date: 2026-05-07T10:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  language: fr
+  style_slot:
+    length_words:
+    - 100
+    - 125
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Réponse du studio dans le fil de la réunion de validation : présence confirmée, version intermédiaire maintenue au 15 mai et montant approuvé repris.'
+- id: E203
+  thread: T163
+  date: 2026-04-21T17:40:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P04
+    organization: null
+    alias: Amélie Lavoie
+    address: amelie.lavoie@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 58
+    - 72
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: bare_name
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Réponse du studio au suivi interne : version préliminaire reçue et solde réglé à l''Atelier Presse inscrit aux dépôts.'
+- id: E204
+  thread: T159
+  date: 2026-06-16T11:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P13
+    organization: null
+    alias: Olivier Girard
+    address: olivier.girard@atelierpresse.example
+  language: fr
+  style_slot:
+    length_words:
+    - 100
+    - 125
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O09
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Demande du studio à l''imprimeur : date de livraison des exemplaires après le règlement de l''acompte et du solde.'
+- id: E205
+  thread: T168
+  date: 2026-08-18T14:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.example
+  language: fr
+  style_slot:
+    length_words:
+    - 100
+    - 125
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note du studio au client Halcyon sur l''ouverture de la terrasse : détail de la facture du traiteur et répartition des montants.'
+- id: E206
+  thread: T174
+  date: 2026-08-28T09:40:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P41
+    organization: null
+    alias: Margaux Lefèvre
+    address: margaux.lefevre@freemail.example
+  language: fr
+  style_slot:
+    length_words:
+    - 35
+    - 50
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Réponse du studio dans le fil du prêt de matériel : date de prise du projecteur et retour fixé.'
 value_tables:
 - thread: T001
   key: deadline

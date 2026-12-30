@@ -250,3 +250,53 @@ questions:
   gold_email_ids:
   - E178
   targets: number
+- id: F51
+  query: rendez-vous terrasse juin
+  gold_email_ids:
+  - E201
+  targets: exact
+- id: F52
+  query: réunion validation mai
+  gold_email_ids:
+  - E202
+  targets: exact
+- id: F53
+  query: prêt projecteur écran
+  gold_email_ids:
+  - E206
+  targets: exact
+- id: F54
+  query: confirmer rendez-vous
+  gold_email_ids:
+  - E201
+  targets: inflection
+- id: F55
+  query: régler solde atelier
+  gold_email_ids:
+  - E203
+  targets: inflection
+- id: F56
+  query: livrer exemplaires
+  gold_email_ids:
+  - E204
+  targets: inflection
+- id: F57
+  query: jusqu'au 18 septembre
+  gold_email_ids:
+  - E206
+  targets: elision
+- id: F58
+  query: d'accord traiteur
+  gold_email_ids:
+  - E205
+  targets: elision
+- id: F59
+  query: 12400 rapport
+  gold_email_ids:
+  - E202
+  targets: number
+- id: F60
+  query: 1980 studio
+  gold_email_ids:
+  - E205
+  targets: number
