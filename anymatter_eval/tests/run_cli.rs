@@ -240,9 +240,9 @@ fn happy_path_single_repeat() {
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
     assert_eq!(repeat["status"], json!("ok"));
-    // Every count below sees the full 175-email manifest.
-    assert_eq!(repeat["ingest"]["messages"], json!(161));
-    assert_eq!(repeat["sent_ingest"]["messages"], json!(14));
+    // Every count below sees the full 200-email manifest.
+    assert_eq!(repeat["ingest"]["messages"], json!(185));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(15));
     //  notes is skip-serialized when empty — a present, empty, or absent array both mean "nothing to report".
     assert!(repeat["notes"].as_array().is_none_or(Vec::is_empty));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
@@ -265,14 +265,14 @@ fn happy_path_single_repeat() {
         (skipped_no_model && embedded == 0) || embedded > 0,
         "embeddings must either embed messages or skip with no model"
     );
-    // The manifest maps 163 of 175 emails (OOO trio + calendar stay
+    // The manifest maps 184 of 200 emails (OOO trio + calendar stay
     // unseeded) and every mid resolves against the imported rows.
-    assert_eq!(repeat["seed"]["resolved"], json!(163));
+    assert_eq!(repeat["seed"]["resolved"], json!(184));
     assert_eq!(repeat["seed"]["unknown"], json!(0));
     assert_eq!(repeat["seed"]["unknown_mids"], json!([]));
     assert_eq!(
         repeat["labels"]["messages"].as_array().map(Vec::len),
-        Some(175),
+        Some(200),
         "labels cover every ingested message"
     );
     let seeded_sender_classes = repeat["labels"]["facts"]
@@ -285,7 +285,7 @@ fn happy_path_single_repeat() {
                 && fact["model_id"] == json!("builtin/eval-seed-v1")
         })
         .count();
-    assert_eq!(seeded_sender_classes, 163);
+    assert_eq!(seeded_sender_classes, 184);
     let asks = repeat["asks"].as_array().unwrap();
     // The record carries exactly the non-drawer questions no matter how the manifest grows.
     assert_eq!(
@@ -302,7 +302,7 @@ fn happy_path_single_repeat() {
         let outcome = ask["form"]["outcome"].as_str().unwrap();
         assert!(["answered", "no_match"].contains(&outcome));
         if ask["form"]["counts"].is_object() {
-            assert_eq!(ask["form"]["counts"]["total"], json!(175));
+            assert_eq!(ask["form"]["counts"]["total"], json!(200));
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
@@ -396,7 +396,7 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
         let outcome = ask["form"]["outcome"].as_str().unwrap();
         assert!(["answered", "no_match"].contains(&outcome));
         if ask["form"]["counts"].is_object() {
-            assert_eq!(ask["form"]["counts"]["total"], json!(175));
+            assert_eq!(ask["form"]["counts"]["total"], json!(200));
         }
     }
     let by_id = |id: &str| asks.iter().find(|a| a["query_id"] == json!(id)).unwrap();
@@ -413,7 +413,7 @@ fn with_drawer_run_unlocks_the_locked_drawer() {
     );
     for id in ["Q37", "Q38", "Q39", "Q40", "Q41", "Q42"] {
         assert_eq!(by_id(id)["form"]["outcome"], json!("answered"), "{id}");
-        assert_eq!(by_id(id)["form"]["counts"]["total"], json!(175), "{id}");
+        assert_eq!(by_id(id)["form"]["counts"]["total"], json!(200), "{id}");
     }
 
     let record_text = std::fs::read_to_string(&record_path).unwrap();
@@ -771,16 +771,16 @@ fn missing_sent_mbox_skips_with_a_recorded_note() {
     let (_, record) = single_record(&runs);
     let repeat = &record["repeats"][0];
     assert_eq!(repeat["status"], json!("ok"));
-    assert_eq!(repeat["ingest"]["messages"], json!(161));
+    assert_eq!(repeat["ingest"]["messages"], json!(185));
     assert!(repeat.get("sent_ingest").is_none());
     assert_eq!(
         repeat["notes"].as_array().map(|notes| notes[0].clone()),
         Some(json!("sent.mbox absent; sent-mail ingest skipped"))
     );
-    // Seeds still run: sent mail is not the seed source, the manifest is — the fourteen
+    // Seeds still run: sent mail is not the seed source, the manifest is — the fifteen
     // sent-mail mids resolve to nothing and land in the unknown list.
-    assert_eq!(repeat["seed"]["resolved"], json!(149));
-    assert_eq!(repeat["seed"]["unknown"], json!(14));
+    assert_eq!(repeat["seed"]["resolved"], json!(169));
+    assert_eq!(repeat["seed"]["unknown"], json!(15));
     assert!(leftover_eval_dirs(outcome.child_pid).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -953,8 +953,8 @@ fn door_route_adopts_the_running_sidecar_end_to_end() {
     assert_eq!(repeats.len(), 1);
     let repeat = &repeats[0];
     assert_eq!(repeat["status"], json!("ok"));
-    assert_eq!(repeat["ingest"]["messages"], json!(161));
-    assert_eq!(repeat["sent_ingest"]["messages"], json!(14));
+    assert_eq!(repeat["ingest"]["messages"], json!(185));
+    assert_eq!(repeat["sent_ingest"]["messages"], json!(15));
     assert_eq!(repeat["pipeline_status"]["idle_done"], json!(true));
     assert_eq!(
         repeat["health"]["model"]["base_url"],
