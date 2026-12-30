@@ -43,7 +43,6 @@ def parse_labels(text):
     try:
         labels = json.loads(text or "[]")
     except json.JSONDecodeError:
-        # One exit site: a decode error falls through to the shape check below.
         labels = None
     if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
         sys.exit(invalid_input("PR_LABELS is not a JSON array of label names"))
