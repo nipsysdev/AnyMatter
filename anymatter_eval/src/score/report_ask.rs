@@ -223,7 +223,14 @@ fn display_cap(names: &[String]) -> String {
     if names.is_empty() {
         return "—".to_string();
     }
-    let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
+    // Names come from the model's answer form, so each one goes through
+    // the same control-char strip as the projection lines before it
+    // reaches the card.
+    let shown: Vec<String> = names
+        .iter()
+        .take(5)
+        .map(|name| display_line(name))
+        .collect();
     let remainder = names.len() - shown.len();
     if remainder > 0 {
         format!("{}… (+{} more)", shown.join(", "), remainder)

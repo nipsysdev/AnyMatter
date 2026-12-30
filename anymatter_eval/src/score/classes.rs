@@ -4,10 +4,9 @@ use crate::score::dims::AskVerdict;
 use crate::score::model;
 use std::collections::HashMap;
 
-/// The three recurring miss shapes. An exhaustive enum rather than a
-/// bare label: a fourth variant added tomorrow must update every match
-/// here (no wildcard to silently swallow it) and the class summary's
-/// name list.
+/// The three recurring miss shapes. Adding a variant must update every
+/// match here (no wildcard to silently swallow it) and the class
+/// summary's name list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureClass {
     PeopleMemoryMiss,
@@ -31,8 +30,8 @@ impl std::fmt::Display for FailureClass {
     }
 }
 
-/// Card-line aliases for the three classes, matching the labels that
-/// have always printed on the card.
+/// Card-line aliases for the three classes: the labels printed on the
+/// card's failure lines.
 pub const PEOPLE_MEMORY_MISS: FailureClass = FailureClass::PeopleMemoryMiss;
 pub const COUNTING_DISAGREEMENT: FailureClass = FailureClass::CountingDisagreement;
 pub const DATA_PRESENT_ANSWER_MISSED: FailureClass = FailureClass::DataPresentAnswerMissed;

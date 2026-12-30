@@ -62,9 +62,7 @@ pub struct ReportMeta {
 pub struct ReportInput {
     pub meta: ReportMeta,
     pub cards: Vec<Card>,
-    /// The ask-failure views over the first scored repeat: failure
-    /// classes, projection diagnostics and recorded-tier ids, carried
-    /// as one value so they cannot be transposed.
+    /// The ask-failure views over the first scored repeat.
     pub failure_views: FailureViews,
     pub oracle_pass: bool,
     pub baseline_note: String,
@@ -890,6 +888,25 @@ mod tests {
         assert!(out.contains(&format!(
             "{continuation}  Q30 list mismatch: got 10/10 · missed: pierre faisal · invented: stranger 0, stranger 1, stranger 2, stranger 3, stranger 4… (+2 more)"
         )));
+    }
+
+    /// A model-controlled invented name cannot inject terminal escapes:
+    /// the list-mismatch line routes every name through the same
+    /// control-char strip as the projection lines.
+    #[test]
+    fn list_mismatch_neutralizes_control_chars_in_invented_names() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        card.ask.list_diagnostics = vec![ListDiagnostic {
+            query_id: "Q31".to_string(),
+            got: 10,
+            expected: 10,
+            missed: Vec::new(),
+            invented: vec!["\u{1b}[31mred\u{1b}[0m".to_string()],
+        }];
+        let out = render(&input(vec![card]));
+        assert!(out.contains("invented: [31mred[0m"));
+        assert!(!out.contains('\u{1b}'));
     }
 
     /// A failing graded value question surfaces gold vs observed as a

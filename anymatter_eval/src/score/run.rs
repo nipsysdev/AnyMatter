@@ -213,8 +213,6 @@ pub fn score_run(
         skipped_repeats: scored.skipped_repeats,
     };
 
-    // The three ask-failure views travel as one bundle so no render
-    // path can transpose them.
     let failure_views = report::FailureViews {
         failure_classes: scored
             .repeats
