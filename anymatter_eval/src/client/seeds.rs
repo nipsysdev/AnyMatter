@@ -406,16 +406,16 @@ mod tests {
         let manifest: ExpectedManifest =
             crate::expected::read(&fixture_dir().join("manifest_eval.db")).unwrap();
         let payload = seed_payload(&manifest.scenario_id, &manifest.emails).unwrap();
-        assert_eq!(payload.len(), 163);
+        assert_eq!(payload.len(), 184);
         let by_class: BTreeMap<String, usize> =
             payload.iter().fold(BTreeMap::new(), |mut counts, seed| {
                 *counts.entry(seed.sender_class.clone()).or_insert(0) += 1;
                 counts
             });
-        assert_eq!(by_class.get("person").copied(), Some(91));
+        assert_eq!(by_class.get("person").copied(), Some(108));
         assert_eq!(by_class.get("newsletter").copied(), Some(13));
-        assert_eq!(by_class.get("business").copied(), Some(30));
-        assert_eq!(by_class.get("system").copied(), Some(29));
+        assert_eq!(by_class.get("business").copied(), Some(33));
+        assert_eq!(by_class.get("system").copied(), Some(30));
         let mids: std::collections::HashSet<&str> = payload
             .iter()
             .map(|seed| seed.rfc_message_id.as_str())
@@ -467,7 +467,9 @@ mod tests {
                 "E136", "E137", "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145",
                 "E146", "E147", "E148", "E149", "E150", "E151", "E157", "E158", "E159", "E163",
                 "E164", "E165", "E166", "E167", "E168", "E169", "E170", "E171", "E172", "E173",
-                "E174", "E175",
+                "E174", "E175", "E179", "E180", "E181", "E182", "E183", "E184", "E185", "E186",
+                "E187", "E188", "E189", "E190", "E191", "E192", "E193", "E194", "E195", "E196",
+                "E197", "E198", "E199", "E200",
             ],
             "the final 14 days of the corpus"
         );
@@ -482,12 +484,19 @@ mod tests {
         assert_eq!(
             humans.join(" | "),
             [
+                "amelie.lavoie@northlightstudio.example",
+                "anais.guillard@freemail.example",
                 "antoine.rivet@freemail.example",
                 "camille.fournier@freemail.example",
                 "chantal.dubois@fondationriviere.example",
                 "damien.roche@freemail.example",
+                "elodie.charbonnier@freemail.example",
                 "fanny.ollier@freemail.example",
+                "hugo.tremblay@freemail.example",
                 "lucie.chevalier@freemail.example",
+                "marc.tremblay@halcyoncafe.example",
+                "margaux.lefevre@freemail.example",
+                "olivier.girard@atelierpresse.example",
                 "sarah.chen@northlightstudio.example",
                 "sarah.kubler@freemail.example",
                 "sophie.delacroix@freemail.example",
@@ -519,12 +528,16 @@ mod tests {
                 ("billing@ledgerly.example", "system"),
                 ("bulletin@meridianbank.example", "newsletter"),
                 ("bulletin@meridianbank.example", "system"),
+                ("cantine@edsmtl.example", "business"),
+                ("info@atelierpresse.example", "business"),
                 ("invoices@ledgerly.example", "business"),
                 ("notices1@meridianbank.example", "system"),
                 ("notices2@meridianbank.example", "business"),
                 ("notices3@meridianbank.example", "system"),
                 ("notifications@wise.example", "business"),
+                ("orders@enseigneslumiere.example", "business"),
                 ("production@enseigneslumiere.example", "business"),
+                ("production@enseigneslumiere.example", "system"),
             ],
             "the automated fixtures: the bank bulletin speaks in-window as both a \
              notification (E150 → system) and the issue-#4 digest (E151 → newsletter), \
