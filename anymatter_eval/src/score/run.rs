@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use super::metrics::{adjusted_mutual_information, adjusted_rand_index};
-use super::{dims, model, oracle, predicted, report, stats, truth};
+use super::{classes, dims, model, oracle, predicted, report, stats, truth};
 use crate::record::RunRecord;
 
 /// Fixed seed for the paired comparison so the same inputs always produce the same report, byte for byte.
@@ -60,12 +60,14 @@ pub enum ScoreError {
     },
 }
 
-/// One scored repeat: the card plus the per-question ask verdicts the card's counters aggregate.
+/// One scored repeat: the card plus the per-question ask verdicts the card's counters aggregate,
+/// and the failure-class labels over those verdicts.
 pub struct ScoredRepeat {
     /// The repeat's index inside the run record.
     pub index: usize,
     pub card: dims::Card,
     pub ask_verdicts: Vec<dims::AskVerdict>,
+    pub failure_classes: Vec<classes::ClassifiedFailure>,
 }
 
 /// The loaded record, one card per scoreable ok repeat, the oracle verdict, and the version
@@ -124,11 +126,13 @@ pub fn score_run_structured(
             first_predictions = Some(predictions.clone());
         }
         let (ask_verdicts, _) = dims::ask_verdicts(&predictions, &truth);
+        let failure_classes = classes::classify_failures(&truth, &predictions, &ask_verdicts);
         let card = dims::score(&predictions, &truth);
         repeats.push(ScoredRepeat {
             index: repeat.index,
             card,
             ask_verdicts,
+            failure_classes,
         });
     }
     let Some(first_predictions) = first_predictions else {
@@ -211,6 +215,11 @@ pub fn score_run(
     let report_text = report::render(&report::ReportInput {
         meta,
         cards: scored.repeats.iter().map(|r| r.card.clone()).collect(),
+        failure_classes: scored
+            .repeats
+            .first()
+            .map(|repeat| repeat.failure_classes.clone())
+            .unwrap_or_default(),
         oracle_pass: scored.oracle_pass,
         baseline_note: baseline_note(&truth),
         comparison,
