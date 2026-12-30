@@ -35,6 +35,17 @@ pub struct ComparisonView {
     pub strict_survivor: bool,
 }
 
+/// One failed strict projection's diagnostic view: the gold display
+/// set beside the rows the answer form actually carried. The scoring
+/// entry computes these from data the card struct does not carry.
+/// Diagnostic only — never graded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectionDiagnostic {
+    pub query_id: String,
+    pub expected: String,
+    pub actual: String,
+}
+
 pub struct ReportMeta {
     pub scenario_id: String,
     pub corpus_label: String,
@@ -52,6 +63,12 @@ pub struct ReportInput {
     /// The first scored repeat's failure-class labels; the card's
     /// per-question diagnostics render beside them.
     pub failure_classes: Vec<ClassifiedFailure>,
+    /// The first scored repeat's failed strict projections — one
+    /// diagnostic line each, so none stays silent on the card.
+    pub projection_diagnostics: Vec<ProjectionDiagnostic>,
+    /// Query ids of `failure_classes` entries in the recorded tier
+    /// (ungraded): the class summary splits strict from recorded.
+    pub recorded_failure_ids: Vec<String>,
     pub oracle_pass: bool,
     pub baseline_note: String,
     pub comparison: Option<(usize, Vec<ComparisonView>)>,
@@ -76,7 +93,12 @@ pub fn render(input: &ReportInput) -> String {
         ));
     }
     out.push('\n');
-    out.push_str(&dimension_rows(&input.cards, &input.failure_classes));
+    out.push_str(&dimension_rows(
+        &input.cards,
+        &input.failure_classes,
+        &input.projection_diagnostics,
+        &input.recorded_failure_ids,
+    ));
     if let Some((draws, lines)) = &input.comparison {
         out.push('\n');
         out.push_str(&format!(
@@ -179,7 +201,12 @@ pub fn dimensions() -> [DimensionSpec; 7] {
 /// One row per dimension, values from the first card; when several
 /// cards were scored each row carries the cross-run stats of its
 /// primary number.
-fn dimension_rows(cards: &[Card], failure_classes: &[ClassifiedFailure]) -> String {
+fn dimension_rows(
+    cards: &[Card],
+    failure_classes: &[ClassifiedFailure],
+    projection_diagnostics: &[ProjectionDiagnostic],
+    recorded_failure_ids: &[String],
+) -> String {
     let Some(card) = cards.first() else {
         return String::new();
     };
@@ -191,7 +218,12 @@ fn dimension_rows(cards: &[Card], failure_classes: &[ClassifiedFailure]) -> Stri
         matters_body(&card.matters),
         extraction_body(&card.extraction),
         resolution_body(&card.resolution),
-        ask_body(&card.ask, failure_classes),
+        ask_body(
+            &card.ask,
+            failure_classes,
+            projection_diagnostics,
+            recorded_failure_ids,
+        ),
         trust_body(&card.trust),
     ];
     let suffixes = [
@@ -363,7 +395,12 @@ fn resolution_body(line: &ResolutionLine) -> String {
     )
 }
 
-fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
+fn ask_body(
+    line: &AskLine,
+    failure_classes: &[ClassifiedFailure],
+    projection_diagnostics: &[ProjectionDiagnostic],
+    recorded_failure_ids: &[String],
+) -> String {
     let mut body = format!(
         "{}/{} deterministic answers correct · recorded {} (ungraded) · no-path {} · no-match literals {}",
         line.strict_correct, line.strict_total, line.recorded, line.no_path, line.no_match_literal
@@ -406,6 +443,24 @@ fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
         }
         body.push_str(&format!("\n{:width$}{item}", "", width = LABEL_WIDTH));
     }
+    // Failed strict projections answered with wrong or extra rows get
+    // the gold display beside the rows the form carried, so no failed
+    // deterministic question stays silent.
+    for detail in projection_diagnostics {
+        covered.push(detail.query_id.as_str());
+        let actual = match detail.actual.is_empty() {
+            true => EM_DASH.to_string(),
+            false => display_line(&detail.actual),
+        };
+        body.push_str(&format!(
+            "\n{:width$}  {id} projection mismatch: expected {expected} · got {actual}",
+            "",
+            id = detail.query_id,
+            expected = detail.expected,
+            actual = actual,
+            width = LABEL_WIDTH
+        ));
+    }
     // Classified failures without their own diagnostic line (counts,
     // projections) each get one, so every classed question is visible.
     for failure in failure_classes {
@@ -438,6 +493,11 @@ fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
         ));
     }
     // The three-line class summary: a run's failure shape at a glance.
+    // A class spanning both grading tiers splits its counts — a
+    // recorded-tier question contributes nothing to the strict score —
+    // while an all-strict class keeps the bare count.
+    let recorded: std::collections::HashSet<&str> =
+        recorded_failure_ids.iter().map(String::as_str).collect();
     let counts = classes::count(failure_classes);
     if !failure_classes.is_empty() {
         body.push_str(&format!(
@@ -445,7 +505,7 @@ fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
             "",
             width = LABEL_WIDTH
         ));
-        for (name, count) in [
+        for (name, total) in [
             (classes::PEOPLE_MEMORY_MISS, counts.people_memory_miss),
             (classes::COUNTING_DISAGREEMENT, counts.counting_disagreement),
             (
@@ -453,8 +513,21 @@ fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
                 counts.data_present_answer_missed,
             ),
         ] {
+            let summary = match failure_classes
+                .iter()
+                .filter(|failure| {
+                    failure.class == name && recorded.contains(failure.query_id.as_str())
+                })
+                .count()
+            {
+                0 => format!("{total}"),
+                recorded_count => format!(
+                    "{} strict + {recorded_count} recorded",
+                    total - recorded_count
+                ),
+            };
             body.push_str(&format!(
-                "\n{:width$}{name}: {count}",
+                "\n{:width$}{name}: {summary}",
                 "",
                 width = LABEL_WIDTH
             ));
@@ -509,6 +582,21 @@ fn whole_or_two(value: f64) -> String {
         format!("{value:.2}")
     }
 }
+
+/// One line's worth of free text: whitespace-collapsed and capped like
+/// the recorded section's actual side — the card stays one line per
+/// question.
+fn display_line(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let capped: String = collapsed.chars().take(DISPLAY_LINE_CAP).collect();
+    if collapsed.chars().count() > DISPLAY_LINE_CAP {
+        format!("{capped}…")
+    } else {
+        capped
+    }
+}
+
+const DISPLAY_LINE_CAP: usize = 120;
 
 /// Diagnostic name lists cap at five entries with the remainder
 /// counted — the card stays one line per question.
@@ -656,6 +744,8 @@ mod tests {
             meta: meta(),
             cards,
             failure_classes: Vec::new(),
+            projection_diagnostics: Vec::new(),
+            recorded_failure_ids: Vec::new(),
             oracle_pass: true,
             baseline_note: String::new(),
             comparison: None,
@@ -1153,6 +1243,85 @@ mod tests {
         assert!(
             out.find("Ask Answers:").unwrap() < out.find("Failure classes:").unwrap(),
             "the class block closes the ask section"
+        );
+    }
+
+    /// A failed strict projection answered with wrong or extra rows
+    /// (the Q15 shape: expected the sole name, actual rows carrying it
+    /// plus strangers) prints its own diagnostic line — no failed
+    /// deterministic question stays silent — capped like the recorded
+    /// section's actual side so the card stays one line per question.
+    #[test]
+    fn projection_mismatch_line_shows_expected_vs_actual_rows() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        let mut report_input = input(vec![card]);
+        report_input.projection_diagnostics = vec![
+            ProjectionDiagnostic {
+                query_id: "Q15".to_string(),
+                expected: "Marc Tremblay".to_string(),
+                actual: "Sarah Chen, Marc Tremblay, S. C., M. T.".to_string(),
+            },
+            ProjectionDiagnostic {
+                query_id: "Q29".to_string(),
+                expected: "Amélie Lavoie".to_string(),
+                actual: (0..30).map(|index| format!("sender {index}")).collect(),
+            },
+        ];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q15 projection mismatch: expected Marc Tremblay · \
+             got Sarah Chen, Marc Tremblay, S. C., M. T."
+        )));
+        let capped = out
+            .lines()
+            .find(|line| line.contains("Q29 projection mismatch"))
+            .expect("the projection line renders");
+        assert!(
+            capped.ends_with('…'),
+            "the capped line ends in an ellipsis: {capped}"
+        );
+        assert!(
+            !capped.contains("sender 29"),
+            "past-cap rows stay out: {capped}"
+        );
+    }
+
+    /// The class summary separates strict-graded from recorded-tier
+    /// counts: a class spanning both tiers prints the split, an
+    /// all-strict class keeps the bare total.
+    #[test]
+    fn class_summary_splits_strict_from_recorded_counts() {
+        let mut card = perfect_card();
+        card.ask.strict_correct = 1;
+        let failure = |query_id: &str| classes::ClassifiedFailure {
+            query_id: query_id.to_string(),
+            class: classes::DATA_PRESENT_ANSWER_MISSED,
+            detail: None,
+        };
+        let mut report_input = input(vec![card]);
+        report_input.failure_classes = vec![
+            failure("Q20"),
+            failure("Q21"),
+            failure("Q12"),
+            classes::ClassifiedFailure {
+                query_id: "Q06".to_string(),
+                class: classes::PEOPLE_MEMORY_MISS,
+                detail: None,
+            },
+        ];
+        report_input.recorded_failure_ids = vec!["Q12".to_string()];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}{}: 2 strict + 1 recorded",
+            classes::DATA_PRESENT_ANSWER_MISSED
+        )));
+        assert!(out.contains(&format!("{continuation}{}: 1", classes::PEOPLE_MEMORY_MISS)));
+        assert!(
+            !out.contains(&format!("{} strict", classes::PEOPLE_MEMORY_MISS)),
+            "an all-strict class keeps the bare count"
         );
     }
 
