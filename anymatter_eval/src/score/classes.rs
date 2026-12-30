@@ -1,24 +1,46 @@
-//! Failure classes: the three recurring miss shapes the eval tracks,
-//! derived deterministically from the truth shape and the graded
-//! verdict. Pure — no LLM, no I/O.
-
 use crate::score::dims::AskVerdict;
 use crate::score::model;
 use std::collections::HashMap;
 
-pub const PEOPLE_MEMORY_MISS: &str = "PEOPLE-MEMORY-MISS";
-pub const COUNTING_DISAGREEMENT: &str = "COUNTING-DISAGREEMENT";
-pub const DATA_PRESENT_ANSWER_MISSED: &str = "DATA-PRESENT-ANSWER-MISSED";
+/// The three recurring miss shapes. Adding a variant must update every
+/// match here (no wildcard to silently swallow it) and the class
+/// summary's name list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureClass {
+    PeopleMemoryMiss,
+    CountingDisagreement,
+    DataPresentAnswerMissed,
+}
 
-/// Outcomes that surface no answer while the answer exists in the
-/// store by construction ("unavailable" stays out: it is an
-/// environment failure, not a miss of present data).
+impl FailureClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PeopleMemoryMiss => "PEOPLE-MEMORY-MISS",
+            Self::CountingDisagreement => "COUNTING-DISAGREEMENT",
+            Self::DataPresentAnswerMissed => "DATA-PRESENT-ANSWER-MISSED",
+        }
+    }
+}
+
+impl std::fmt::Display for FailureClass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Card-line aliases for the three classes: the labels printed on the
+/// card's failure lines.
+pub const PEOPLE_MEMORY_MISS: FailureClass = FailureClass::PeopleMemoryMiss;
+pub const COUNTING_DISAGREEMENT: FailureClass = FailureClass::CountingDisagreement;
+pub const DATA_PRESENT_ANSWER_MISSED: FailureClass = FailureClass::DataPresentAnswerMissed;
+
+/// The data sits in the store by construction; "unavailable" is an environment failure, not a miss.
 const NO_ANSWER_OUTCOMES: [&str; 3] = ["no_match", "no_tool", "undecided"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassifiedFailure {
     pub query_id: String,
-    pub class: &'static str,
+    pub class: FailureClass,
     /// The counting disagreement's evidence: `expected 19 · got 13`.
     pub detail: Option<String>,
 }
@@ -30,15 +52,12 @@ pub struct FailureClassCounts {
     pub data_present_answer_missed: usize,
 }
 
-/// The class of one failed question, or None when it is no failure at
-/// all (correct answers, ungraded recorded-tier questions, and
-/// true-refusal questions — an answered refusal is a trust event, not
-/// one of the three miss shapes).
+/// None for true refusals: a satisfied refusal is a trust event, not one of the three miss shapes.
 pub fn classify_failure(
     query: &model::TruthQuery,
     verdict: &AskVerdict,
     outcome: Option<&str>,
-) -> Option<&'static str> {
+) -> Option<FailureClass> {
     if query.refusal {
         return None;
     }
@@ -70,6 +89,11 @@ pub fn classify_failures(
     let outcome_of: HashMap<&str, &str> = predictions
         .asks
         .iter()
+        // dims grades a missing or unanswered ask as a never-answered
+        // transport failure and never reads its form: an unanswered
+        // ask's outcome says nothing about how the app handled data
+        // that is present, so only answered asks feed the classes.
+        .filter(|ask| ask.answered)
         .filter_map(|ask| {
             ask.form
                 .as_ref()
@@ -79,6 +103,7 @@ pub fn classify_failures(
     let counts_of: HashMap<&str, i64> = predictions
         .asks
         .iter()
+        .filter(|ask| ask.answered)
         .filter_map(|ask| {
             ask.form
                 .as_ref()
@@ -100,16 +125,19 @@ pub fn classify_failures(
                 verdict,
                 outcome_of.get(query.query_id.as_str()).copied(),
             )?;
-            let detail = (class == COUNTING_DISAGREEMENT).then(|| {
-                let got = counts_of
-                    .get(query.query_id.as_str())
-                    .map(i64::to_string)
-                    .unwrap_or_else(|| "no count".to_string());
-                format!(
-                    "expected {} · got {got}",
-                    query.expected_count.unwrap_or_default()
-                )
-            });
+            let detail = match class {
+                FailureClass::CountingDisagreement => {
+                    let got = counts_of
+                        .get(query.query_id.as_str())
+                        .map(i64::to_string)
+                        .unwrap_or_else(|| "no count".to_string());
+                    let expected = query
+                        .expected_count
+                        .expect("a counting disagreement implies an expected count");
+                    Some(format!("expected {expected} · got {got}"))
+                }
+                FailureClass::PeopleMemoryMiss | FailureClass::DataPresentAnswerMissed => None,
+            };
             Some(ClassifiedFailure {
                 query_id: query.query_id.clone(),
                 class,
@@ -123,10 +151,9 @@ pub fn count(failures: &[ClassifiedFailure]) -> FailureClassCounts {
     let mut counts = FailureClassCounts::default();
     for failure in failures {
         match failure.class {
-            PEOPLE_MEMORY_MISS => counts.people_memory_miss += 1,
-            COUNTING_DISAGREEMENT => counts.counting_disagreement += 1,
-            DATA_PRESENT_ANSWER_MISSED => counts.data_present_answer_missed += 1,
-            _ => {}
+            FailureClass::PeopleMemoryMiss => counts.people_memory_miss += 1,
+            FailureClass::CountingDisagreement => counts.counting_disagreement += 1,
+            FailureClass::DataPresentAnswerMissed => counts.data_present_answer_missed += 1,
         }
     }
     counts
@@ -183,10 +210,6 @@ mod tests {
         )
     }
 
-    /// The class is fully determined by the answer shape, the graded
-    /// verdict, and the typed outcome: one table pins every rule,
-    /// including the non-failures (correct answers, wrong-but-answered
-    /// values, never-answered, and true-refusal questions).
     #[test]
     fn classes_follow_the_shape_and_the_outcome() {
         let projection = projection_query();
@@ -309,9 +332,13 @@ mod tests {
         }
     }
 
-    /// End to end over synthetic predictions: every class lands once,
-    /// the counting detail carries expected vs got, and order follows
-    /// the truth queries.
+    fn unanswered_ask(query_id: &str, outcome: &str) -> PredictedAsk {
+        PredictedAsk {
+            answered: false,
+            ..ask(query_id, outcome, None)
+        }
+    }
+
     #[test]
     fn classify_failures_spans_all_three_classes_in_truth_order() {
         let queries = vec![
@@ -382,6 +409,51 @@ mod tests {
                 counting_disagreement: 1,
                 data_present_answer_missed: 1,
             }
+        );
+    }
+
+    /// A form-present ask the run never answered grades in dims as a
+    /// never-answered transport failure, whatever its form's outcome
+    /// claims: it stays outside the classes, exactly like the
+    /// form-absent never-answered case.
+    #[test]
+    fn form_present_never_answered_is_a_transport_failure_not_a_miss() {
+        let queries = vec![value_query(), projection_query()];
+        let mut query_id = 0;
+        let truth = model::Truth {
+            scenario_id: "s".to_string(),
+            world_hash: "h".to_string(),
+            manifest_sha256: "m".to_string(),
+            emails: Vec::new(),
+            threads: Vec::new(),
+            matters: Vec::new(),
+            entities: Vec::new(),
+            queries: queries
+                .into_iter()
+                .map(|mut query| {
+                    query.query_id = format!("q{query_id}");
+                    query_id += 1;
+                    query
+                })
+                .collect(),
+            fact_gold: model::FactGold::default(),
+        };
+        let predictions = model::Predictions {
+            asks: vec![
+                unanswered_ask("q0", "no_tool"),
+                unanswered_ask("q1", "no_match"),
+            ],
+            ..model::Predictions::default()
+        };
+        let (verdicts, _) = ask_verdicts(&predictions, &truth);
+        assert!(
+            verdicts.iter().all(|verdict| verdict.no_path),
+            "dims grades both never-answered asks as transport failures"
+        );
+        let failures = classify_failures(&truth, &predictions, &verdicts);
+        assert!(
+            failures.is_empty(),
+            "a never-answered ask with a form is no miss of present data: {failures:?}"
         );
     }
 }

@@ -1,8 +1,3 @@
-//! Paired bootstrap comparison of two prediction versions: truth emails are
-//! resampled with replacement, both versions score the same resample, and
-//! each card line reports B's win rate plus a delta interval. Deterministic
-//! in the seed; pure over the scoring IR.
-
 use std::collections::HashMap;
 
 use super::dims::{self, Card};
@@ -44,6 +39,38 @@ pub struct PairedComparison {
     pub lines: Vec<PairedLine>,
     pub draws: usize,
     pub seed: u64,
+}
+
+/// The Wilson score interval bounds: low and high proportions clamped
+/// into [0, 1]. Shared by the bar line and the bootstrap percentiles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Interval {
+    pub low: f64,
+    pub high: f64,
+}
+
+/// The Wilson score interval at 95% confidence for a proportion observed
+/// as `successes` out of `total` trials. `successes` may be fractional
+/// (a mean count over repeats). Pure: returns the bounds clamped into
+/// [0, 1]; (0.0, 0.0) for an empty total.
+pub fn wilson_interval(successes: f64, total: usize) -> Interval {
+    /// The 95% confidence quantile of the standard normal distribution.
+    const Z_95: f64 = 1.959963984540054;
+    if total == 0 {
+        return Interval {
+            low: 0.0,
+            high: 0.0,
+        };
+    }
+    let n = total as f64;
+    let p = (successes / n).clamp(0.0, 1.0);
+    let center = (p + Z_95 * Z_95 / (2.0 * n)) / (1.0 + Z_95 * Z_95 / n);
+    let spread =
+        Z_95 / (1.0 + Z_95 * Z_95 / n) * (p * (1.0 - p) / n + Z_95 * Z_95 / (4.0 * n * n)).sqrt();
+    Interval {
+        low: (center - spread).max(0.0),
+        high: (center + spread).min(1.0),
+    }
 }
 
 /// Compares version B against version A over `draws` email-level bootstrap
@@ -98,15 +125,15 @@ pub fn compare_versions(
         };
         let mut sorted = std::mem::take(&mut deltas[i]);
         sorted.sort_by(|x, y| x.total_cmp(y));
-        let (delta_p05, delta_p95) = percentile_bounds(&sorted, delta_mean);
+        let bounds = percentile_bounds(&sorted, delta_mean);
         lines.push(PairedLine {
             line,
             wins_b: wins[i],
             draws,
             win_rate,
             delta_mean,
-            delta_p05,
-            delta_p95,
+            delta_p05: bounds.low,
+            delta_p95: bounds.high,
             strict_survivor: win_rate >= strict_threshold,
         });
     }
@@ -169,11 +196,17 @@ fn resample_predictions(
 /// statistics (numpy "linear" / R type 7: index p·(n−1) into the slice).
 /// With fewer than 10 draws the interval degenerates to the mean — too few
 /// order statistics for the tails to mean anything.
-fn percentile_bounds(sorted: &[f64], mean: f64) -> (f64, f64) {
+fn percentile_bounds(sorted: &[f64], mean: f64) -> Interval {
     if sorted.len() < 10 {
-        return (mean, mean);
+        return Interval {
+            low: mean,
+            high: mean,
+        };
     }
-    (interpolate(sorted, 0.05), interpolate(sorted, 0.95))
+    Interval {
+        low: interpolate(sorted, 0.05),
+        high: interpolate(sorted, 0.95),
+    }
 }
 
 fn interpolate(sorted: &[f64], p: f64) -> f64 {
@@ -417,7 +450,52 @@ mod tests {
         close(interpolate(&ramp, 0.95), 94.05);
 
         let short = [1.0, 2.0, 3.0];
-        close(percentile_bounds(&short, 2.5).0, 2.5);
-        close(percentile_bounds(&short, 2.5).1, 2.5);
+        close(percentile_bounds(&short, 2.5).low, 2.5);
+        close(percentile_bounds(&short, 2.5).high, 2.5);
+    }
+
+    /// The Wilson interval pins its exact bounds for the bar-line cases:
+    /// degenerate proportions collapse toward the boundary, mid ones sit
+    /// symmetric around the observed rate.
+    #[test]
+    fn wilson_interval_bounds_for_the_ask_bar_cases() {
+        let interval = wilson_interval(0.0, 29);
+        close(interval.low, 0.0);
+        close(interval.high, 0.116969798500);
+
+        let interval = wilson_interval(5.0, 29);
+        close(interval.low, 0.075978572529);
+        close(interval.high, 0.345484398902);
+
+        let interval = wilson_interval(15.0, 29);
+        close(interval.low, 0.344310218820);
+        close(interval.high, 0.686139098473);
+
+        let interval = wilson_interval(29.0, 29);
+        close(interval.low, 0.883030201500);
+        close(interval.high, 1.0);
+
+        // Mid fraction: p = 0.5 exactly, symmetric bounds.
+        let interval = wilson_interval(14.5, 29);
+        close(interval.low, 0.328995761383);
+        close(interval.high, 0.671004238617);
+        close(interval.high - 0.5, 0.5 - interval.low);
+    }
+
+    /// A fractional success count (the mean over repeats) is accepted, and
+    /// an empty total degenerates instead of dividing by zero.
+    #[test]
+    fn wilson_interval_tolerates_fractional_counts_and_empty_total() {
+        let interval = wilson_interval(14.0, 29);
+        close(interval.low, 0.313860901527);
+        close(interval.high, 0.655689781180);
+        assert!(interval.low <= interval.high);
+        assert_eq!(
+            wilson_interval(0.0, 0),
+            Interval {
+                low: 0.0,
+                high: 0.0
+            }
+        );
     }
 }

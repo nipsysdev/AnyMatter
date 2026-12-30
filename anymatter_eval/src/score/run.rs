@@ -1,8 +1,4 @@
-//! The scoring pipeline entry point: loads a run record plus the manifest's truth, fingerprint-checks them
-//! against each other, runs the oracle self-test, scores every ok repeat, optionally compares a second run
-//! version with paired re-draws, and renders + writes the plain-text report card. Deterministic: no clock, and
-//! the only randomness is the fixed comparison seed.
-
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::metrics::{adjusted_mutual_information, adjusted_rand_index};
@@ -212,14 +208,34 @@ pub fn score_run(
         skipped_repeats: scored.skipped_repeats,
     };
 
-    let report_text = report::render(&report::ReportInput {
-        meta,
-        cards: scored.repeats.iter().map(|r| r.card.clone()).collect(),
+    let failure_views = report::FailureViews {
         failure_classes: scored
             .repeats
             .first()
             .map(|repeat| repeat.failure_classes.clone())
             .unwrap_or_default(),
+        projection_diagnostics: scored
+            .repeats
+            .first()
+            .map(|repeat| {
+                projection_diagnostics(
+                    &truth,
+                    &scored.first_predictions,
+                    &repeat.ask_verdicts,
+                    &repeat.failure_classes,
+                )
+            })
+            .unwrap_or_default(),
+        recorded_failure_ids: scored
+            .repeats
+            .first()
+            .map(recorded_failure_ids)
+            .unwrap_or_default(),
+    };
+    let report_text = report::render(&report::ReportInput {
+        meta,
+        cards: scored.repeats.iter().map(|r| r.card.clone()).collect(),
+        failure_views,
         oracle_pass: scored.oracle_pass,
         baseline_note: baseline_note(&truth),
         comparison,
@@ -325,6 +341,94 @@ fn baseline_note(truth: &model::Truth) -> String {
         ),
         None => "baselines: n/a".to_string(),
     }
+}
+
+/// The failed strict projections' diagnostic views for one repeat, in
+/// truth-query order: the gold display beside the rows the answer form
+/// carried. Projections the failure classes already label stay out —
+/// their class line is their diagnostic.
+fn projection_diagnostics(
+    truth: &model::Truth,
+    predictions: &model::Predictions,
+    verdicts: &[dims::AskVerdict],
+    failure_classes: &[classes::ClassifiedFailure],
+) -> Vec<report::ProjectionDiagnostic> {
+    let classed: HashSet<&str> = failure_classes
+        .iter()
+        .map(|failure| failure.query_id.as_str())
+        .collect();
+    let ask_of_query: HashMap<&str, &model::PredictedAsk> = predictions
+        .asks
+        .iter()
+        .map(|ask| (ask.query_id.as_str(), ask))
+        .collect();
+    truth
+        .queries
+        .iter()
+        .filter(|query| query.is_projection() && !classed.contains(query.query_id.as_str()))
+        .filter_map(|query| {
+            let verdict = verdicts
+                .iter()
+                .find(|verdict| verdict.query_id == query.query_id)?;
+            if verdict.graded != Some(false) {
+                return None;
+            }
+            let form = ask_of_query.get(query.query_id.as_str())?.form.as_ref()?;
+            Some(report::ProjectionDiagnostic {
+                query_id: query.query_id.clone(),
+                expected: expected_projection_display(query),
+                actual: actual_rows_display(form),
+            })
+        })
+        .collect()
+}
+
+/// The gold side of a projection diagnostic: the expected name
+/// and/or organization display, routed through the shared card
+/// display rule so corpus-controlled gold text stays one neutralized
+/// line.
+fn expected_projection_display(query: &model::TruthQuery) -> String {
+    let mut displays: Vec<String> = Vec::new();
+    if let Some(name) = &query.expected_name {
+        displays.push(dims::display_line(name));
+    }
+    if let Some(org) = &query.expected_org {
+        displays.push(dims::display_line(org));
+    }
+    displays.join(", ")
+}
+
+/// The actual side of a projection diagnostic: the rows' distinct
+/// sender displays in first-appearance order — grading compares
+/// sets, so duplicates carry no information.
+fn actual_rows_display(form: &model::AskForm) -> String {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut displays: Vec<String> = Vec::new();
+    for row in &form.rows {
+        let Some(display) = row.sender_display.as_deref() else {
+            continue;
+        };
+        if seen.insert(model::normalize_name(display)) {
+            displays.push(display.to_string());
+        }
+    }
+    displays.join(", ")
+}
+
+/// The failure-classed queries in the recorded tier: the class
+/// summary splits strict from recorded counts over these.
+fn recorded_failure_ids(repeat: &ScoredRepeat) -> Vec<String> {
+    let strict_of: HashMap<&str, bool> = repeat
+        .ask_verdicts
+        .iter()
+        .map(|verdict| (verdict.query_id.as_str(), verdict.strict))
+        .collect();
+    repeat
+        .failure_classes
+        .iter()
+        .filter(|failure| strict_of.get(failure.query_id.as_str()) == Some(&false))
+        .map(|failure| failure.query_id.clone())
+        .collect()
 }
 
 /// `foo.json` → `foo.report.txt` (the extension is replaced, so the report never shadows the record).
@@ -666,7 +770,7 @@ mod tests {
     /// the vocabulary allows — gold spam flags can never round-trip.
     fn record_for(truth: &model::Truth) -> RunRecord {
         let predictions = oracle::truth_as_predictions(truth);
-        let internal_of_rfc: std::collections::HashMap<&str, i64> = predictions
+        let internal_of_rfc: HashMap<&str, i64> = predictions
             .messages
             .iter()
             .enumerate()
