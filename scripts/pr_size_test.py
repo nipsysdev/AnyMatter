@@ -63,8 +63,10 @@ class ExclusionTests(unittest.TestCase):
                     "third_party/helper.go", "app/dist/bundle.js", "app/build/out.js",
                     "coverage/lcov.info", "public/fixtures/sample.json",
                     "tests/testdata/input.txt", "web/viewer.min.js", "web/viewer.min.css",
-                    "snapshot/state.snap", "gen/api.pb.go", "gen/api.pb.ts")
-        counted = ("src/app/main.ts", "src/lib/util.ts", "README.md", "scripts/pr_size.py")
+                    "snapshot/state.snap", "gen/api.pb.go", "gen/api.pb.ts",
+                    "anymatter_eval/scenarios/northlight-machine/roster.json")
+        counted = ("src/app/main.ts", "src/lib/util.ts", "README.md", "scripts/pr_size.py",
+                   "my-scenarios/x.json")
         for path in excluded:
             self.assertTrue(pattern.search(path), path)
         for path in counted:
