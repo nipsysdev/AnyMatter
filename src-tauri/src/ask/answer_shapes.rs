@@ -2,7 +2,6 @@ use crate::ask::context::plain_messages;
 use crate::ask::executor;
 use crate::ask::facts;
 use crate::ask::facts::ResolvedFact;
-
 use crate::ask::fixed;
 use crate::ask::form::{
     AnswerForm, CountBreakdown, FormRow, FormValue, Lang, NoteLine, Outcome, RowKind,

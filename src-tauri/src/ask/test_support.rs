@@ -4,7 +4,6 @@ use crate::mlx::complete::CompletionOutcome;
 
 /// Test-only reply builders shared by the ask tests and the
 /// livecheck harness: tool_calls-shaped outcomes in the wire shape.
-#[cfg(test)]
 pub(crate) fn tool_reply(name: &str, arguments: &str) -> CompletionOutcome {
     CompletionOutcome {
         content: String::new(),
@@ -18,7 +17,6 @@ pub(crate) fn tool_reply(name: &str, arguments: &str) -> CompletionOutcome {
 
 /// Test-only scripted router: pops one reply per call, recording how
 /// many calls ran and how the corrective retry was framed.
-#[cfg(test)]
 pub(crate) struct FakeRouter {
     replies: Vec<Result<CompletionOutcome, String>>,
     pub(crate) calls: usize,
@@ -27,7 +25,6 @@ pub(crate) struct FakeRouter {
     pub(crate) corrective_argument_prefixes: Vec<String>,
 }
 
-#[cfg(test)]
 impl FakeRouter {
     pub(crate) fn new(replies: Vec<Result<CompletionOutcome, String>>) -> Self {
         Self {
@@ -40,7 +37,6 @@ impl FakeRouter {
     }
 }
 
-#[cfg(test)]
 impl Router for FakeRouter {
     fn call(
         &mut self,
@@ -109,7 +105,6 @@ impl Responder for FakeResponder {
         Ok(self.reply.to_string())
     }
 }
-#[cfg(test)]
 mod tests {
     use super::*;
 

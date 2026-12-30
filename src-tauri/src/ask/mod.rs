@@ -18,7 +18,7 @@ pub(crate) mod fixed;
 pub(crate) mod fixed_now;
 pub(crate) mod form;
 pub(crate) mod greeting;
-pub(crate) mod grounded_ask;
+pub(crate) mod grounded_loop;
 pub(crate) mod hybrid;
 pub(crate) mod identity;
 #[cfg(test)]
@@ -62,9 +62,9 @@ pub(crate) use answer_shapes::{ask_once, bare_form, execute};
 pub(crate) use fixed_now::{ask_now_unix, FixedNowGuard, FIXED_NOW_ENV};
 #[cfg(test)]
 pub(crate) use fixed_now::{date_to_days, parse_rfc3339_unix};
-pub(crate) use grounded_ask::grounded_ask;
+pub(crate) use grounded_loop::grounded_ask;
 #[cfg(test)]
-pub(crate) use grounded_ask::is_loopback_base_url;
+pub(crate) use grounded_loop::is_loopback_base_url;
 #[cfg(test)]
 pub(crate) use router_call::{
     decide, route_question, Retrieval, RouteOutcome, Router, ToolsRouter, ROUTE_RETRIED,
