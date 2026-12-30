@@ -298,7 +298,7 @@ mod tests {
             vec!["Q36", "Q37", "Q38", "Q39", "Q40", "Q41", "Q42"],
             "drawer rows are the appended Q36-Q42 block"
         );
-        assert_eq!(manifest.emails.len(), 175, "frozen fixture has 175 emails");
+        assert_eq!(manifest.emails.len(), 200, "frozen fixture has 200 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -327,13 +327,13 @@ mod tests {
                 });
         assert_eq!(
             by_mailbox.get("archive").copied(),
-            Some(161),
+            Some(185),
             "archive holds the non-owner mail"
         );
         assert_eq!(
             by_mailbox.get("sent").copied(),
-            Some(14),
-            "owner-sent mail (eleven originals plus the DSN-wrapped externals)"
+            Some(15),
+            "owner-sent mail (twelve originals plus the DSN-wrapped externals)"
         );
         let classes: BTreeSet<&str> = manifest
             .emails
@@ -360,8 +360,8 @@ mod tests {
             ooo.iter()
                 .map(|email| email.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["E082", "E083", "E084"],
-            "the three person auto-replies are the OOO fixtures"
+            vec!["E082", "E083", "E084", "E195"],
+            "the four person auto-replies are the OOO fixtures"
         );
     }
 

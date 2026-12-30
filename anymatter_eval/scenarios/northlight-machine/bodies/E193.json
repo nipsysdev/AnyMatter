@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Café de suivi",
+    "body": "Bonjour Sarah,\n\nOn confirme notre rendez-vous de mardi au café du coin ? J'apporte les croquis pour la fenêtre d'affichage et j'aimerais ton avis sur les deux options. Si l'horaire te bloque, on décale au jeudi.\n\nMerci,\nHugo Tremblay",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

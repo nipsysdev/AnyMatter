@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Invitation : cinq à sept de lancement",
+    "body": "Bonjour Sarah,\n\nTu es invitée au cinq à sept de lancement du café, le jeudi 30 juillet dès 17 h. Viens avec l'équipe, on célèbre enfin l'enseigne !\n\nMerci,\nHugo Tremblay",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Charte graphique Fondation",
+    "body": "Bonjour Sarah,\n\nTu avais promis de me montrer la charte graphique de la Fondation Rivière une fois prête. Pour quand est-elle prévue, environ ? Je voudrais m'en inspirer pour mon projet.\n\nMerci,\nGrégoire",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

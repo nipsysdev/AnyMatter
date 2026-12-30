@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Confirmation commande AP-2026-0314",
+    "body": "Nous confirmons la réception du paiement de 1 200,50 $ appliqué à la commande AP-2026-0314 (impression du rapport annuel, 400 exemplaires). Le solde de 2 299,50 $ demeure payable à la livraison. Aucune action n'est requise ; gardez ce message pour vos dossiers. — Atelier Presse, info@atelierpresse.example. Ceci est un avis automatisé.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

@@ -1019,7 +1019,7 @@ fn fixture_table_round_trips_and_holds_structure() {
     );
 }
 
-// ---- frozen world: the full 149-email matrix run ----
+// ---- frozen world: the full 200-email matrix run ----
 
 fn frozen_world() -> World {
     parse_world(&std::fs::read_to_string("scenarios/northlight-machine/world.yaml").unwrap())
@@ -1041,7 +1041,7 @@ fn frozen_corpus() -> format::EmittedCorpus {
 fn frozen_world_holds_the_matrix_for_every_email() {
     let corpus = frozen_corpus();
     let world = frozen_world();
-    assert_eq!(corpus.messages.len(), 175);
+    assert_eq!(corpus.messages.len(), 200);
     validate(&world, &corpus.messages).expect("frozen round-trip");
     format::validate_mbox_roundtrip(&corpus).expect("frozen mbox");
     validate_structure(&world, &corpus.messages).expect("frozen structure");
@@ -1050,7 +1050,7 @@ fn frozen_world_holds_the_matrix_for_every_email() {
         .iter()
         .filter(|m| m.mailbox == format::Mailbox::Sent)
         .count();
-    assert_eq!(sent, 14, "the owner's fourteen sends split into sent.mbox");
+    assert_eq!(sent, 15, "the owner's fifteen sends split into sent.mbox");
     assert_eq!(
         frozen_corpus().mbox,
         corpus.mbox,
@@ -1286,7 +1286,7 @@ fn frozen_calendar_pairs_and_collision_negatives() {
         .filter(|e| e.method == Some(CalendarMethod::Cancel))
         .map(|e| e.id.as_str())
         .collect();
-    assert_eq!(requests.len(), 7);
+    assert_eq!(requests.len(), 10);
     assert_eq!(cancels.len(), 2);
     for id in &requests {
         let text = String::from_utf8_lossy(&by_id[*id].bytes);
@@ -1354,8 +1354,8 @@ fn frozen_otp_codes_reach_their_placed_surface() {
 }
 
 /// The corpus-wide Authentication-Results distribution: exactly one
-/// receiver line per inbound message (155 of them — the 168-message
-/// corpus minus the owner's 13 sends), zero origin-side lines, zero
+/// receiver line per inbound message (185 of them — the 200-message
+/// corpus minus the owner's 15 sends), zero origin-side lines, zero
 /// freemail values. A second A-R anywhere would hand the reader a
 /// perfect sender-class oracle.
 #[test]
@@ -1387,5 +1387,5 @@ fn frozen_ar_distribution_is_one_receiver_line_per_inbound_message() {
         );
         receiver_lines += 1;
     }
-    assert_eq!(receiver_lines, 161, "one receiver line per inbound message");
+    assert_eq!(receiver_lines, 185, "one receiver line per inbound message");
 }

@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Annonce atelier typographie partagé",
+    "body": "Bonjour à toutes et à tous,\n\nPetite annonce pour la liste : l'atelier de typographie pratique du mercredi reprend le 15 avril à la bibliothèque du Plateau, avec six séances et deux dates limites d'inscription, la première le 8 avril et la seconde le 13. Les places sont limitées, réservez tôt.\n\nMerci,\nSophie Delacroix",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

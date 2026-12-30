@@ -1037,13 +1037,13 @@ mod tests {
     }
 
     /// Mirrors anymatter_eval's frozen pin so the two mapping copies
-    /// cannot drift apart silently: 163 seeds from the frozen
-    /// manifest, split 91 person / 13 newsletter / 30 business /
-    /// 29 system, all mids unique.
+    /// cannot drift apart silently: 184 seeds from the frozen
+    /// manifest, split 108 person / 13 newsletter / 33 business /
+    /// 30 system, all mids unique.
     #[test]
     fn frozen_corpus_seed_payload_is_pinned() {
         let payload = corpus_seed_payload(&scenario().join("manifest_eval.db")).unwrap();
-        assert_eq!(payload.len(), 163);
+        assert_eq!(payload.len(), 184);
         let mut counts = std::collections::BTreeMap::new();
         let mut mids = std::collections::HashSet::new();
         for seed in &payload {
@@ -1053,10 +1053,10 @@ mod tests {
         assert_eq!(
             counts,
             std::collections::BTreeMap::from([
-                ("person", 91),
+                ("person", 108),
                 ("newsletter", 13),
-                ("business", 30),
-                ("system", 29),
+                ("business", 33),
+                ("system", 30),
             ])
         );
         assert!(payload.contains(&SenderClassSeed {
@@ -1096,17 +1096,20 @@ mod tests {
     }
 
     /// THE FIXTURE, pinned: with cross-import conversation joining,
-    /// the owner's sent reply E023 threads with its corpus-side
-    /// parent E022, so marc — the designated LIVECHECK_CONTACT — has
-    /// a two-member newest conversation and the corpus battery
-    /// exercises the multi-row rendering path. olivier joins a
-    /// two-member thread too. chantal's newest conversation is the
-    /// planted promise pair in reverse order — a corpus-side reply
-    /// whose owner-sent parent imports second — so it stays a
-    /// singleton: cross-import joins key on stored own message-ids,
-    /// which a reply imported before its parent never matches. devi
-    /// and amelie still have singleton newest conversations (late-2025
-    /// OOO auto-replies referencing nothing). If corpus surgery or
+    /// marc — the designated LIVECHECK_CONTACT — keeps a two-member
+    /// newest conversation and the corpus battery exercises the
+    /// multi-row rendering path. His newest exchange is the 2026
+    /// Halcyon pair E191+E192 (both corpus-side, the follow-up
+    /// carrying In-Reply-To); the joined E022+E023 exchange stays
+    /// older. chantal's newest conversation is her 2026 calendar
+    /// invite E188, a singleton referencing nothing; the planted
+    /// promise pair still stays split — a corpus-side reply whose
+    /// owner-sent parent imports second never joins, because
+    /// cross-import joins key on stored own message-ids, which a
+    /// reply imported before its parent never matches. olivier, devi
+    /// and amelie have singleton newest conversations (their newest
+    /// entries reference nothing: olivier's 2026 OOO, devi's
+    /// late-2025 OOO, amelie's April note). If corpus surgery or
     /// threading changes any of this, this test breaks deliberately —
     /// revisit the designated contact and the module docs together.
     #[test]
@@ -1135,16 +1138,17 @@ mod tests {
         let joined = newest_member_counts(&[
             "marc.tremblay@halcyoncafe.example",
             "chantal.dubois@fondationriviere.example",
-            "olivier.girard@atelierpresse.example",
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 2),
-            // The planted promise pair imports reply-first (the corpus
-            // reply lands with corpus.mbox, the owner-sent parent with
-            // sent.mbox), so the pair stays split into singletons and
-            // Chantal's newest conversation is her reply alone.
+            // Chantal's newest conversation is her 2026 calendar invite
+            // E188, a singleton referencing nothing. The older planted
+            // promise pair also stays split into singletons: it
+            // imports reply-first (the corpus reply lands with
+            // corpus.mbox, the owner-sent parent with sent.mbox), and
+            // cross-import joins key on stored own message-ids, which
+            // a reply imported before its parent never matches.
             ("chantal.dubois@fondationriviere.example", 1),
-            ("olivier.girard@atelierpresse.example", 2),
         ]
         .iter()
         .zip(joined)
@@ -1156,10 +1160,12 @@ mod tests {
         }
 
         let singletons = newest_member_counts(&[
+            "olivier.girard@atelierpresse.example",
             "devi.rao@northlightstudio.example",
             "amelie.lavoie@northlightstudio.example",
         ]);
         for (address, (_, member_count)) in [
+            "olivier.girard@atelierpresse.example",
             "devi.rao@northlightstudio.example",
             "amelie.lavoie@northlightstudio.example",
         ]
@@ -1173,9 +1179,9 @@ mod tests {
         }
 
         // The designated default contact: marc's newest conversation
-        // is the joined E022+E023 exchange — corpus parent on
-        // 2024-05-24 21:29 UTC, owner's sent reply on 2024-06-04
-        // 14:46 UTC, oldest first.
+        // is the joined 2026 Halcyon pair — E191 on 2026-06-08 10:05
+        // UTC, its In-Reply-To follow-up E192 on 17:20 UTC, oldest
+        // first.
         let marc = store
             .with_conn(|conn| {
                 super::super::contact_conversation_facts(conn, "marc.tremblay@halcyoncafe.example")
@@ -1187,19 +1193,10 @@ mod tests {
         assert_eq!(
             marc.members,
             vec![
+                (1_780_913_100, Some("Échéance terrasse Halcyon".to_string())),
                 (
-                    1_716_586_189,
-                    Some(
-                        "Quelques mots au sujet du rafraîchissement de la marque Kestrel"
-                            .to_string()
-                    )
-                ),
-                (
-                    1_717_512_378,
-                    Some(
-                        "Re: Quelques mots au sujet du rafraîchissement de la marque Kestrel"
-                            .to_string()
-                    )
+                    1_780_939_200,
+                    Some("Re: Échéance terrasse Halcyon".to_string())
                 ),
             ]
         );

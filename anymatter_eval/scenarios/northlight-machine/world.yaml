@@ -3383,6 +3383,172 @@ threads:
   - email: E175
     parent: E174
     omit_references: false
+- id: T155
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E176
+  structure: null
+- id: T156
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E177
+  structure: null
+- id: T157
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E178
+  structure: null
+- id: T158
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E179
+  structure: null
+- id: T159
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E180
+  - E181
+  structure:
+  - email: E181
+    parent: E180
+    omit_references: false
+- id: T160
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E182
+  structure: null
+- id: T161
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E183
+  structure: null
+- id: T162
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E184
+  structure: null
+- id: T163
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E185
+  structure: null
+- id: T164
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E186
+  - E187
+  structure:
+  - email: E187
+    parent: E186
+    omit_references: false
+- id: T165
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E188
+  structure: null
+- id: T166
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E189
+  structure: null
+- id: T167
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E190
+  structure: null
+- id: T168
+  kind: chain
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E191
+  - E192
+  structure:
+  - email: E192
+    parent: E191
+    omit_references: false
+- id: T169
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E193
+  structure: null
+- id: T170
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E194
+  structure: null
+- id: T171
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E195
+  structure: null
+- id: T172
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E196
+  structure: null
+- id: T173
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E197
+  structure: null
+- id: T174
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E198
+  structure: null
+- id: T175
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E199
+  structure: null
+- id: T176
+  kind: singleton
+  subject_pinned: null
+  collides_with: null
+  emails:
+  - E200
+  structure: null
 emails:
 - id: E001
   thread: T001
@@ -10207,6 +10373,958 @@ emails:
   otp: null
   evidence: chain
   notes: 'Note for a signage vendor''s production-status update (Transactional, to the studio owner): the crew finished mounting the fascia and the job is ''signage installed'' — exact status words — with photos and the final receipt to follow separately; the body names the café. Eval checks the verbatim status and café mention. The subject and body stay in plain business prose and never quote internal tracking codes.; refer to this work only through the thread (''following up'', ''as discussed'') — do NOT use its name'
+- id: E176
+  thread: T155
+  date: 2026-01-20T20:12:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P17
+    organization: null
+    alias: Isabelle Fournier
+    address: isabelle.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 36
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Message amical d''une ancienne cliente : elle partage les photos du vernissage et propose une visite d''atelier ; aucune demande concrète à traiter.'
+- id: E177
+  thread: T156
+  date: 2026-02-10T11:48:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P18
+    organization: null
+    alias: Grégoire Lambert
+    address: gregoire.lambert@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 28
+    - 36
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Question de suivi sur la charte graphique de la Fondation Rivière ; l''auteur veut seulement connaître le calendrier de publication.'
+- id: E178
+  thread: T157
+  date: 2026-02-17T16:45:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P50
+    organization: null
+    alias: Rémi Vasseur
+    address: remi.vasseur@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 62
+    - 80
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Premier contact d''un photographe qui propose une collaboration commerciale avec le studio, commission incluse ; aucune réponse nécessaire pour l''évaluation.'
+- id: E179
+  thread: T158
+  date: 2026-03-05T13:10:00Z
+  class: personal
+  flags:
+    is_mailing_list: true
+    is_otp: false
+    spam: false
+  sender:
+    person: P39
+    organization: null
+    alias: Sophie Delacroix
+    address: sophie.delacroix@freemail.example
+  to:
+  - person: null
+    organization: O12
+    alias: Design-MTL Community List
+    address: list@designmtl.example
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Publication sur la liste communautaire Design-MTL : annonce d''un atelier de typographie avec deux dates limites d''inscription.'
+- id: E180
+  thread: T159
+  date: 2026-03-16T11:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P13
+    organization: null
+    alias: Olivier Girard
+    address: olivier.girard@atelierpresse.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 160
+    - 180
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  - P04
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Soumission d''impression détaillée pour le rapport annuel : montant principal, option de reliure, validité et date des fichiers finaux.'
+- id: E181
+  thread: T159
+  date: 2026-03-18T15:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P13
+    organization: null
+    alias: Olivier Girard
+    address: olivier.girard@atelierpresse.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 90
+    - 110
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Relance du même imprimeur dans le même fil : facture d''acompte avec numéro, solde et conditions de règlement.'
+- id: E182
+  thread: T160
+  date: 2026-03-20T09:00:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O09
+    alias: Atelier Presse
+    address: info@atelierpresse.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 45
+    - 55
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Avis de confirmation de paiement de l''Atelier Presse : commande réglée en totalité, aucun solde restant.'
+- id: E183
+  thread: T161
+  date: 2026-04-07T19:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P43
+    organization: null
+    alias: Élodie Charbonnier
+    address: elodie.charbonnier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 28
+    - 38
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Demande d''animation pour les événements du printemps en bibliothèque ; question de disponibilité.'
+- id: E184
+  thread: T162
+  date: 2026-04-14T09:55:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Amélie Lavoie
+    address: amelie.lavoie@northlightstudio.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 80
+    - 95
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - P05
+  - O09
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note interne d''Amélie : échéances de la semaine, répartition entre collègues et question du papier pour le rapport.'
+- id: E185
+  thread: T163
+  date: 2026-04-21T14:25:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P04
+    organization: null
+    alias: Amélie Lavoie
+    address: amelie.lavoie@northlightstudio.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 58
+    - 70
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Note interne d''Amélie : état des versions du dossier Fondation et montant réglé à l''Atelier Presse.'
+- id: E186
+  thread: T164
+  date: 2026-05-04T14:10:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 180
+    - 200
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+    subject_shape: words_6_plus
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Message d''ouverture du fil du rapport annuel : la cliente fixe les dates limites des versions et annonce le montant approuvé par le conseil.'
+- id: E187
+  thread: T164
+  date: 2026-05-04T16:42:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  to:
+  - person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  language: fr
+  style_slot:
+    length_words:
+    - 72
+    - 92
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: bien_a_vous
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Réponse du studio dans le même fil : confirmation des dates limites et accord sur le montant.'
+- id: E188
+  thread: T165
+  date: 2026-05-06T09:15:00Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P10
+    organization: null
+    alias: Chantal Dubois
+    address: chantal.dubois@fondationriviere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 40
+    formality: formal
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+    subject_shape: words_6_plus
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O03
+  cc: []
+  reply_to: null
+  attachments: []
+  method: request
+  otp: null
+  notes: 'Invitation de la cliente à la réunion de validation du rapport annuel.'
+- id: E189
+  thread: T166
+  date: 2026-05-11T21:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P49
+    organization: null
+    alias: Anaïs Guillard
+    address: anais.guillard@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 30
+    - 40
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Question d''une organisatrice de concours local sur les dates limites et les frais d''inscription.'
+- id: E190
+  thread: T167
+  date: 2026-06-02T15:40:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: orders@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 65
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O13
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Avis de commande payée de l''installateur d''enseignes : production à venir et installation à planifier.'
+- id: E191
+  thread: T168
+  date: 2026-06-08T10:05:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 50
+    - 60
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Message du client Halcyon : échéance d''installation déplacée et rendez-vous confirmés.'
+- id: E192
+  thread: T168
+  date: 2026-06-08T17:20:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P09
+    organization: null
+    alias: Marc Tremblay
+    address: marc.tremblay@halcyoncafe.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 60
+    - 75
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Suivi du même client dans la même journée : accord sur le calendrier et résumé des contraintes.'
+- id: E193
+  thread: T169
+  date: 2026-06-19T18:30:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P22
+    organization: null
+    alias: Hugo Tremblay
+    address: hugo.tremblay@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 34
+    - 45
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Invitation informelle à un café de suivi avec les croquis d''affichage.'
+- id: E194
+  thread: T170
+  date: 2026-06-29T10:20:00Z
+  class: notification
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O13
+    alias: Enseignes Lumière
+    address: production@enseigneslumiere.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 45
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O13
+  - O02
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Avis de l''installateur d''enseignes : rendez-vous d''installation confirmé avec créneau et durée.'
+- id: E195
+  thread: T171
+  date: 2026-07-06T08:45:00Z
+  class: automated
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P13
+    organization: null
+    alias: Olivier Girard
+    address: olivier.girard@atelierpresse.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 45
+    - 60
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+    subject_shape: words_6_plus
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O09
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Répondeur automatique de l''imprimeur pendant ses vacances ; coordonnées générales pour les urgences.'
+- id: E196
+  thread: T172
+  date: 2026-07-24T09:30:00Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P22
+    organization: null
+    alias: Hugo Tremblay
+    address: hugo.tremblay@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+    subject_shape: words_6_plus
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: request
+  otp: null
+  notes: 'Invitation au cinq à sept de lancement du café du client ; événement social lié à l''enseigne.'
+- id: E197
+  thread: T173
+  date: 2026-08-14T12:00:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P22
+    organization: null
+    alias: Hugo Tremblay
+    address: hugo.tremblay@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 105
+    - 130
+    formality: casual
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Détail de la facture du traiteur pour l''ouverture : montants, répartitions et somme finale déjà couverte.'
+- id: E198
+  thread: T174
+  date: 2026-08-27T15:15:00Z
+  class: personal
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P41
+    organization: null
+    alias: Margaux Lefèvre
+    address: margaux.lefevre@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 35
+    - 45
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Confirmation d''un prêt de matériel avec dates de retour.'
+- id: E199
+  thread: T175
+  date: 2026-08-30T10:00:00Z
+  class: calendar
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: P17
+    organization: null
+    alias: Isabelle Fournier
+    address: isabelle.fournier@freemail.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 25
+    - 35
+    formality: neutral
+    greeting_family: bonjour
+    signoff_family: merci
+    typo_budget: 0
+    phone_sent: false
+    subject_shape: words_6_plus
+  event_refs: []
+  value_refs: []
+  mentions: []
+  cc: []
+  reply_to: null
+  attachments: []
+  method: request
+  otp: null
+  notes: 'Invitation au souper de fin d''été chez une amie ; aucune contrainte de calendrier.'
+- id: E200
+  thread: T176
+  date: 2026-09-08T11:50:00Z
+  class: transactional
+  flags:
+    is_mailing_list: false
+    is_otp: false
+    spam: false
+  sender:
+    person: null
+    organization: O11
+    alias: École de Design de Montréal
+    address: cantine@edsmtl.example
+  to:
+  - person: P01
+    organization: null
+    alias: Sarah Chen
+    address: sarah.chen@northlightstudio.example
+  language: fr
+  style_slot:
+    length_words:
+    - 48
+    - 62
+    formality: neutral
+    greeting_family: none
+    signoff_family: none
+    typo_budget: 0
+    phone_sent: false
+  event_refs: []
+  value_refs: []
+  mentions:
+  - O11
+  cc: []
+  reply_to: null
+  attachments: []
+  method: null
+  otp: null
+  notes: 'Reçu automatisé de la cafétéria de l''école : réservation payée en totalité, reçu officiel à suivre.'
 value_tables:
 - thread: T001
   key: deadline

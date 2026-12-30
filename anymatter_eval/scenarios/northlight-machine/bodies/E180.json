@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Soumission impression rapport annuel",
+    "body": "Bonjour Madame Chen,\n\nVous trouverez ci-dessous notre soumission pour l'impression du rapport annuel, telle que discutée avec Amélie Lavoie la semaine dernière. Pour un tirage de 400 exemplaires sur papier couché mat de 135 lb, avec couverture cartonnée et dos carré collé, nous arrivons à 3 500,00 $ avant taxes. Ce prix comprend les épreuves de contrôle, le calage et la livraison à votre studio, mais il exclut la reliure à spirale, que nous pouvons ajouter pour 1 200 $ de plus si le comité la préfère.\n\nDeux conditions à noter : la soumission reste valide jusqu'au 30 avril, et nous aurons besoin des fichiers finaux au plus tard le 20 mai pour tenir la fenêtre de production que la Fondation Rivière nous a indiquée. Si la version finale glisse, dites-le-moi dès que possible, car le mois de mai se remplit vite et je préfère protéger votre créneau.\n\nJe reste disponible pour une rencontre si vous souhaitez toucher les papiers.\n\nBien à vous,\nOlivier Girard",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

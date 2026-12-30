@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Confirmation du rendez-vous d'installation",
+    "body": "Voici la confirmation de votre rendez-vous d'installation : notre équipe passera chez Halcyon Café le mercredi 1er juillet entre 8 h et 12 h pour installer l'enseigne approuvée de la terrasse. Le chantier durera environ trois heures. Si ce créneau ne convient pas, répondez à ce message et nous le déplacerons. — Enseignes Lumière, production@enseigneslumiere.example.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

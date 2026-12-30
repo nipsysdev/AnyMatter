@@ -403,14 +403,14 @@ fn frozen_northlight_machine_round_trips_end_to_end() {
         .expect("frozen world parses");
     let bodies =
         load_bodies_dir(Path::new("scenarios/northlight-machine/bodies")).expect("bodies load");
-    assert_eq!(bodies.len(), 175, "index.json excluded from the body map");
+    assert_eq!(bodies.len(), 200, "index.json excluded from the body map");
     let inputs = EmissionInputs {
         world: &world,
         bodies,
         envelope_senders: BTreeMap::new(),
     };
     let corpus = emit(&inputs).expect("frozen scenario emits");
-    assert_eq!(corpus.messages.len(), 175);
+    assert_eq!(corpus.messages.len(), 200);
 
     let failures = validate(&world, &corpus.messages).err().unwrap_or_default();
     assert!(
