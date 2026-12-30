@@ -106,7 +106,7 @@ questions:
   - E197
   targets: inflection
 - id: F22
-  query: tables réservées
+  query: réservations tables
   gold_email_ids:
   - E200
   targets: inflection
@@ -131,7 +131,7 @@ questions:
   - E191
   targets: inflection
 - id: F27
-  query: exemplaires livrés
+  query: exemplaires livraisons
   gold_email_ids:
   - E181
   targets: inflection
@@ -146,7 +146,7 @@ questions:
   - E181
   targets: inflection
 - id: F30
-  query: somme demandée
+  query: facture demandée
   gold_email_ids:
   - E181
   targets: inflection

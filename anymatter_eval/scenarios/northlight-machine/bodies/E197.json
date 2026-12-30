@@ -1,7 +1,7 @@
 {
   "envelope": {
     "subject": "Détails facture traiteur",
-    "body": "Bonjour Sarah,\n\nComme promis, voici le détail de la facture du traiteur pour l'ouverture, afin que tu puisses la comparer avec ce qui était convenu. Le montant total s'élève à 2 450,00 $ pour 60 invités : ça comprend les plateaux, le service pendant trois heures, ainsi que la location des verres et des nappes. Si on met la location de côté, on tombe à 1 980,00 $, et le propriétaire du local accepte de couvrir cette partie-là puisqu'il garde l'équipement.\n\nIl reste 120,00 $ de taxes et de pourboires, déjà inclus dans le total. Dis-moi si tu veux une copie officielle pour tes dossiers.\n\nMerci,\nHugo",
+    "body": "Bonjour Sarah,\n\nComme promis, voici le détail de la facture du traiteur pour l'ouverture, afin que tu puisses la comparer avec ce qui était convenu. Le montant total s'élève à 2 450,00 $ pour 60 invités : ça comprend les plateaux, le service pendant trois heures, ainsi que la location des verres et des nappes. Si on met la location de côté, on tombe à 1 980,00 $, et le propriétaire du local accepte de couvrir cette partie-là puisqu'il garde l'équipement.\n\nIl y a 120,00 $ de taxes et de pourboires, déjà inclus dans le total. Dis-moi si tu veux une copie officielle pour tes dossiers.\n\nMerci,\nHugo",
     "signature": null
   },
   "attempts": 1,
