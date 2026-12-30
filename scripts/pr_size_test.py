@@ -22,6 +22,15 @@ def workflow_exclude():
     return matches[0].replace("''", "'")
 
 
+def script_label(name):
+    # Production value is the only source of truth; a copy here would drift.
+    matches = re.findall(r'^%s = "(.*)"$' % name, SCRIPT.read_text(), re.MULTILINE)
+    if len(matches) != 1:
+        raise AssertionError(
+            "expected exactly one %s in %s, found %d" % (name, SCRIPT, len(matches)))
+    return matches[0]
+
+
 def fixture(name):
     return json.loads((FIXTURE_DIR / name).read_text())
 
@@ -56,7 +65,7 @@ class ExclusionTests(unittest.TestCase):
     def test_mixed_fixture_counts_only_unexcluded_files(self):
         result, output = run_gate(fixture("mixed.json"))
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), "added=31 files=4 bucket=size/30 over_limit=0")
+        self.assertEqual(result.stdout.strip(), "added=31 files=4 bucket=size/30 over_limit=0 override=none")
         self.assertEqual(output, "label=size/30\n")
 
 
@@ -68,7 +77,7 @@ class BucketBoundaryTests(unittest.TestCase):
             with self.subTest(additions=additions):
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(result.stdout.strip(),
-                                 "added=%d files=1 bucket=%s over_limit=0" % (additions, label))
+                                 "added=%d files=1 bucket=%s over_limit=0 override=none" % (additions, label))
                 self.assertEqual(output, "label=%s\n" % label)
 
 
@@ -103,6 +112,41 @@ class OverrideTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("1001 added lines across 2 files", result.stderr)
 
+    def test_emergency_label_rescues_lines_and_files(self):
+        emergency = script_label("OVERRIDE_LABEL")
+        entries = [{"filename": "src/moved%d.ts" % i, "additions": 74} for i in range(20)]
+        entries.append({"filename": "src/last.ts", "additions": 20})
+        result, _ = run_gate(entries, labels='["%s"]' % emergency)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("added=1500 files=21 bucket=size/1000", result.stdout)
+        self.assertIn("over_limit=1", result.stdout)
+        self.assertIn("override=%s" % emergency, result.stdout)
+
+
+class PureMoveTests(unittest.TestCase):
+    def test_pure_move_label_exempts_added_lines(self):
+        pure_move = script_label("PURE_MOVE_LABEL")
+        entries = [{"filename": "src/moved%d.ts" % i, "additions": 300} for i in range(5)]
+        result, _ = run_gate(entries, labels='["%s"]' % pure_move)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("added=1500 files=5 bucket=size/1000 over_limit=1", result.stdout)
+        self.assertIn("override=%s" % pure_move, result.stdout)
+
+    def test_pure_move_label_does_not_lift_the_file_red_line(self):
+        pure_move = script_label("PURE_MOVE_LABEL")
+        entries = [{"filename": "src/moved%d.ts" % i, "additions": 74} for i in range(20)]
+        entries.append({"filename": "src/last.ts", "additions": 20})
+        result, _ = run_gate(entries, labels='["%s"]' % pure_move)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("21 files is over the 20-file red line", result.stderr)
+        self.assertIn("override=none", result.stdout)
+
+    def test_no_label_failure_reports_no_exemption(self):
+        entries = [{"filename": "src/a.ts", "additions": 1500}]
+        result, _ = run_gate(entries)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("override=none", result.stdout)
+
 
 class InvalidInputTests(unittest.TestCase):
     def test_missing_fields_exit_2(self):
@@ -134,7 +178,7 @@ class EmptyInputTests(unittest.TestCase):
     def test_empty_file_list(self):
         result, output = run_gate([])
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), "added=0 files=0 bucket=size/0 over_limit=0")
+        self.assertEqual(result.stdout.strip(), "added=0 files=0 bucket=size/0 over_limit=0 override=none")
         self.assertEqual(output, "label=size/0\n")
 
 
