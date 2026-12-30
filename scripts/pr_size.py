@@ -6,6 +6,7 @@ import sys
 RED_LINE_ADDED = 1000
 RED_LINE_FILES = 20
 OVERRIDE_LABEL = "size/emergency-override"
+PURE_MOVE_LABEL = "size/pure-move"
 BUCKET_THRESHOLDS = (10, 30, 100, 400, 1000)
 
 
@@ -38,6 +39,16 @@ def invalid_input(reason):
     return 2
 
 
+def parse_labels(text):
+    try:
+        labels = json.loads(text or "[]")
+    except json.JSONDecodeError:
+        labels = None
+    if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+        sys.exit(invalid_input("PR_LABELS is not a JSON array of label names"))
+    return labels
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: pr_size.py <files.json>", file=sys.stderr)
@@ -53,8 +64,19 @@ def main():
     file_count = len(kept)
     over_limit = 1 if added > RED_LINE_ADDED or file_count > RED_LINE_FILES else 0
 
-    line = "added=%d files=%d bucket=%s over_limit=%d" % (
-        added, file_count, bucket_label(added), over_limit)
+    labels = parse_labels(os.environ.get("PR_LABELS"))
+
+    # The file red line deliberately stays in force under the pure-move label.
+    if over_limit and OVERRIDE_LABEL in labels:
+        exemption = OVERRIDE_LABEL
+    elif over_limit and PURE_MOVE_LABEL in labels and file_count <= RED_LINE_FILES:
+        exemption = PURE_MOVE_LABEL
+    else:
+        exemption = None
+
+    line = "added=%d files=%d bucket=%s over_limit=%d override=%s" % (
+        added, file_count, bucket_label(added), over_limit,
+        exemption if exemption is not None else "none")
     print(line)
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -66,14 +88,23 @@ def main():
         with open(output_path, "a") as output:
             output.write("label=%s\n" % bucket_label(added))
 
-    labels = json.loads(os.environ.get("PR_LABELS") or "[]")
-    if over_limit and OVERRIDE_LABEL not in labels:
-        print(
-            "size check FAILED: %d added %s across %d %s; the red line is "
-            "%d added lines or %d files; the %s label is the documented override"
-            % (added, plural(added, "line"), file_count, plural(file_count, "file"),
-               RED_LINE_ADDED, RED_LINE_FILES, OVERRIDE_LABEL),
-            file=sys.stderr)
+    if over_limit and exemption is None:
+        if PURE_MOVE_LABEL in labels:
+            print(
+                "size check FAILED: %d added %s and %d %s. The file red line is "
+                "%d files. The %s label does not cover files. The %s label "
+                "overrides everything."
+                % (added, plural(added, "line"), file_count, plural(file_count, "file"),
+                   RED_LINE_FILES, PURE_MOVE_LABEL, OVERRIDE_LABEL),
+                file=sys.stderr)
+        else:
+            print(
+                "size check FAILED: %d added %s across %d %s; the red line is "
+                "%d added lines or %d files. The %s label overrides everything. "
+                "The %s label exempts added lines only."
+                % (added, plural(added, "line"), file_count, plural(file_count, "file"),
+                   RED_LINE_ADDED, RED_LINE_FILES, OVERRIDE_LABEL, PURE_MOVE_LABEL),
+                file=sys.stderr)
         sys.exit(1)
 
 
