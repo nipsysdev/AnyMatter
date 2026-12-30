@@ -638,9 +638,9 @@ solde de 2 299,50 $ r=C3=A9gl=C3=A9 =C3=A0 l'Atelier Presse : inscris-le pl=
 ut=C3=B4t aux d=C3=A9p=C3=B4ts d'avril,
 c'est en avril qu'il a =C3=A9t=C3=A9 pay=C3=A9. Je relis la pr=C3=A9liminai=
 re ce soir et je te reviens demain
-avec mes annotations pour la version interm=C3=A9diaire du 15 mai. Merci d'=
-avoir gard=C3=A9 les
-=C3=A9bauches dans le dossier partag=C3=A9.
+avec mes annotations pour la version interm=C3=A9diaire. Merci d'avoir gard=
+=C3=A9 les =C3=A9bauches dans
+le dossier partag=C3=A9.
 
 Sarah
 
@@ -684,16 +684,16 @@ c2VtZW50cyBwbHV0w7R0IHF1J3VuLCBhcHBlbGV6LW1vaQo+IGF1IGJ1cmVhdS4KPgo+IEJpZW4g
 w6Agdm91cywgT2xpdmllciBHaXJhcmQKCkJvbmpvdXIgT2xpdmllciwKClVuZSBxdWVzdGlvbiBk
 ZSBwbGFuaWZpY2F0aW9uLCBtYWludGVuYW50IHF1ZSBsZSBzb2xkZSBkZSAyIDI5OSw1MCAkIGEg
 w6l0w6kgcsOpZ2zDqSBsZQoyMSBhdnJpbCBhcHLDqHMgbCdhY29tcHRlIGRlIDEgMjAwLDUwICQg
-OiBwb3VyIHF1ZWxsZSBkYXRlIHByw6l2b3llei12b3VzIGxhCmxpdnJhaXNvbiBkZXMgNDAwIGV4
-ZW1wbGFpcmVzIGR1IHJhcHBvcnQgYW5udWVsID8gTGEgRm9uZGF0aW9uIHNvdWhhaXRhaXQgbGVz
-CnJlY2V2b2lyIGF2YW50IHNhIHLDqXVuaW9uIGRlIGNvbnNlaWwgZGUganVpbGxldCwgZXQgbm91
-cyBhaW1lcmlvbnMgbGV1ciBhbm5vbmNlcgp1bmUgZGF0ZSBmZXJtZSBkw6hzIGNldHRlIHNlbWFp
-bmUuIFNpIGxhIHByb2R1Y3Rpb24gdGVybWluZSBwbHVzIHTDtHQgcXVlIHByw6l2dSwKZGl0ZXMt
-bGUtbW9pIGV0IG5vdXMgb3JnYW5pc2Vyb25zIGxhIHLDqWNlcHRpb24gYXUgc3R1ZGlvIDsgZGFu
-cyBsZSBjYXMgY29udHJhaXJlLAp1biBjcsOpbmVhdSBhcHByb3hpbWF0aWYgbm91cyBzdWZmaXJh
-IHBvdXIgbCdpbnN0YW50LiBNZXJjaSBkZSBtZSByw6lwb25kcmUgZCdpY2kKdmVuZHJlZGksIGFm
-aW4gcXVlIGplIHB1aXNzZSBwcsOpdmVuaXIgQ2hhbnRhbCDDoCB0ZW1wcy4KCkJpZW4gw6Agdm91
-cywgU2FyYWggQ2hlbg==
+OiBwb3VyIHF1ZWxsZSBkYXRlIGxlcyA0MDAgZXhlbXBsYWlyZXMgZHUKcmFwcG9ydCBhbm51ZWwg
+c2Vyb250LWlscyBsaXZyw6lzID8gTGEgRm9uZGF0aW9uIHNvdWhhaXRhaXQgbGVzIHJlY2V2b2ly
+IGF2YW50IHNhCnLDqXVuaW9uIGRlIGNvbnNlaWwgZGUganVpbGxldCwgZXQgbm91cyBhaW1lcmlv
+bnMgbGV1ciBhbm5vbmNlciB1bmUgZGF0ZSBmZXJtZSBkw6hzCmNldHRlIHNlbWFpbmUuIFNpIGxh
+IHByb2R1Y3Rpb24gdGVybWluZSBwbHVzIHTDtHQgcXVlIHByw6l2dSwgZGl0ZXMtbGUtbW9pIGV0
+IG5vdXMKb3JnYW5pc2Vyb25zIGxhIHLDqWNlcHRpb24gYXUgc3R1ZGlvIDsgZGFucyBsZSBjYXMg
+Y29udHJhaXJlLCB1biBjcsOpbmVhdQphcHByb3hpbWF0aWYgbm91cyBzdWZmaXJhIHBvdXIgbCdp
+bnN0YW50LiBNZXJjaSBkZSBtZSByw6lwb25kcmUgZCdpY2kgdmVuZHJlZGksIGFmaW4KcXVlIGpl
+IHB1aXNzZSBwcsOpdmVuaXIgQ2hhbnRhbCDDoCB0ZW1wcy4KCkJpZW4gw6Agdm91cywgU2FyYWgg
+Q2hlbg==
 
 From sarah.chen@northlightstudio.example Tue Aug 18 14:20:00 2026
 Received: from [203.0.113.184] by submission.northmail.example with ESMTPSA id
@@ -701,7 +701,7 @@ Received: from [203.0.113.184] by submission.northmail.example with ESMTPSA id
 Date: Tue, 18 Aug 2026 10:20:00 -0400
 From: Sarah Chen <sarah.chen@northlightstudio.example>
 To: Marc Tremblay <marc.tremblay@halcyoncafe.example>
-Subject: Re: Ouverture de la terrasse
+Subject: =?UTF-8?Q?Re:_=C3=89ch=C3=A9ance_terrasse_Halcyon?=
 Message-ID: <E3FE2FF1-C0EE-4D2E-9EC3-3E9E6FD3C0E4@northlightstudio.example>
 In-Reply-To: <E77E75E0-495D-407C-9659-B21B9EC4FC1F@northlightstudio.example>
 References: <445A205C-5D83-4ADF-9D1C-EF6E2DEDC99C@halcyoncafe.example>
@@ -743,8 +743,8 @@ tient toujours : le studio r=C3=A8gle les plateaux et le service, soit 1
 reste couverte de ton c=C3=B4t=C3=A9 comme convenu. Si tu es d'accord avec
 cette r=C3=A9partition, je confirme le tout au traiteur cette semaine pour
 que la terrasse soit pr=C3=AAte. Dis-moi vite s'il manque quelque chose ou
-si tu pr=C3=A9f=C3=A8res revoir le menu. Le cinq =C3=A0 sept de lancement a=
-pproche,
+si tu pr=C3=A9f=C3=A8res revoir le menu. L'ouverture de la terrasse approch=
+e,
 donc j'aimerais boucler cette partie d'ici la fin de la semaine.
 
 Merci, Sarah
@@ -770,4 +770,4 @@ b3VyIE1hZGFtZSBMZWbDqHZyZSwKCk1lcmNpIHBvdXIgbGEgY29uZmlybWF0aW9uIGR1IHByw6p0
 IDogamUgcGFzc2VyYWkgY2hlcmNoZXIgbGUgcHJvamVjdGV1ciBldCBsJ8OpY3JhbiBsZSA0CnNl
 cHRlbWJyZSBhdSBtYXRpbiwgZXQgaWxzIHJlc3Rlcm9udCBjaGV6IG5vdXMganVzcXUnYXUgMTgg
 c2VwdGVtYnJlLCBjb21tZSBwcsOpdnUuIEplIHZvdXMKw6ljcmlyYWkgbGEgdmVpbGxlIHBvdXIg
-Zml4ZXIgbCdoZXVyZSBkdSByZXRvdXIuCgpNZXJjaSwgU2FyYWggQ2hlbg==
+Zml4ZXIgbCdoZXVyZSBkdSByZXRvdXIuCgpCaWVuIMOgIHZvdXMsIFNhcmFoIENoZW4=
