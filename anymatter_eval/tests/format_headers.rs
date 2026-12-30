@@ -1050,7 +1050,10 @@ fn frozen_world_holds_the_matrix_for_every_email() {
         .iter()
         .filter(|m| m.mailbox == format::Mailbox::Sent)
         .count();
-    assert_eq!(sent, 21, "the owner's twenty-one sends split into sent.mbox");
+    assert_eq!(
+        sent, 21,
+        "the owner's twenty-one sends split into sent.mbox"
+    );
     assert_eq!(
         frozen_corpus().mbox,
         corpus.mbox,
