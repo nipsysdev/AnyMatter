@@ -9,6 +9,7 @@ use crate::score::dims::{
     AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine, ResolutionLine,
     ThreadingLine, TrustLine,
 };
+use crate::score::stats::wilson_interval;
 
 const EM_DASH: &str = "—";
 const EN_DASH: &str = "–";
@@ -17,6 +18,11 @@ const MINUS_SIGN: &str = "−";
 /// Label column width: every row label is padded to this width so the
 /// row bodies align (longest label is "Email Classification:").
 const LABEL_WIDTH: usize = 22;
+
+/// The owner-approved ask pass bar: a run passes when the mean
+/// strict-correct count across its repeats reaches 15 of the manifest's
+/// deterministic questions.
+const ASK_PASS_BAR_STRICT_CORRECT: usize = 15;
 
 /// One version-comparison line, already computed from paired
 /// bootstrap re-draws by the caller. A plain view so this module does
@@ -199,6 +205,13 @@ fn dimension_rows(cards: &[Card], failure_classes: &[ClassifiedFailure]) -> Stri
     ];
     for ((spec, body), suffix) in dims.iter().zip(bodies).zip(suffixes) {
         push_row(&mut out, &format!("{}:", spec.label), &body, &suffix);
+        // The ask section's verdict row follows the complete ask row
+        // (headline, diagnostics, class block).
+        if spec.key == "ask" {
+            if let Some(bar) = ask_bar_line(cards) {
+                push_row(&mut out, "Ask bar:", &bar, "");
+            }
+        }
     }
     push_row(
         &mut out,
@@ -448,6 +461,53 @@ fn ask_body(line: &AskLine, failure_classes: &[ClassifiedFailure]) -> String {
         }
     }
     body
+}
+
+/// The ask section's verdict line: the mean strict-correct across the
+/// run's repeats against the pass bar, the run shape named, and the
+/// Wilson 95% interval beside the verdict. None for a card without
+/// deterministic questions.
+fn ask_bar_line(cards: &[Card]) -> Option<String> {
+    let total = cards.first()?.ask.strict_total;
+    if total == 0 {
+        return None;
+    }
+    let repeats = cards.len();
+    let sum: usize = cards.iter().map(|card| card.ask.strict_correct).sum();
+    let mean = sum as f64 / repeats as f64;
+    // Integer arithmetic avoids float rounding at the boundary: the mean
+    // clears the bar exactly when the sum clears bar × repeats.
+    let verdict = if sum >= ASK_PASS_BAR_STRICT_CORRECT * repeats {
+        "PASS"
+    } else {
+        "FAIL"
+    };
+    // Repeats rescore the same graded questions, so they are not
+    // independent Bernoulli trials: the interval keeps the graded
+    // question count and feeds it the mean proportion instead of pooling
+    // repeats into pseudo-trials, which would overstate confidence.
+    let (low, high) = wilson_interval(mean, total);
+    let runs = if repeats == 1 {
+        "single run".to_string()
+    } else {
+        format!("over {repeats} repeats")
+    };
+    Some(format!(
+        "{mean_display}/{total} strict correct - {verdict} · {runs} · Wilson 95% CI [{low_pct:.2}%, {high_pct:.2}%]",
+        mean_display = whole_or_two(mean),
+        low_pct = low * 100.0,
+        high_pct = high * 100.0,
+    ))
+}
+
+/// Integral means print as bare integers ("15"), fractional ones with two
+/// decimals ("14.50"), matching the card's number style.
+fn whole_or_two(value: f64) -> String {
+    if (value - value.trunc()).abs() < 1e-9 {
+        format!("{}", value.trunc() as usize)
+    } else {
+        format!("{value:.2}")
+    }
 }
 
 /// Diagnostic name lists cap at five entries with the remainder
@@ -1102,6 +1162,74 @@ mod tests {
         let out = render(&input(vec![perfect_card()]));
         assert!(!out.contains("Failure classes:"));
         assert!(!out.contains(classes::PEOPLE_MEMORY_MISS));
+    }
+
+    /// A card over a 29-question ask gold with the given strict-correct
+    /// count, for the bar-line variants.
+    fn card_with_ask(correct: usize, total: usize) -> Card {
+        let mut card = perfect_card();
+        card.ask.strict_total = total;
+        card.ask.strict_correct = correct;
+        card
+    }
+
+    /// The verdict line at the bar on a single run: PASS with the Wilson
+    /// interval beside it in the [low%, high%] shape.
+    #[test]
+    fn ask_bar_line_passes_at_the_bar_on_a_single_run() {
+        let out = render(&input(vec![card_with_ask(15, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "15/29 strict correct - PASS · single run · Wilson 95% CI [34.43%, 68.61%]"
+        )));
+    }
+
+    /// Below the bar the verdict flips to FAIL; nothing else on the card
+    /// moves.
+    #[test]
+    fn ask_bar_line_fails_below_the_bar_on_a_single_run() {
+        let out = render(&input(vec![card_with_ask(5, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "5/29 strict correct - FAIL · single run · Wilson 95% CI [7.60%, 34.55%]"
+        )));
+    }
+
+    /// Multi-repeat runs score the mean against the bar and name the
+    /// repeat count; the fractional mean renders with the card's number
+    /// style and the interval feeds on the mean proportion.
+    #[test]
+    fn ask_bar_line_uses_the_mean_over_repeats() {
+        let out = render(&input(vec![card_with_ask(15, 29), card_with_ask(14, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "14.50/29 strict correct - FAIL · over 2 repeats · Wilson 95% CI [32.90%, 67.10%]"
+        )));
+
+        // A mean that clears the bar exactly passes.
+        let out = render(&input(vec![card_with_ask(16, 29), card_with_ask(14, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "15/29 strict correct - PASS · over 2 repeats · Wilson 95% CI [34.43%, 68.61%]"
+        )));
+    }
+
+    /// The verdict row follows the complete ask row (headline,
+    /// diagnostics, class block) and precedes the typed-facts row.
+    #[test]
+    fn ask_bar_row_follows_the_ask_row_and_precedes_typed_facts() {
+        let mut card = card_with_ask(15, 29);
+        card.ask.value_diagnostics = vec![ValueDiagnostic {
+            query_id: "Q41".to_string(),
+            expected: "text 490".to_string(),
+            observed: None,
+        }];
+        let out = render(&input(vec![card]));
+        let headline = out.find("Ask Answers:").unwrap();
+        let diagnostic = out.find("Q41 value mismatch").unwrap();
+        let bar = out.find("Ask bar:").unwrap();
+        let facts = out.find("Typed facts:").unwrap();
+        assert!(headline < diagnostic && diagnostic < bar && bar < facts);
     }
 
     #[test]

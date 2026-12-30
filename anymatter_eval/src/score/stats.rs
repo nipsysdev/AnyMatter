@@ -46,6 +46,22 @@ pub struct PairedComparison {
     pub seed: u64,
 }
 
+/// The Wilson score interval at 95% confidence for a proportion observed
+/// as `successes` out of `total` trials. `successes` may be fractional
+/// (a mean count over repeats). Pure: returns the (low, high) bounds
+/// clamped into [0, 1]; (0.0, 0.0) for an empty total.
+pub fn wilson_interval(successes: f64, total: usize) -> (f64, f64) {
+    const Z: f64 = 1.959963984540054;
+    if total == 0 {
+        return (0.0, 0.0);
+    }
+    let n = total as f64;
+    let p = (successes / n).clamp(0.0, 1.0);
+    let center = (p + Z * Z / (2.0 * n)) / (1.0 + Z * Z / n);
+    let spread = Z / (1.0 + Z * Z / n) * (p * (1.0 - p) / n + Z * Z / (4.0 * n * n)).sqrt();
+    ((center - spread).max(0.0), (center + spread).min(1.0))
+}
+
 /// Compares version B against version A over `draws` email-level bootstrap
 /// resamples. Each draw samples `truth.emails.len()` emails with
 /// replacement; messages and message-bound mentions follow their email's
@@ -419,5 +435,44 @@ mod tests {
         let short = [1.0, 2.0, 3.0];
         close(percentile_bounds(&short, 2.5).0, 2.5);
         close(percentile_bounds(&short, 2.5).1, 2.5);
+    }
+
+    /// The Wilson interval pins its exact bounds for the bar-line cases:
+    /// degenerate proportions collapse toward the boundary, mid ones sit
+    /// symmetric around the observed rate.
+    #[test]
+    fn wilson_interval_bounds_for_the_ask_bar_cases() {
+        let (low, high) = wilson_interval(0.0, 29);
+        close(low, 0.0);
+        close(high, 0.116969798500);
+
+        let (low, high) = wilson_interval(5.0, 29);
+        close(low, 0.075978572529);
+        close(high, 0.345484398902);
+
+        let (low, high) = wilson_interval(15.0, 29);
+        close(low, 0.344310218820);
+        close(high, 0.686139098473);
+
+        let (low, high) = wilson_interval(29.0, 29);
+        close(low, 0.883030201500);
+        close(high, 1.0);
+
+        // Mid fraction: p = 0.5 exactly, symmetric bounds.
+        let (low, high) = wilson_interval(14.5, 29);
+        close(low, 0.328995761383);
+        close(high, 0.671004238617);
+        close(high - 0.5, 0.5 - low);
+    }
+
+    /// A fractional success count (the mean over repeats) is accepted, and
+    /// an empty total degenerates instead of dividing by zero.
+    #[test]
+    fn wilson_interval_tolerates_fractional_counts_and_empty_total() {
+        let (low, high) = wilson_interval(14.0, 29);
+        close(low, 0.313860901527);
+        close(high, 0.655689781180);
+        assert!(low <= high);
+        assert_eq!(wilson_interval(0.0, 0), (0.0, 0.0));
     }
 }
