@@ -298,7 +298,7 @@ mod tests {
             vec!["Q36", "Q37", "Q38", "Q39", "Q40", "Q41", "Q42"],
             "drawer rows are the appended Q36-Q42 block"
         );
-        assert_eq!(manifest.emails.len(), 200, "frozen fixture has 200 emails");
+        assert_eq!(manifest.emails.len(), 206, "frozen fixture has 206 emails");
         for query in &manifest.queries {
             assert!(!query.id.is_empty());
             assert!(!query.question.is_empty());
@@ -332,8 +332,8 @@ mod tests {
         );
         assert_eq!(
             by_mailbox.get("sent").copied(),
-            Some(15),
-            "owner-sent mail (twelve originals plus the DSN-wrapped externals)"
+            Some(21),
+            "owner-sent mail (eighteen originals plus the DSN-wrapped externals)"
         );
         let classes: BTreeSet<&str> = manifest
             .emails
