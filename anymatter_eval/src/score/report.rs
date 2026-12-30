@@ -220,6 +220,7 @@ fn dimension_rows(
         resolution_body(&card.resolution),
         ask_body(
             &card.ask,
+            cards.len(),
             failure_classes,
             projection_diagnostics,
             recorded_failure_ids,
@@ -397,6 +398,7 @@ fn resolution_body(line: &ResolutionLine) -> String {
 
 fn ask_body(
     line: &AskLine,
+    repeat_count: usize,
     failure_classes: &[ClassifiedFailure],
     projection_diagnostics: &[ProjectionDiagnostic],
     recorded_failure_ids: &[String],
@@ -495,16 +497,19 @@ fn ask_body(
     // The three-line class summary: a run's failure shape at a glance.
     // A class spanning both grading tiers splits its counts — a
     // recorded-tier question contributes nothing to the strict score —
-    // while an all-strict class keeps the bare count.
+    // while an all-strict class keeps the bare count. The counts come
+    // from the first scored repeat only, so a multi-repeat card says
+    // so; a single-repeat card keeps the bare header.
     let recorded: std::collections::HashSet<&str> =
         recorded_failure_ids.iter().map(String::as_str).collect();
     let counts = classes::count(failure_classes);
     if !failure_classes.is_empty() {
-        body.push_str(&format!(
-            "\n{:width$}Failure classes:",
-            "",
-            width = LABEL_WIDTH
-        ));
+        let header = if repeat_count > 1 {
+            "Failure classes (repeat 1):"
+        } else {
+            "Failure classes:"
+        };
+        body.push_str(&format!("\n{:width$}{header}", "", width = LABEL_WIDTH));
         for (name, total) in [
             (classes::PEOPLE_MEMORY_MISS, counts.people_memory_miss),
             (classes::COUNTING_DISAGREEMENT, counts.counting_disagreement),
@@ -1236,9 +1241,35 @@ mod tests {
             classes::DATA_PRESENT_ANSWER_MISSED
         )));
         assert!(
+            !out.contains("Failure classes (repeat 1):"),
+            "a single-repeat card keeps the bare header"
+        );
+        assert!(
             out.find("Ask Answers:").unwrap() < out.find("Failure classes:").unwrap(),
             "the class block closes the ask section"
         );
+    }
+
+    /// The class summary counts the first scored repeat, so a
+    /// multi-repeat card names that scope in its header; the counts
+    /// themselves are unchanged.
+    #[test]
+    fn class_summary_names_the_repeat_scope_on_multi_repeat_cards() {
+        let mut card = perfect_card();
+        card.ask.strict_correct = 1;
+        let mut report_input = input(vec![card, perfect_card()]);
+        report_input.failure_classes = vec![classes::ClassifiedFailure {
+            query_id: "Q12".to_string(),
+            class: classes::PEOPLE_MEMORY_MISS,
+            detail: None,
+        }];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}Failure classes (repeat 1):\n{continuation}{}: 1",
+            classes::PEOPLE_MEMORY_MISS
+        )));
+        assert!(!out.contains("Failure classes:\n"));
     }
 
     /// A failed strict projection answered with wrong or extra rows
@@ -1350,7 +1381,7 @@ mod tests {
     fn no_failure_classes_no_summary_block() {
         let out = render(&input(vec![perfect_card()]));
         assert!(!out.contains("Failure classes:"));
-        assert!(!out.contains(classes::PEOPLE_MEMORY_MISS));
+        assert!(!out.contains(classes::PEOPLE_MEMORY_MISS.as_str()));
     }
 
     /// A card over a 29-question ask gold with the given strict-correct
