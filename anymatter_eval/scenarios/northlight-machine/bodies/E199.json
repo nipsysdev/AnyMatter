@@ -1,0 +1,11 @@
+{
+  "envelope": {
+    "subject": "Invitation : souper de fin d'été",
+    "body": "Bonjour Sarah,\n\nJe t'invite au souper de fin d'été chez moi, le samedi 5 septembre à 18 h. Ne prépare rien, tout est prévu.\n\nMerci,\nIsabelle",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [],
+  "vintage": 3
+}

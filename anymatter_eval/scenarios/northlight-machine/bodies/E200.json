@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Reçu réservation cafétéria",
+    "body": "Nous confirmons la réservation de trois tables à la cafétéria pour la soirée du 24 septembre 2026, montant de 450,00 $ payé en totalité le 8 septembre. Un reçu officiel suivra par courriel. Aucune action requise ; gardez ce message pour vos dossiers. — Cafétéria, École de Design de Montréal. Ceci est un avis automatisé.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Confirmation commande ENS-2417",
+    "body": "Nous confirmons que la commande ENS-2417 (fascia Halcyon Café, deux panneaux) a été payée en totalité : montant de 6 800,00 $ reçu le 2 juin. La production commence dès demain et l'installation suivra après confirmation du rendez-vous. Aucun solde ne demeure ; gardez ce message pour vos dossiers. — Enseignes Lumière, orders@enseigneslumiere.example. Ceci est un avis automatisé.",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

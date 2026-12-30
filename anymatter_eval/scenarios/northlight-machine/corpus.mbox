@@ -22865,3 +22865,871 @@ equired.
 Automated notice from the Enseignes Lumi=C3=A8re production desk. Reply wit=
 h any
 questions.
+
+From isabelle.fournier@freemail.example Tue Jan 20 20:12:00 2026
+Return-Path: <isabelle.fournier@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id kxezep51h2o5y8eh.76 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 20 Jan 2026 15:12:00 -0500
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<isabelle.fournier@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=goLd+lwBYq9EMGO2Jb600o84; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Tue, 20 Jan 2026 15:12:00 -0500
+From: Isabelle Fournier <isabelle.fournier@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Photos du vernissage
+Message-ID: <CBE9775F-CBC6-4474-87DB-80B24A0A3430@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBTYXJhaCwKCkonYWkgbWlzIGVuIGxpZ25lIGxlcyBwaG90b3MgZHUgdmVybmlzc2Fn
+ZSBkZSBqZXVkaS4gTGVzCnBvcnRyYWl0cyBkdSBtdXIgZHUgZm9uZCBzb250IHN1cGVyYmVzLiBE
+J2FjY29yZCBhdXNzaSBwb3VyIGxhCnZpc2l0ZSBkJ2F0ZWxpZXIgbGUgbW9pcyBwcm9jaGFpbi4K
+Ck1lcmNpLCBJc2FiZWxsZQ==
+
+From gregoire.lambert@freemail.example Tue Feb 10 11:48:00 2026
+Return-Path: <gregoire.lambert@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id x7o6psd300hq8c9o.33 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 10 Feb 2026 06:48:00 -0500
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<gregoire.lambert@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=P+F7UokLNhuJd4cu0uB76pDB; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Tue, 10 Feb 2026 06:48:00 -0500
+From: =?UTF-8?Q?Gr=C3=A9goire_Lambert?= <gregoire.lambert@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Charte graphique Fondation
+Message-ID: <7AFF713D-2249-47BE-BCD2-F1B7DAFB0128@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Tu avais promis de me montrer la charte graphique de la Fondation Rivi=C3=
+=A8re
+une fois pr=C3=AAte. Pour quand est-elle pr=C3=A9vue, environ ? Je voudrais=
+=20=
+m'en
+inspirer pour mon projet.
+
+Merci, Gr=C3=A9goire
+
+From remi.vasseur@freemail.example Tue Feb 17 16:45:00 2026
+Return-Path: <remi.vasseur@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id 1p335alb0ryjh4w9.24 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 17 Feb 2026 11:45:02 -0500
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<remi.vasseur@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=foom6tOa8fDG1OwYhL0C3qwZ; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Tue, 17 Feb 2026 11:45:00 -0500
+From: =?UTF-8?B?UsOpbWkgVmFzc2V1cg==?= <remi.vasseur@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Demande de collaboration
+Message-ID: <CAtUxKB8+XqfW5ae.cQuRxj90k@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBNYWRhbWUgQ2hlbiwKCkplIHByw6lwYXJlIHVuZSBkZW1hbmRlIGRlIGNvbGxhYm9y
+YXRpb24gZW50cmUgbW9uIHN0dWRpbyBkZSBwaG90b2dyYXBoaWUgZXQgbGUgdsO0dHJlLCBkYW5z
+CmwnaWTDqWUgZCdvZmZyaXIgZGVzIGZvcmZhaXRzIGNvbXBsZXRzIGF1eCBwZXRpdGVzIGVudHJl
+cHJpc2VzIGR1IHF1YXJ0aWVyLiBDb25jcsOodGVtZW50LCBqZQpwcm9wb3NlIHVuZSBjb21taXNz
+aW9uIGRlIDc1MCwwMCAkIHBhciBkb3NzaWVyIHLDqWbDqXJlbmPDqSwgZXQgaidhaW1lcmFpcyBz
+YXZvaXIgcXVlbHMgZMOpbGFpcwp2b3VzIGltcG9zZXogbG9yc3F1J3VuIHBhcnRlbmFpcmUgZm91
+cm5pdCBsZXMgaW1hZ2VzLiBTaSBsZSBwcm9qZXQgdm91cyBpbnTDqXJlc3NlLCBqZSBwZXV4CnBh
+c3NlciB2b3VzIG1vbnRyZXIgbW9uIHBvcnRmb2xpbyBlbiB1bmUgcXVpbnphaW5lIGRlIG1pbnV0
+ZXMuCgpNZXJjaSwgUsOpbWkgVmFzc2V1cg==
+
+From sophie.delacroix@freemail.example Thu Mar  5 13:10:00 2026
+Return-Path: <sophie.delacroix@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.designmtl.example (mail.designmtl.example. [192.0.2.101])
+ by mx.northmail.example with ESMTPS id s4ccexedtv2u0t57.75 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Thu, 05 Mar 2026 08:10:03 -0500
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mail.designmtl.example with ESMTP id pc0g3ojqzqmwoocy.24; Thu, 05 Mar 2026
+ 08:10:02 -0500
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<sophie.delacroix@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=N+jEQwCkxWzLFA+RMe7J9s3j; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Thu, 05 Mar 2026 08:10:00 -0500
+From: Sophie Delacroix <sophie.delacroix@freemail.example>
+To: Design-MTL Community List <list@designmtl.example>
+Subject: =?UTF-8?B?QW5ub25jZSBhdGVsaWVyIHR5cG9ncmFwaGllIHBhcnRhZ8Op?=
+Message-ID: <CAA/Zjvxs0Rzfzhl.BNrPcZ6554.6QeIl6x@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+List-Id: <list.designmtl.example>
+List-Unsubscribe: <mailto:list-unsubscribe@designmtl.example>
+Precedence: list
+X-Mailman-Version: 2.1.39
+X-BeenThere: list@designmtl.example
+
+Bonjour =C3=A0 toutes et =C3=A0 tous,
+
+Petite annonce pour la liste : l'atelier de typographie pratique du mercred=
+i
+reprend le 15 avril =C3=A0 la biblioth=C3=A8que du Plateau, avec six s=C3=
+=A9ances et deux dates
+limites d'inscription, la premi=C3=A8re le 8 avril et la seconde le 13. Les=
+=20=
+places sont
+limit=C3=A9es, r=C3=A9servez t=C3=B4t.
+
+Merci, Sophie Delacroix
+
+From olivier.girard@atelierpresse.example Mon Mar 16 11:30:00 2026
+Return-Path: <olivier.girard@atelierpresse.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.atelierpresse.example (mail.atelierpresse.example.
+ [198.51.100.223]) by mx.northmail.example with ESMTPS id ztttfn8en5hok91c.65
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Mon, 16 Mar 2026
+ 07:30:00 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<olivier.girard@atelierpresse.example>; dkim=pass
+ header.d=atelierpresse.example header.s=s1 header.b=JW17mlc5ukZ5oOtkJR5BqHHz;
+ dmarc=pass (p=NONE) header.from=atelierpresse.example
+Date: Mon, 16 Mar 2026 07:30:00 -0400
+From: Olivier Girard <olivier.girard@atelierpresse.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Soumission impression rapport annuel
+Message-ID: <CAKuyLK39kEHv1OY.zoihB948ZN@atelierpresse.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Madame Chen,
+
+Vous trouverez ci-dessous notre soumission pour l'impression du rapport ann=
+uel, telle que
+discut=C3=A9 avec Am=C3=A9lie Lavoie la semaine derni=C3=A8re. Pour un tira=
+ge de 400 exemplaires sur
+papier couch=C3=A9 mat de 135 lb, avec couverture cartonn=C3=A9e et dos car=
+r=C3=A9 coll=C3=A9, nous arrivons
+=C3=A0 3 500,00 $ avant taxes. Ce prix comprend les =C3=A9preuves de contr=
+=C3=B4le, le calage et la
+livraison =C3=A0 votre studio, mais il exclut la reliure =C3=A0 spirale, qu=
+e nous pouvons ajouter
+pour 1 200 $ de plus si le comit=C3=A9 la pr=C3=A9f=C3=A8re.
+
+Deux conditions =C3=A0 noter : la soumission reste valide jusqu'au 30 avril=
+, et nous aurons
+besoin des fichiers finaux au plus tard le 20 mai pour tenir la fen=C3=AAtr=
+e de production que
+la Fondation Rivi=C3=A8re nous a indiqu=C3=A9e. Si la version finale glisse=
+, dites-le-moi d=C3=A8s que
+possible, car le mois de mai se remplit vite et je pr=C3=A9f=C3=A8re prot=
+=C3=A9ger votre cr=C3=A9neau.
+
+Je reste disponible pour une rencontre si vous souhaitez toucher les papier=
+s.
+
+Bien =C3=A0 vous, Olivier Girard
+
+From olivier.girard@atelierpresse.example Wed Mar 18 15:05:00 2026
+Return-Path: <olivier.girard@atelierpresse.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.atelierpresse.example (mail.atelierpresse.example.
+ [198.51.100.223]) by mx.northmail.example with ESMTPS id sc4gsa7jjds4e988.12
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Wed, 18 Mar 2026
+ 11:05:00 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<olivier.girard@atelierpresse.example>; dkim=pass
+ header.d=atelierpresse.example header.s=s1 header.b=aB7dQhov5tp0Ycgsd/y6jFAp;
+ dmarc=pass (p=NONE) header.from=atelierpresse.example
+Date: Wed, 18 Mar 2026 11:05:00 -0400
+From: Olivier Girard <olivier.girard@atelierpresse.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Re: Soumission impression rapport annuel
+Message-ID: <CAbY4szzKaPQ+w+m.79Pa6231QW.@atelierpresse.example>
+In-Reply-To: <CAKuyLK39kEHv1OY.zoihB948ZN@atelierpresse.example>
+References: <CAKuyLK39kEHv1OY.zoihB948ZN@atelierpresse.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+TGUgMTYgbWFycyAyMDI2IMOgIDExOjMwLCBPbGl2aWVyIEdpcmFyZCBhIMOpY3JpdCA6Cj4gRGV1
+eCBjb25kaXRpb25zIMOgIG5vdGVyIDogbGEgc291bWlzc2lvbiByZXN0ZSB2YWxpZGUganVzcXUn
+YXUgMzAgYXZyaWwsIGV0IG5vdXMgYXVyb25zCj4gYmVzb2luIGRlcyBmaWNoaWVycyBmaW5hdXgg
+YXUgcGx1cyB0YXJkIGxlIDIwIG1haSBwb3VyIHRlbmlyIGxhIGZlbsOqdHJlIGRlIHByb2R1Y3Rp
+b24gcXVlCmxhIEZvbmRhdGlvbiBSaXZpw6hyZSBub3VzIGEgaW5kaXF1w6llLiBTaSBsYSB2ZXJz
+aW9uIGZpbmFsZSBnbGlzc2UsIGRpdGVzLWxlLW1vaSBkw6hzIHF1ZQo+IHBvc3NpYmxlLCBjYXIg
+bGUgbW9pcyBkZSBtYWkgc2UgcmVtcGxpdCB2aXRlIGV0IGplIHByw6lmw6hyZSBwcm90w6lnZXIg
+dm90cmUgY3LDqW5lYXUuCj4KPiBKZSByZXN0ZSBkaXNwb25pYmxlIHBvdXIgdW5lIHJlbmNvbnRy
+ZSBzaSB2b3VzIHNvdWhhaXRleiB0b3VjaGVyIGxlcyBwYXBpZXJzLgo+Cj4gQmllbiDDoCB2b3Vz
+LCBPbGl2aWVyIEdpcmFyZAoKQm9uam91ciBNYWRhbWUgQ2hlbiwKCkNvbW1lIGNvbnZlbnUgYXUg
+dMOpbMOpcGhvbmUsIHZvaWNpIGxhIGZhY3R1cmUgZCdhY29tcHRlIHBvdXIgbGUKZG9zc2llciBk
+dSByYXBwb3J0IGFubnVlbC4gTm91cyBkZW1hbmRvbnMgMS4yMDAsNTAgJCBwYXlhYmxlIMOgIGxh
+CmNvbW1hbmRlLCBzb2l0IDM1ICUgZHUgdG90YWwsIGV0IGxlIHNvbGRlIGRlIDIuMjk5LDUwICQg
+c3VpdnJhIGF2ZWMKbGEgbGl2cmFpc29uIGRlcyA0MDAgZXhlbXBsYWlyZXMuIExhIGZhY3R1cmUg
+cG9ydGUgbGUgbnVtw6lybwpBUC0yMDI2LTAzMTQgZXQgbWVudGlvbm5lIGxhIHLDqWbDqXJlbmNl
+IEZvbmRhdGlvbiBSaXZpw6hyZSwgY2UgcXVpCmZhY2lsaXRlcmEgdm90cmUgY29tcHRhYmlsaXTD
+qS4KCkTDqHMgcsOpY2VwdGlvbiBkZSBsJ2Fjb21wdGUsIGplIHLDqXNlcnZlIGxlcyBwcmVzc2Vz
+IHBvdXIgbGEgcHJlbWnDqHJlCnNlbWFpbmUgZGUganVpbiBldCBqJ2Vudm9pZSB1bmUgw6lwcmV1
+dmUgbnVtw6lyaXF1ZSBkZSBsYSBjb3V2ZXJ0dXJlLgpTaSB2b3VzIHByw6lmw6lyZXogcsOpZ2xl
+ciBlbiBkZXV4IHZlcnNlbWVudHMgcGx1dMO0dCBxdSd1biwgYXBwZWxlei1tb2kKYXUgYnVyZWF1
+LgoKQmllbiDDoCB2b3VzLCBPbGl2aWVyIEdpcmFyZA==
+
+From info@atelierpresse.example Fri Mar 20 09:00:00 2026
+Return-Path: <info@atelierpresse.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.atelierpresse.example (mail.atelierpresse.example.
+ [198.51.100.223]) by mx.northmail.example with ESMTPS id q9hlx0zuzbg8yic9.99
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Fri, 20 Mar 2026
+ 05:00:02 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<info@atelierpresse.example>; dkim=pass
+ header.d=atelierpresse.example header.s=s1 header.b=HWSEit6RSZf6RWPHhCzPtJ7U;
+ dmarc=pass (p=NONE) header.from=atelierpresse.example
+Date: Fri, 20 Mar 2026 05:00:00 -0400
+From: Atelier Presse <info@atelierpresse.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Confirmation commande AP-2026-0314
+Message-ID: <088dbd1073f3a49ed3733a5cefdbd315.8635220@atelierpresse.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+Auto-Submitted: auto-generated
+
+Nous confirmons la r=C3=A9ception du paiement de 1.200,50 $
+appliqu=C3=A9 =C3=A0 la commande AP-2026-0314 (impression du rapport
+annuel, 400 exemplaires). Le solde de 2.299,50 $ demeure
+payable =C3=A0 la livraison. Aucune action n'est requise ; gardez
+ce message pour vos dossiers. =E2=80=94 Atelier Presse,
+info@atelierpresse.example. Ceci est un avis automatis=C3=A9.
+
+From elodie.charbonnier@freemail.example Tue Apr  7 19:05:00 2026
+Return-Path: <elodie.charbonnier@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id bndsuvidqya0f6zo.78 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 07 Apr 2026 15:05:02 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<elodie.charbonnier@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=YBYlMqHHdiu1AkCO1vsInI0L; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Tue, 07 Apr 2026 15:05:00 -0400
+From: =?UTF-8?Q?=C3=89lodie_Charbonnier?=
+ <elodie.charbonnier@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Ateliers du printemps
+Message-ID: <CAZYW1v8ozyFEynt.eV/VI65px@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBTYXJhaCwKCkxlcyBhdGVsaWVycyBkdSBwcmludGVtcHMgw6AgbGEgYmlibGlvdGjD
+qHF1ZSBjaGVyY2hlbnQgZW5jb3JlIHVuZQpwZXJzb25uZS1yZXNzb3VyY2UgcG91ciBsJ2luaXRp
+YXRpb24gw6AgbGEgdHlwb2dyYXBoaWUuIFNlcmllei12b3VzCmRpc3BvbmlibGUsIG91IGNvbm5h
+aXNzZXotdm91cyBxdWVscXUndW4gZGFucyB2b3RyZSDDqXF1aXBlID8KCk1lcmNpLCDDiWxvZGll
+IENoYXJib25uaWVy
+
+From amelie.lavoie@northlightstudio.example Tue Apr 14 09:55:00 2026
+Return-Path: <amelie.lavoie@northlightstudio.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.northlightstudio.example (mail.northlightstudio.example.
+ [198.51.100.20]) by mx.northmail.example with ESMTPS id ys6uzqfas20mynqz.55
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 14 Apr 2026
+ 05:55:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<amelie.lavoie@northlightstudio.example>; dkim=pass
+ header.d=northlightstudio.example header.s=s2
+ header.b=NW6qvUfHn6N2X/pfZxDmjCfw; dmarc=pass (p=NONE)
+ header.from=northlightstudio.example
+Date: Tue, 14 Apr 2026 05:55:00 -0400
+From: =?UTF-8?Q?Am=C3=A9lie_Lavoie?= <amelie.lavoie@northlightstudio.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?w4ljaMOpYW5jZXMgZGUgbGEgc2VtYWluZQ==?=
+Message-ID: <06EEEDDC-01C8-4A96-8B71-3AB8A0E7F739@northlightstudio.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Petite passe de calage avant le week-end. Les =C3=A9ch=C3=A9ances de la
+semaine : la maquette d'Halcyon doit partir demain midi, la
+facture d'Atelier Presse attend ton accord, et il reste deux
+versions du dossier Fondation =C3=A0 relire avant jeudi. Tom=C3=A1s
+Ferreira a pris la rel=C3=A8ve pour les d=C3=A9p=C3=B4ts, donc tu n'as rien=
+=20=
+=C3=A0
+faire de ce c=C3=B4t=C3=A9-l=C3=A0.
+
+Il faut aussi qu'on tranche la question du papier pour le
+rapport : Olivier attend une r=C3=A9ponse avant de bloquer ses
+presses. Je peux l'appeler si tu veux.
+
+Am=C3=A9lie
+
+From amelie.lavoie@northlightstudio.example Tue Apr 21 14:25:00 2026
+Return-Path: <amelie.lavoie@northlightstudio.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.northlightstudio.example (mail.northlightstudio.example.
+ [198.51.100.20]) by mx.northmail.example with ESMTPS id vx5tqatyg2a2nazj.82
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 21 Apr 2026
+ 10:25:00 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<amelie.lavoie@northlightstudio.example>; dkim=pass
+ header.d=northlightstudio.example header.s=s2
+ header.b=5sSRBgxq/mE9Q4Y6c0F7sGab; dmarc=pass (p=NONE)
+ header.from=northlightstudio.example
+Date: Tue, 21 Apr 2026 10:25:00 -0400
+From: =?UTF-8?Q?Am=C3=A9lie_Lavoie?= <amelie.lavoie@northlightstudio.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Suivi versions dossier
+Message-ID: <57D9F3FE-AA44-464B-967A-CAB30FF52940@northlightstudio.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBTYXJhaCwKClBvdXIgbGUgc3VpdmkgZGVzIHZlcnNpb25zIGR1IGRvc3NpZXIgRm9u
+ZGF0aW9uIDogbGEgdmVyc2lvbgppbnRlcm3DqWRpYWlyZSBlc3QgcGFydGllIGNlIG1hdGluLCBs
+YSB2ZXJzaW9uIGZpbmFsZSBhdHRlbmQKbGVzIGRlcm5pZXJzIGNoaWZmcmVzLCBldCBsZXMgZGV1
+eCDDqWJhdWNoZXMgc29udCBhcmNoaXbDqWVzCmRhbnMgbGUgZG9zc2llciBwYXJ0YWfDqS4gSidh
+aSBhdXNzaSByw6lnbMOpIGxlIG1vbnRhbnQgZGUKMS4yMDAsNTAgJCDDoCBsJ0F0ZWxpZXIgUHJl
+c3NlIGNlIGx1bmRpLCBkb25jIHR1IHBldXgKbCdpbnNjcmlyZSBhdXggZMOpcMO0dHMgZGUgbWFp
+LgoKUmllbiBkJ2F1dHJlIMOgIHNpZ25hbGVyIHBvdXIgYXVqb3VyZCdodWkuCgpBbcOpbGll
+
+From chantal.dubois@fondationriviere.example Mon May  4 14:10:00 2026
+Return-Path: <chantal.dubois@fondationriviere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.fondationriviere.example (mail.fondationriviere.example.
+ [[2001:db8:96c::32d7]]) by mx.northmail.example with ESMTPS id
+ watdhalsqni0iv2j.43 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Mon, 04 May 2026 10:10:00 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<chantal.dubois@fondationriviere.example>; dkim=pass
+ header.d=fondationriviere.example header.s=s1
+ header.b=LWYyrd+gKvT3AHLCxh+0mETS; dmarc=pass (p=NONE)
+ header.from=fondationriviere.example
+Date: Mon, 04 May 2026 10:10:00 -0400
+From: Chantal Dubois <chantal.dubois@fondationriviere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Les dates limites du rapport annuel
+Message-ID: <CAoD5gUATBhCZu/D.IBdJO36WJF.Dyzph9+@fondationriviere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Je vous =C3=A9cris au sujet du rapport annuel de la Fondation Rivi=C3=A8re,=
+=20=
+dont les dates limites
+viennent d'=C3=AAtre fix=C3=A9es par le comit=C3=A9 de lecture. La version=
+=20=
+interm=C3=A9diaire doit nous parvenir le
+vendredi 15 mai ; elle comprendra les sections r=C3=A9dig=C3=A9es, m=C3=AAm=
+e si certaines donn=C3=A9es chiffr=C3=A9es
+manquent encore. La version finale, une fois vos corrections int=C3=A9gr=C3=
+=A9es, est attendue pour le
+vendredi 5 juin, sans exception cette fois, puisque l'imprimeur r=C3=A9serv=
+e ses presses d=C3=A8s la
+semaine suivante et que l'=C3=A9ch=C3=A9ance ne peut plus glisser.
+
+Pour vous laisser de la marge, nous acceptons que les tableaux statistiques=
+=20=
+arrivent avec au
+plus deux jours de retard, =C3=A0 condition qu'il s'agisse des derniers aju=
+stements et non de
+nouvelles donn=C3=A9es. Nous avons aussi re=C3=A7u la confirmation qu'il re=
+ste douze pages disponibles
+pour les portraits, ce qui devrait suffire. S'il manque autre chose lorsqu'=
+il faudra boucler la
+maquette, =C3=A9crivez-moi imm=C3=A9diatement plut=C3=B4t que d'attendre la=
+=20=
+r=C3=A9union.
+
+Le conseil a par ailleurs approuv=C3=A9 un montant de 12 400 $ pour la prod=
+uction ; je vous
+transmets la r=C3=A9solution sign=C3=A9e la semaine prochaine, ce qui perme=
+ttra =C3=A0 l'atelier de confirmer
+le tirage et le papier.
+
+Bien =C3=A0 vous, Chantal Dubois
+
+From chantal.dubois@fondationriviere.example Wed May  6 09:15:00 2026
+Return-Path: <chantal.dubois@fondationriviere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.fondationriviere.example (mail.fondationriviere.example.
+ [[2001:db8:96c::32d7]]) by mx.northmail.example with ESMTPS id
+ 4rg6fdzp3n6fqjgx.59 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Wed, 06 May 2026 05:15:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<chantal.dubois@fondationriviere.example>; dkim=pass
+ header.d=fondationriviere.example header.s=s1
+ header.b=sBRegToDt0p/PbitYmWnsC5i; dmarc=pass (p=NONE)
+ header.from=fondationriviere.example
+Date: Wed, 06 May 2026 05:15:00 -0400
+From: Chantal Dubois <chantal.dubois@fondationriviere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?SW52aXRhdGlvbiA6IHLDqXVuaW9uIGRlIHZhbGlkYXRpb24gZHUgcmFwcG9y?=
+ =?UTF-8?B?dA==?=
+Message-ID: <CAmDWoQJxaF4fvnL.qZNEc79Kq4.ul/@fondationriviere.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="----=_Part_070b2c5f64c7022b"
+
+------=_Part_070b2c5f64c7022b
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Je vous invite =C3=A0 la r=C3=A9union de validation du rapport annuel de
+la Fondation Rivi=C3=A8re, le mardi 26 mai =C3=A0 10 h au Plateau. Nous y
+arr=C3=AAterons la couverture et les dates limites finales.
+
+Merci, Chantal Dubois
+------=_Part_070b2c5f64c7022b
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: quoted-printable
+
+BEGIN:VCALENDAR
+PRODID:-//Verdant Labs//MeetDeck 2.4//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+ORGANIZER:mailto:chantal.dubois@fondationriviere.example
+ATTENDEE;PARTSTAT=3DNEEDS-ACTION:mailto:sarah.chen@northlightstudio.example
+DTSTAMP:20260506T091500Z
+DTSTART:20260506T123000Z
+DTEND:20260506T130000Z
+SUMMARY:Invitation : r=C3=A9union de validation du rapport
+UID:e188.northlight-machine@fondationriviere.example
+SEQUENCE:0
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+------=_Part_070b2c5f64c7022b--
+
+From anais.guillard@freemail.example Mon May 11 21:30:00 2026
+Return-Path: <anais.guillard@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id vqrj8pilri9q8352.68 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Mon, 11 May 2026 17:30:02 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<anais.guillard@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=9rX/KQ144846/pU1tUPgmByY; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Mon, 11 May 2026 17:30:00 -0400
+From: =?UTF-8?B?QW5hw69zIEd1aWxsYXJk?= <anais.guillard@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Dates limites concours
+Message-ID: <e35f7ea6de1e8a6b67db30b27db7eb1e@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBNYWRhbWUgQ2hlbiwKCkonb3JnYW5pc2UgdW4gY29uY291cnMgZCdhZmZpY2hlcyBw
+b3VyIG5vdHJlIHF1YXJ0aWVyIGV0IGonYWltZXJhaXMKY29ubmHDrnRyZSBsZXMgZGF0ZXMgbGlt
+aXRlcyDDoCByZXNwZWN0ZXIgcG91ciBsYSByZW1pc2UgZGVzIGRvc3NpZXJzLCBhaW5zaQpxdWUg
+bGVzIGZyYWlzIGQnaW5zY3JpcHRpb24gZGUgNTAwLDAwICQuCgpNZXJjaSwgQW5hw69zIEd1aWxs
+YXJk
+
+From orders@enseigneslumiere.example Tue Jun  2 15:40:00 2026
+Return-Path: <orders@enseigneslumiere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.enseigneslumiere.example (mail.enseigneslumiere.example.
+ [[2001:db8:5024::7bea]]) by mx.northmail.example with ESMTPS id
+ lb3ilxnko4lykqte.38 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Tue, 02 Jun 2026 11:40:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<orders@enseigneslumiere.example>; dkim=pass
+ header.d=enseigneslumiere.example header.s=s1
+ header.b=kZ9fQXKso+0H05Yk93Qcbhp1; dmarc=pass (p=NONE)
+ header.from=enseigneslumiere.example
+Date: Tue, 02 Jun 2026 11:40:00 -0400
+From: =?UTF-8?Q?Enseignes_Lumi=C3=A8re?= <orders@enseigneslumiere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Confirmation commande ENS-2417
+Message-ID: <5cdbbae22f34269923621c6105c53134.3720461@enseigneslumiere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+Auto-Submitted: auto-generated
+
+Tm91cyBjb25maXJtb25zIHF1ZSBsYSBjb21tYW5kZSBFTlMtMjQxNyAoZmFzY2lhIEhhbGN5b24g
+Q2Fmw6ksIGRldXggcGFubmVhdXgpIGEgw6l0w6kKcGF5w6llIGVuIHRvdGFsaXTDqSA6IG1vbnRh
+bnQgZGUgNiA4MDAsMDAgJCByZcOndSBsZSAyIGp1aW4uIExhIHByb2R1Y3Rpb24gY29tbWVuY2Ug
+ZMOocwpkZW1haW4gZXQgbCdpbnN0YWxsYXRpb24gc3VpdnJhIGFwcsOocyBjb25maXJtYXRpb24g
+ZHUgcmVuZGV6LXZvdXMuIEF1Y3VuIHNvbGRlIG5lCmRlbWV1cmUgOyBnYXJkZXogY2UgbWVzc2Fn
+ZSBwb3VyIHZvcyBkb3NzaWVycy4g4oCUIEVuc2VpZ25lcyBMdW1pw6hyZSwKb3JkZXJzQGVuc2Vp
+Z25lc2x1bWllcmUuZXhhbXBsZS4gQ2VjaSBlc3QgdW4gYXZpcyBhdXRvbWF0aXPDqS4=
+
+From marc.tremblay@halcyoncafe.example Mon Jun  8 10:05:00 2026
+Return-Path: <marc.tremblay@halcyoncafe.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.halcyoncafe.example (mail.halcyoncafe.example.
+ [192.0.2.163]) by mx.northmail.example with ESMTPS id gt3rgdpwaobcettg.63
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Mon, 08 Jun 2026
+ 06:05:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<marc.tremblay@halcyoncafe.example>; dkim=pass
+ header.d=halcyoncafe.example header.s=s2 header.b=3Em4+L4JPS+A8AoJ60OHSduK;
+ dmarc=pass (p=NONE) header.from=halcyoncafe.example
+Date: Mon, 08 Jun 2026 06:05:00 -0400
+From: Marc Tremblay <marc.tremblay@halcyoncafe.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?w4ljaMOpYW5jZSB0ZXJyYXNzZSBIYWxjeW9u?=
+Message-ID: <445A205C-5D83-4ADF-9D1C-EF6E2DEDC99C@halcyoncafe.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Petit point rapide : l'=C3=A9ch=C3=A9ance pour l'installation de la terrass=
+e chez Halcyon,
+c'est le 3 juillet et non le 10. Les rendez-vous avec l'=C3=A9quipe des ens=
+eignes sont
+confirm=C3=A9s pour les 26 et 27 juin, donc la maquette de l'enseigne doit=
+=20=
+=C3=AAtre
+approuv=C3=A9e avant le 20 juin. Tu me confirmes que c'est jouable ?
+
+Merci, Marc
+
+From marc.tremblay@halcyoncafe.example Mon Jun  8 17:20:00 2026
+Return-Path: <marc.tremblay@halcyoncafe.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.halcyoncafe.example (mail.halcyoncafe.example.
+ [192.0.2.163]) by mx.northmail.example with ESMTPS id 28my3ki0gty2bsoz.32
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Mon, 08 Jun 2026
+ 13:20:02 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<marc.tremblay@halcyoncafe.example>; dkim=pass
+ header.d=halcyoncafe.example header.s=s2 header.b=mZgWVOsTEJuFMy2ClHVOYe1U;
+ dmarc=pass (p=NONE) header.from=halcyoncafe.example
+Date: Mon, 08 Jun 2026 13:20:00 -0400
+From: Marc Tremblay <marc.tremblay@halcyoncafe.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?Q?Re:_=C3=89ch=C3=A9ance_terrasse_Halcyon?=
+Message-ID: <F3701A3A-B307-4D29-9213-6073BDDE9694@halcyoncafe.example>
+In-Reply-To: <445A205C-5D83-4ADF-9D1C-EF6E2DEDC99C@halcyoncafe.example>
+References: <445A205C-5D83-4ADF-9D1C-EF6E2DEDC99C@halcyoncafe.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+TGUgOCBqdWluIDIwMjYgw6AgMTA6MDUsIE1hcmMgVHJlbWJsYXkgYSDDqWNyaXQgOgo+Y29uZmly
+bcOpcyBwb3VyIGxlcyAyNiBldCAyNyBqdWluLCBkb25jIGxhIG1hcXVldHRlIGRlIGwnZW5zZWln
+bmUgZG9pdCDDqnRyZQo+IGFwcHJvdXbDqWUgYXZhbnQgbGUgMjAganVpbi4gVHUgbWUgY29uZmly
+bWVzIHF1ZSBjJ2VzdCBqb3VhYmxlID8KPgo+IE1lcmNpLCBNYXJjCgpCb25qb3VyIFNhcmFoLAoK
+SmUgcsOpc3VtZSBwb3VyIHF1ZSB0b3V0IHNvaXQgY2xhaXIgOiBqZSBzdWlzIGQnYWNjb3JkIHBv
+dXIgZ2FyZGVyIGxlIHJlbmRlei12b3VzIGR1IDI2Cmp1aW4sIHF1J2lsIHBsZXV2ZSBvdSBub24s
+IGV0IGwnw6ljaMOpYW5jZSBkdSAzIGp1aWxsZXQgcmVzdGUgbGEgYm9ubmUuIFNpIGxhIG1hcXVl
+dHRlIGRlCmwnZW5zZWlnbmUgZ2xpc3NlIGQndW4gam91ciBvdSBkZXV4LCBwcsOpdmllbnMtbW9p
+IHZpdGUsIHBhcmNlIHF1ZSBsJ2luc3RhbGxhdGV1cgplbmNoYcOubmUgc3VyIHVuIGF1dHJlIGNo
+YW50aWVyIGVuc3VpdGUuIExlcyBjaGFpc2VzIGV0IGxlIGNvbXB0b2lyIHNlcm9udCBsaXZyw6lz
+CmVudHJlLXRlbXBzLCBkb25jIG9uIHBldXQgdHJhdmFpbGxlciBhdXRvdXIuCgpNZXJjaSwgTWFy
+Yw==
+
+From hugo.tremblay@freemail.example Fri Jun 19 18:30:00 2026
+Return-Path: <hugo.tremblay@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id 1pjjslp3117k48rc.49 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Fri, 19 Jun 2026 20:30:02 +0200
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<hugo.tremblay@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=5DIvCDawrd4/T4GniET6Ob7p; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Fri, 19 Jun 2026 20:30:00 +0200
+From: Hugo Tremblay <hugo.tremblay@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?Q2Fmw6kgZGUgc3Vpdmk=?=
+Message-ID: <fcfc9d8c5e665038fb789b35a1c76327@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+On confirme notre rendez-vous de mardi au caf=C3=A9 du coin ? J'apporte les=
+=20=
+croquis pour
+la fen=C3=AAtre d'affichage et j'aimerais ton avis sur les deux options. Si=
+=20=
+l'horaire te
+bloque, on d=C3=A9cale au jeudi.
+
+Merci, Hugo Tremblay
+
+From production@enseigneslumiere.example Mon Jun 29 10:20:00 2026
+Return-Path: <production@enseigneslumiere.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.enseigneslumiere.example (mail.enseigneslumiere.example.
+ [[2001:db8:5024::7bea]]) by mx.northmail.example with ESMTPS id
+ 8y9hceiob05glr5m.40 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384
+ bits=256/256); Mon, 29 Jun 2026 06:20:00 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<production@enseigneslumiere.example>; dkim=pass
+ header.d=enseigneslumiere.example header.s=s1
+ header.b=oZCNZGN6gUoEjqUfNXaBVcCz; dmarc=pass (p=NONE)
+ header.from=enseigneslumiere.example
+Date: Mon, 29 Jun 2026 06:20:00 -0400
+From: =?UTF-8?Q?Enseignes_Lumi=C3=A8re?= <production@enseigneslumiere.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Confirmation du rendez-vous d'installation
+Message-ID: <d7ce5f22c89136058fe0918b2fa37b30.5060777@enseigneslumiere.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+Auto-Submitted: auto-generated
+
+Vm9pY2kgbGEgY29uZmlybWF0aW9uIGRlIHZvdHJlIHJlbmRlei12b3VzIGQnaW5zdGFsbGF0aW9u
+IDogbm90cmUKw6lxdWlwZSBwYXNzZXJhIGNoZXogSGFsY3lvbiBDYWbDqSBsZSBtZXJjcmVkaSAx
+ZXIganVpbGxldCBlbnRyZSA4IGggZXQKMTIgaCBwb3VyIGluc3RhbGxlciBsYSBmYXNjaWEgYXBw
+cm91dsOpZS4gTGUgY2hhbnRpZXIgZHVyZXJhIGVudmlyb24KdHJvaXMgaGV1cmVzLiBTaSBjZSBj
+csOpbmVhdSBuZSBjb252aWVudCBwYXMsIHLDqXBvbmRleiDDoCBjZSBtZXNzYWdlIGV0Cm5vdXMg
+bGUgZMOpcGxhY2Vyb25zLiDigJQgRW5zZWlnbmVzIEx1bWnDqHJlLApwcm9kdWN0aW9uQGVuc2Vp
+Z25lc2x1bWllcmUuZXhhbXBsZS4=
+
+From olivier.girard@atelierpresse.example Mon Jul  6 08:45:00 2026
+Return-Path: <olivier.girard@atelierpresse.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.atelierpresse.example (mail.atelierpresse.example.
+ [198.51.100.223]) by mx.northmail.example with ESMTPS id ey3zygemjqu9mqy6.97
+ (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Mon, 06 Jul 2026
+ 04:45:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<olivier.girard@atelierpresse.example>; dkim=pass
+ header.d=atelierpresse.example header.s=s1 header.b=Xu8svKBEVLZJ0chX5phIbdJ8;
+ dmarc=pass (p=NONE) header.from=atelierpresse.example
+Date: Mon, 06 Jul 2026 04:45:00 -0400
+From: Olivier Girard <olivier.girard@atelierpresse.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: Auto: Absence du bureau jusqu'au 20 juillet
+Message-ID: <CAAbatUUGQkG7x+8.hCddPO1pSW@atelierpresse.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+Auto-Submitted: auto-replied
+
+Bonjour,
+
+Je suis absent du bureau du 6 au 20 juillet et je n'aurai pas acc=C3=A8s=20=
+=C3=A0 mes courriels pendant
+cette p=C3=A9riode. Pour toute urgence d'impression, =C3=A9crivez =C3=A0 l'=
+adresse g=C3=A9n=C3=A9rale de l'atelier et
+quelqu'un vous r=C3=A9pondra dans la journ=C3=A9e. Sinon, je vous reviens d=
+=C3=A8s mon retour.
+
+L'=C3=A9quipe de l'Atelier Presse
+
+From hugo.tremblay@freemail.example Fri Jul 24 09:30:00 2026
+Return-Path: <hugo.tremblay@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id xdff3rngdry18i38.78 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Fri, 24 Jul 2026 11:30:02 +0200
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<hugo.tremblay@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=qZlFd+vh9fiC7jy82mfzRaOR; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Fri, 24 Jul 2026 11:30:00 +0200
+From: Hugo Tremblay <hugo.tremblay@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?SW52aXRhdGlvbiA6IGNpbnEgw6Agc2VwdCBkZSBsYW5jZW1lbnQ=?=
+Message-ID: <02324dde3aff7f6f15d8cde13623f8d2@freemail.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="----=_Part_156e055e298cd172"
+
+------=_Part_156e055e298cd172
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBTYXJhaCwKClR1IGVzIGludml0w6llIGF1IGNpbnEgw6Agc2VwdCBkZSBsYW5jZW1l
+bnQgZHUgY2Fmw6ksIGxlIGpldWRpIDMwCmp1aWxsZXQgZMOocyAxNyBoLiBWaWVucyBhdmVjIGwn
+w6lxdWlwZSwgb24gY8OpbMOoYnJlIGVuZmluCmwnZW5zZWlnbmUgIQoKTWVyY2ksIEh1Z28gVHJl
+bWJsYXk=
+
+------=_Part_156e055e298cd172
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: quoted-printable
+
+BEGIN:VCALENDAR
+PRODID:-//Northbeam Software//CalendarPro 5.1//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+ORGANIZER:mailto:hugo.tremblay@freemail.example
+ATTENDEE;PARTSTAT=3DNEEDS-ACTION:mailto:sarah.chen@northlightstudio.example
+DTSTAMP:20260724T093000Z
+DTSTART:20260724T123000Z
+DTEND:20260724T130000Z
+SUMMARY:Invitation : cinq =C3=A0 sept de lancement
+UID:e196.northlight-machine@freemail.example
+SEQUENCE:0
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+------=_Part_156e055e298cd172--
+
+From hugo.tremblay@freemail.example Fri Aug 14 12:00:00 2026
+Return-Path: <hugo.tremblay@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id o4g00elmkt1t7o9l.15 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Fri, 14 Aug 2026 14:00:02 +0200
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<hugo.tremblay@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=Zufj0BjsyWTHLV/1h5m6XbVb; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Fri, 14 Aug 2026 14:00:00 +0200
+From: Hugo Tremblay <hugo.tremblay@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?RMOpdGFpbHMgZmFjdHVyZSB0cmFpdGV1cg==?=
+Message-ID: <47a9c38475fd01e4e065fe360284f263@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Comme promis, voici le d=C3=A9tail de la facture du traiteur pour l'ouvertu=
+re, afin que
+tu puisses la comparer avec ce qui =C3=A9tait convenu. Le montant total s'=
+=C3=A9l=C3=A8ve =C3=A0 2
+450,00 $ pour 60 invit=C3=A9s : =C3=A7a comprend les plateaux, le service p=
+endant trois
+heures, ainsi que la location des verres et des nappes. Si on met la locati=
+on de
+c=C3=B4t=C3=A9, on tombe =C3=A0 1 980,00 $, et le propri=C3=A9taire du loca=
+l accepte de couvrir cette
+partie-l=C3=A0 puisqu'il garde l'=C3=A9quipement.
+
+Il reste 120,00 $ de taxes et de pourboires, d=C3=A9j=C3=A0 inclus dans le=
+=20=
+total. Dis-moi si
+tu veux une copie officielle pour tes dossiers.
+
+Merci, Hugo
+
+From margaux.lefevre@freemail.example Thu Aug 27 15:15:00 2026
+Return-Path: <margaux.lefevre@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id 85ars6g5leywgn7j.16 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Thu, 27 Aug 2026 11:15:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<margaux.lefevre@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=sZI8i1RJZqdBSbQae2kmOXaw; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Thu, 27 Aug 2026 11:15:00 -0400
+From: =?UTF-8?Q?Margaux_Lef=C3=A8vre?= <margaux.lefevre@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?UHLDqnQgbWF0w6lyaWVsIHN0dWRpbw==?=
+Message-ID: <227b851ae027e7b174cdf48b90610a6c@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+Qm9uam91ciBNYWRhbWUgQ2hlbiwKCkxlIHByw6p0IGRlIG1hdMOpcmllbCBlc3QgY29uZmlybcOp
+IDogbGUgcHJvamVjdGV1ciBldCBsJ8OpY3JhbiB2b3VzIHJldmllbm5lbnQgbGUKNCBzZXB0ZW1i
+cmUsIGV0IGplIHZvdXMgbGVzIGxhaXNzZSBqdXNxdSdhdSAxOC4gRGl0ZXMtbW9pIHNpbXBsZW1l
+bnQgcXVhbmQKdm91cyBwYXNzZXJleiBsZXMgY2hlcmNoZXIuCgpNZXJjaSwgTWFyZ2F1eCBMZWbD
+qHZyZQ==
+
+From isabelle.fournier@freemail.example Sun Aug 30 10:00:00 2026
+Return-Path: <isabelle.fournier@freemail.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.freemail.example (mail.freemail.example. [192.0.2.237]) by
+ mx.northmail.example with ESMTPS id xrgmf5vycye9zxnx.87 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Sun, 30 Aug 2026 06:00:02 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<isabelle.fournier@freemail.example>; dkim=pass
+ header.d=freemail.example header.s=selector2
+ header.b=buCa45ETOhNGjNdSJJrtUYh5; dmarc=pass (p=NONE)
+ header.from=freemail.example
+Date: Sun, 30 Aug 2026 06:00:00 -0400
+From: Isabelle Fournier <isabelle.fournier@freemail.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?Q?Invitation_:_souper_de_fin_d'=C3=A9t=C3=A9?=
+Message-ID: <3C5B957E-4BA4-4342-ACF0-0774CF0B5126@freemail.example>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="----=_Part_95ef34dcafc07755"
+
+------=_Part_95ef34dcafc07755
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Sarah,
+
+Je t'invite au souper de fin d'=C3=A9t=C3=A9 chez moi, le samedi 5 septembr=
+e =C3=A0 18 h. Ne pr=C3=A9pare rien,
+tout est pr=C3=A9vu.
+
+Merci, Isabelle
+------=_Part_95ef34dcafc07755
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+Content-Transfer-Encoding: quoted-printable
+
+BEGIN:VCALENDAR
+PRODID:-//Northbeam Software//CalendarPro 5.1//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+ORGANIZER:mailto:isabelle.fournier@freemail.example
+ATTENDEE;PARTSTAT=3DNEEDS-ACTION:mailto:sarah.chen@northlightstudio.example
+DTSTAMP:20260830T100000Z
+DTSTART:20260830T123000Z
+DTEND:20260830T130000Z
+SUMMARY:Invitation : souper de fin d'=C3=A9t=C3=A9
+UID:e199.northlight-machine@freemail.example
+SEQUENCE:0
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
+------=_Part_95ef34dcafc07755--
+
+From cantine@edsmtl.example Tue Sep  8 11:50:00 2026
+Return-Path: <cantine@edsmtl.example>
+Delivered-To: sarah.chen@northlightstudio.example
+Received: from mail.edsmtl.example (mail.edsmtl.example. [203.0.113.28]) by
+ mx.northmail.example with ESMTPS id 7zp8afun59xvawcd.28 (version=TLS1_3
+ cipher=TLS_AES_256_GCM_SHA384 bits=256/256); Tue, 08 Sep 2026 07:50:01 -0400
+Authentication-Results: mx.northmail.example; spf=pass
+ smtp.mailfrom=<cantine@edsmtl.example>; dkim=pass header.d=edsmtl.example
+ header.s=selector2 header.b=Xx1bNom1p2MA/IWNmUg/MT1S; dmarc=pass (p=NONE)
+ header.from=edsmtl.example
+Date: Tue, 08 Sep 2026 07:50:00 -0400
+From: =?UTF-8?Q?=C3=89cole_de_Design_de_Montr=C3=A9al?=
+ <cantine@edsmtl.example>
+To: Sarah Chen <sarah.chen@northlightstudio.example>
+Subject: =?UTF-8?B?UmXDp3UgcsOpc2VydmF0aW9uIGNhZsOpdMOpcmlh?=
+Message-ID: <49916e298d5c24796aa1d4a7ad1ef194.2193341@edsmtl.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+Auto-Submitted: auto-generated
+
+Tm91cyBjb25maXJtb25zIGxhIHLDqXNlcnZhdGlvbiBkZSB0cm9pcyB0YWJsZXMgw6AgbGEgY2Fm
+w6l0w6lyaWEgcG91ciBsYQpzb2lyw6llIGR1IDI0IHNlcHRlbWJyZSAyMDI2LCBtb250YW50IGRl
+IDQ1MCwwMCAkIHBhecOpIGVuIHRvdGFsaXTDqSBsZSA4CnNlcHRlbWJyZS4gVW4gcmXDp3Ugb2Zm
+aWNpZWwgc3VpdnJhIHBhciBjb3VycmllbC4gQXVjdW5lIGFjdGlvbiByZXF1aXNlCjsgZ2FyZGV6
+IGNlIG1lc3NhZ2UgcG91ciB2b3MgZG9zc2llcnMuIOKAlCBDYWbDqXTDqXJpYSwgw4ljb2xlIGRl
+IERlc2lnbiBkZQpNb250csOpYWwuIENlY2kgZXN0IHVuIGF2aXMgYXV0b21hdGlzw6ku

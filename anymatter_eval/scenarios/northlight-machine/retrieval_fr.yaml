@@ -1,0 +1,252 @@
+scenario: northlight-machine
+questions:
+- id: F01
+  query: dates limites rapport annuel
+  gold_email_ids:
+  - E186
+  targets: exact
+- id: F02
+  query: version intermédiaire
+  gold_email_ids:
+  - E186
+  targets: exact
+- id: F03
+  query: comité de lecture
+  gold_email_ids:
+  - E186
+  targets: exact
+- id: F04
+  query: rendez-vous enseignes confirmés
+  gold_email_ids:
+  - E191
+  targets: exact
+- id: F05
+  query: facture traiteur invités
+  gold_email_ids:
+  - E197
+  targets: exact
+- id: F06
+  query: soumission impression rapport
+  gold_email_ids:
+  - E180
+  targets: exact
+- id: F07
+  query: acompte AP-2026-0314
+  gold_email_ids:
+  - E181
+  targets: exact
+- id: F08
+  query: épreuve numérique couverture
+  gold_email_ids:
+  - E181
+  targets: exact
+- id: F09
+  query: cinq à sept lancement
+  gold_email_ids:
+  - E196
+  targets: exact
+- id: F10
+  query: photos vernissage
+  gold_email_ids:
+  - E176
+  targets: exact
+- id: F11
+  query: charte graphique
+  gold_email_ids:
+  - E177
+  targets: exact
+- id: F12
+  query: tarifs identité
+  gold_email_ids:
+  - E094
+  targets: exact
+- id: F13
+  query: glossaire rapport annuel
+  gold_email_ids:
+  - E012
+  targets: exact
+- id: F14
+  query: critique design jeudi
+  gold_email_ids:
+  - E015
+  targets: exact
+- id: F15
+  query: bibliothèque typographie inscription
+  gold_email_ids:
+  - E179
+  targets: exact
+- id: F16
+  query: date limite
+  gold_email_ids:
+  - E186
+  targets: inflection
+- id: F17
+  query: rendez-vous confirmé
+  gold_email_ids:
+  - E191
+  targets: inflection
+- id: F18
+  query: échéance semaine
+  gold_email_ids:
+  - E184
+  targets: inflection
+- id: F19
+  query: versions finales
+  gold_email_ids:
+  - E185
+  targets: inflection
+- id: F20
+  query: confirmer maquette
+  gold_email_ids:
+  - E191
+  targets: inflection
+- id: F21
+  query: invité ouverture
+  gold_email_ids:
+  - E197
+  targets: inflection
+- id: F22
+  query: tables réservées
+  gold_email_ids:
+  - E200
+  targets: inflection
+- id: F23
+  query: invitation lancement
+  gold_email_ids:
+  - E196
+  targets: inflection
+- id: F24
+  query: souper invités
+  gold_email_ids:
+  - E199
+  targets: inflection
+- id: F25
+  query: commandes payées
+  gold_email_ids:
+  - E190
+  targets: inflection
+- id: F26
+  query: approuver enseigne
+  gold_email_ids:
+  - E191
+  targets: inflection
+- id: F27
+  query: exemplaires livrés
+  gold_email_ids:
+  - E181
+  targets: inflection
+- id: F28
+  query: papiers proposés
+  gold_email_ids:
+  - E019
+  targets: inflection
+- id: F29
+  query: réserver presses
+  gold_email_ids:
+  - E181
+  targets: inflection
+- id: F30
+  query: somme demandée
+  gold_email_ids:
+  - E181
+  targets: inflection
+- id: F31
+  query: l'échéance rapport
+  gold_email_ids:
+  - E186
+  targets: elision
+- id: F32
+  query: d'accord rendez-vous
+  gold_email_ids:
+  - E192
+  targets: elision
+- id: F33
+  query: jusqu'au 30 avril
+  gold_email_ids:
+  - E180
+  targets: elision
+- id: F34
+  query: s'il manque
+  gold_email_ids:
+  - E186
+  targets: elision
+- id: F35
+  query: l'enseigne approuvée
+  gold_email_ids:
+  - E191
+  targets: elision
+- id: F36
+  query: d'ici jeudi
+  gold_email_ids:
+  - E187
+  targets: elision
+- id: F37
+  query: qu'il reste pages
+  gold_email_ids:
+  - E186
+  targets: elision
+- id: F38
+  query: l'atelier appeler
+  gold_email_ids:
+  - E184
+  targets: elision
+- id: F39
+  query: n'aurai accès courriels
+  gold_email_ids:
+  - E195
+  targets: elision
+- id: F40
+  query: lorsqu'il faudra boucler
+  gold_email_ids:
+  - E186
+  targets: elision
+- id: F41
+  query: 3500 soumission
+  gold_email_ids:
+  - E180
+  targets: number
+- id: F42
+  query: 1200.50 acompte
+  gold_email_ids:
+  - E181
+  targets: number
+- id: F43
+  query: 2299.50 solde
+  gold_email_ids:
+  - E181
+  targets: number
+- id: F44
+  query: 2450 traiteur
+  gold_email_ids:
+  - E197
+  targets: number
+- id: F45
+  query: 1980 location
+  gold_email_ids:
+  - E197
+  targets: number
+- id: F46
+  query: 12400 production
+  gold_email_ids:
+  - E186
+  targets: number
+- id: F47
+  query: 450 cafétéria
+  gold_email_ids:
+  - E200
+  targets: number
+- id: F48
+  query: 1200 spirale
+  gold_email_ids:
+  - E180
+  targets: number
+- id: F49
+  query: 500 inscription
+  gold_email_ids:
+  - E189
+  targets: number
+- id: F50
+  query: 750 commission
+  gold_email_ids:
+  - E178
+  targets: number

@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Dates limites concours",
+    "body": "Bonjour Madame Chen,\n\nJ'organise un concours d'affiches pour notre quartier et j'aimerais connaître les dates limites à respecter pour la remise des dossiers, ainsi que les frais d'inscription de 500,00 $.\n\nMerci,\nAnaïs Guillard",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}

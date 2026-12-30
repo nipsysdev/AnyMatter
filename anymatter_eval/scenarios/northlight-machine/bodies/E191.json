@@ -1,0 +1,17 @@
+{
+  "envelope": {
+    "subject": "Échéance terrasse Halcyon",
+    "body": "Bonjour Sarah,\n\nPetit point rapide : l'échéance pour l'installation de la terrasse chez Halcyon, c'est le 3 juillet et non le 10. Les rendez-vous avec l'équipe des enseignes sont confirmés pour les 26 et 27 juin, donc la maquette de l'enseigne doit être approuvée avant le 20 juin. Tu me confirmes que c'est jouable ?\n\nMerci,\nMarc",
+    "signature": null
+  },
+  "attempts": 1,
+  "flagged": false,
+  "findings": [
+    {
+      "check": "subject-language",
+      "message": "the subject of this French email carries no French function words; write it in French",
+      "severity": "warn"
+    }
+  ],
+  "vintage": 3
+}
