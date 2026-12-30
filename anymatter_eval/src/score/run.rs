@@ -213,9 +213,9 @@ pub fn score_run(
         skipped_repeats: scored.skipped_repeats,
     };
 
-    let report_text = report::render(&report::ReportInput {
-        meta,
-        cards: scored.repeats.iter().map(|r| r.card.clone()).collect(),
+    // The three ask-failure views travel as one bundle so no render
+    // path can transpose them.
+    let failure_views = report::FailureViews {
         failure_classes: scored
             .repeats
             .first()
@@ -238,6 +238,11 @@ pub fn score_run(
             .first()
             .map(recorded_failure_ids)
             .unwrap_or_default(),
+    };
+    let report_text = report::render(&report::ReportInput {
+        meta,
+        cards: scored.repeats.iter().map(|r| r.card.clone()).collect(),
+        failure_views,
         oracle_pass: scored.oracle_pass,
         baseline_note: baseline_note(&truth),
         comparison,

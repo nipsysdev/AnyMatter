@@ -8,6 +8,7 @@ pub mod model;
 pub mod oracle;
 pub mod predicted;
 pub mod report;
+pub mod report_ask;
 pub mod run;
 pub mod stats;
 pub mod truth;
