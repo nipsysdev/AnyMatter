@@ -1090,8 +1090,8 @@ const EM_DASH: &str = "—";
 /// One card line's worth of free text: control characters other than
 /// whitespace are stripped, whitespace runs collapse to single spaces,
 /// and the line caps at [`DISPLAY_LINE_CAP`] characters with an
-/// ellipsis — the card stays one line per question and model- or
-/// corpus-controlled text cannot inject terminal escapes (CWE-150).
+/// ellipsis — model- or corpus-controlled text cannot inject terminal
+/// escapes (CWE-150).
 pub const DISPLAY_LINE_CAP: usize = 120;
 
 pub fn display_line(text: &str) -> String {

@@ -5,7 +5,7 @@
 //! [`fanout_spurious_bound`]). The inline tests pin that contract and
 //! a few degraded neighbors around it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::dims::ws_normalize;
 use super::model;
@@ -365,7 +365,7 @@ fn refusal_answer(
 /// the self-test pass line, not zero.
 pub(super) fn fanout_spurious_bound(truth: &model::Truth) -> usize {
     let table = super::dims::build_alias_table(truth);
-    let gold: std::collections::HashSet<(String, String)> = truth
+    let gold: HashSet<(String, String)> = truth
         .entities
         .iter()
         .flat_map(|entity| {
@@ -376,7 +376,7 @@ pub(super) fn fanout_spurious_bound(truth: &model::Truth) -> usize {
                 .map(move |email| (email.to_string(), entity.canonical_id.clone()))
         })
         .collect();
-    let mut pairs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut pairs: HashSet<(String, String)> = HashSet::new();
     for entity in &truth.entities {
         for alias in &entity.aliases {
             let Some(same_form) = table.get(&model::normalize_name(alias)) else {

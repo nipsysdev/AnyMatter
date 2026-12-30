@@ -1039,7 +1039,7 @@ mod tests {
     /// (the Q15 shape: expected the sole name, actual rows carrying it
     /// plus strangers) prints its own diagnostic line — no failed
     /// deterministic question stays silent — capped like the recorded
-    /// section's actual side so the card stays one line per question.
+    /// section's actual side.
     #[test]
     fn projection_mismatch_line_shows_expected_vs_actual_rows() {
         let mut card = perfect_card();
@@ -1102,9 +1102,6 @@ mod tests {
         )));
     }
 
-    /// The class summary separates strict-graded from recorded-tier
-    /// counts: a class spanning both tiers prints the split, an
-    /// all-strict class keeps the bare total.
     #[test]
     fn class_summary_splits_strict_from_recorded_counts() {
         let mut card = perfect_card();
@@ -1139,7 +1136,6 @@ mod tests {
         );
     }
 
-    /// A clean run carries no class block at all.
     #[test]
     fn no_failure_classes_no_summary_block() {
         let out = render(&input(vec![perfect_card()]));

@@ -1,6 +1,4 @@
-//! Failure classes: the three recurring miss shapes the eval tracks,
-//! derived deterministically from the truth shape and the graded
-//! verdict. Pure — no LLM, no I/O.
+//! Pure — no LLM, no I/O.
 
 use crate::score::dims::AskVerdict;
 use crate::score::model;
@@ -39,9 +37,7 @@ pub const PEOPLE_MEMORY_MISS: FailureClass = FailureClass::PeopleMemoryMiss;
 pub const COUNTING_DISAGREEMENT: FailureClass = FailureClass::CountingDisagreement;
 pub const DATA_PRESENT_ANSWER_MISSED: FailureClass = FailureClass::DataPresentAnswerMissed;
 
-/// Outcomes that surface no answer while the answer exists in the
-/// store by construction ("unavailable" stays out: it is an
-/// environment failure, not a miss of present data).
+/// The data sits in the store by construction; "unavailable" is an environment failure, not a miss.
 const NO_ANSWER_OUTCOMES: [&str; 3] = ["no_match", "no_tool", "undecided"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,10 +55,7 @@ pub struct FailureClassCounts {
     pub data_present_answer_missed: usize,
 }
 
-/// The class of one failed question, or None when it is no failure at
-/// all (correct answers, ungraded recorded-tier questions, and
-/// true-refusal questions — an answered refusal is a trust event, not
-/// one of the three miss shapes).
+/// None for true refusals: a satisfied refusal is a trust event, not one of the three miss shapes.
 pub fn classify_failure(
     query: &model::TruthQuery,
     verdict: &AskVerdict,
@@ -220,10 +213,6 @@ mod tests {
         )
     }
 
-    /// The class is fully determined by the answer shape, the graded
-    /// verdict, and the typed outcome: one table pins every rule,
-    /// including the non-failures (correct answers, wrong-but-answered
-    /// values, never-answered, and true-refusal questions).
     #[test]
     fn classes_follow_the_shape_and_the_outcome() {
         let projection = projection_query();
@@ -353,9 +342,6 @@ mod tests {
         }
     }
 
-    /// End to end over synthetic predictions: every class lands once,
-    /// the counting detail carries expected vs got, and order follows
-    /// the truth queries.
     #[test]
     fn classify_failures_spans_all_three_classes_in_truth_order() {
         let queries = vec![

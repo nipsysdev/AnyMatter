@@ -10,9 +10,8 @@ use crate::score::dims::{display_line, AskLine, Card};
 use crate::score::report::{FailureViews, EM_DASH, LABEL_WIDTH};
 use crate::score::stats::wilson_interval;
 
-/// The owner-approved ask pass bar: a run passes when the mean
-/// strict-correct count across its repeats reaches 15 of the manifest's
-/// deterministic questions.
+/// The ask pass bar: a run passes when the mean strict-correct across
+/// its repeats reaches 15 of the manifest's deterministic questions.
 const ASK_PASS_BAR_STRICT_CORRECT: usize = 15;
 
 /// One failed strict projection's diagnostic view: the gold display
@@ -177,10 +176,7 @@ pub(crate) fn ask_body(line: &AskLine, repeat_count: usize, views: &FailureViews
     body
 }
 
-/// The ask section's verdict line: the mean strict-correct across the
-/// run's repeats against the pass bar, the run shape named, and the
-/// Wilson 95% interval beside the verdict. None for a card without
-/// deterministic questions.
+/// None when the card carries no deterministic questions.
 pub(crate) fn ask_bar_line(cards: &[Card]) -> Option<String> {
     let total = cards.first()?.ask.strict_total;
     if total == 0 {
@@ -196,10 +192,7 @@ pub(crate) fn ask_bar_line(cards: &[Card]) -> Option<String> {
     } else {
         "FAIL"
     };
-    // Repeats rescore the same graded questions, so they are not
-    // independent Bernoulli trials: the interval keeps the graded
-    // question count and feeds it the mean proportion instead of pooling
-    // repeats into pseudo-trials, which would overstate confidence.
+    // Repeats are not independent trials: the interval feeds the mean proportion to the graded question count.
     let interval = wilson_interval(mean, total);
     let runs = if repeats == 1 {
         "single run".to_string()

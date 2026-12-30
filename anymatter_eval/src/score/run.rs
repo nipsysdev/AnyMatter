@@ -353,8 +353,7 @@ fn baseline_note(truth: &model::Truth) -> String {
 /// The failed strict projections' diagnostic views for one repeat, in
 /// truth-query order: the gold display beside the rows the answer form
 /// carried. Projections the failure classes already label stay out —
-/// their class line is their diagnostic, and the card never prints
-/// one question twice.
+/// their class line is their diagnostic.
 fn projection_diagnostics(
     truth: &model::Truth,
     predictions: &model::Predictions,
@@ -778,7 +777,7 @@ mod tests {
     /// the vocabulary allows — gold spam flags can never round-trip.
     fn record_for(truth: &model::Truth) -> RunRecord {
         let predictions = oracle::truth_as_predictions(truth);
-        let internal_of_rfc: std::collections::HashMap<&str, i64> = predictions
+        let internal_of_rfc: HashMap<&str, i64> = predictions
             .messages
             .iter()
             .enumerate()
