@@ -324,7 +324,7 @@ mod tests {
     use super::strip_reply_prefix;
 
     #[test]
-    fn em_dash_at_byte_three_does_not_panic() {
+    fn multibyte_char_at_prefix_boundary_leaves_subject_unchanged() {
         assert_eq!(strip_reply_prefix("Re—studio"), "Re—studio");
     }
 
