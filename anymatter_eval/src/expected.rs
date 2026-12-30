@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(
             by_mailbox.get("sent").copied(),
             Some(15),
-            "owner-sent mail (eleven originals plus the DSN-wrapped externals)"
+            "owner-sent mail (twelve originals plus the DSN-wrapped externals)"
         );
         let classes: BTreeSet<&str> = manifest
             .emails

@@ -1098,7 +1098,7 @@ mod tests {
     /// THE FIXTURE, pinned: with cross-import conversation joining,
     /// marc — the designated LIVECHECK_CONTACT — keeps a two-member
     /// newest conversation and the corpus battery exercises the
-    /// multi-row rendering path. His newest exchange is now the 2026
+    /// multi-row rendering path. His newest exchange is the 2026
     /// Halcyon pair E191+E192 (both corpus-side, the follow-up
     /// carrying In-Reply-To); the joined E022+E023 exchange stays
     /// older. chantal's newest conversation is her 2026 calendar
@@ -1165,6 +1165,7 @@ mod tests {
             "amelie.lavoie@northlightstudio.example",
         ]);
         for (address, (_, member_count)) in [
+            "olivier.girard@atelierpresse.example",
             "devi.rao@northlightstudio.example",
             "amelie.lavoie@northlightstudio.example",
         ]

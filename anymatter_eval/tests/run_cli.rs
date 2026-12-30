@@ -265,7 +265,7 @@ fn happy_path_single_repeat() {
         (skipped_no_model && embedded == 0) || embedded > 0,
         "embeddings must either embed messages or skip with no model"
     );
-    // The manifest maps 184 of 200 emails (OOO trio + calendar stay
+    // The manifest maps 184 of 200 emails (OOO auto-replies + calendar stay
     // unseeded) and every mid resolves against the imported rows.
     assert_eq!(repeat["seed"]["resolved"], json!(184));
     assert_eq!(repeat["seed"]["unknown"], json!(0));
