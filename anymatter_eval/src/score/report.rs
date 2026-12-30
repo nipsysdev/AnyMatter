@@ -1,21 +1,35 @@
-//! Plain-text report card: fixed-width rows for one repeat's scored
-//! card, cross-run statistics appended per row when several repeats
-//! were scored, an optional paired version-comparison section, and the
-//! standing footer caveats. Pure formatting over already-scored cards;
-//! no I/O.
-
+use crate::score::classes::ClassifiedFailure;
 use crate::score::dims::{
     AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine, ResolutionLine,
     ThreadingLine, TrustLine,
 };
+use crate::score::report_ask::{ask_bar_line, ask_body};
 
-const EM_DASH: &str = "—";
+pub use super::report_ask::ProjectionDiagnostic;
+
+pub(crate) const EM_DASH: &str = "—";
 const EN_DASH: &str = "–";
 const MINUS_SIGN: &str = "−";
 
 /// Label column width: every row label is padded to this width so the
 /// row bodies align (longest label is "Email Classification:").
-const LABEL_WIDTH: usize = 22;
+pub(crate) const LABEL_WIDTH: usize = 22;
+
+/// The three always-together views over the first scored repeat's ask
+/// failures, built once where `ReportInput` is built and carried as one
+/// value so no render path can transpose them.
+#[derive(Debug, Clone, Default)]
+pub struct FailureViews {
+    /// The first scored repeat's failure-class labels; the card's
+    /// per-question diagnostics render beside them.
+    pub failure_classes: Vec<ClassifiedFailure>,
+    /// The first scored repeat's failed strict projections — one
+    /// diagnostic line each, so none stays silent on the card.
+    pub projection_diagnostics: Vec<ProjectionDiagnostic>,
+    /// Query ids of `failure_classes` entries in the recorded tier
+    /// (ungraded): the class summary splits strict from recorded.
+    pub recorded_failure_ids: Vec<String>,
+}
 
 /// One version-comparison line, already computed from paired
 /// bootstrap re-draws by the caller. A plain view so this module does
@@ -42,6 +56,8 @@ pub struct ReportMeta {
 pub struct ReportInput {
     pub meta: ReportMeta,
     pub cards: Vec<Card>,
+    /// The ask-failure views over the first scored repeat.
+    pub failure_views: FailureViews,
     pub oracle_pass: bool,
     pub baseline_note: String,
     pub comparison: Option<(usize, Vec<ComparisonView>)>,
@@ -66,7 +82,7 @@ pub fn render(input: &ReportInput) -> String {
         ));
     }
     out.push('\n');
-    out.push_str(&dimension_rows(&input.cards));
+    out.push_str(&dimension_rows(&input.cards, &input.failure_views));
     if let Some((draws, lines)) = &input.comparison {
         out.push('\n');
         out.push_str(&format!(
@@ -169,7 +185,7 @@ pub fn dimensions() -> [DimensionSpec; 7] {
 /// One row per dimension, values from the first card; when several
 /// cards were scored each row carries the cross-run stats of its
 /// primary number.
-fn dimension_rows(cards: &[Card]) -> String {
+fn dimension_rows(cards: &[Card], views: &FailureViews) -> String {
     let Some(card) = cards.first() else {
         return String::new();
     };
@@ -181,7 +197,7 @@ fn dimension_rows(cards: &[Card]) -> String {
         matters_body(&card.matters),
         extraction_body(&card.extraction),
         resolution_body(&card.resolution),
-        ask_body(&card.ask),
+        ask_body(&card.ask, cards.len(), views),
         trust_body(&card.trust),
     ];
     let suffixes = [
@@ -195,6 +211,13 @@ fn dimension_rows(cards: &[Card]) -> String {
     ];
     for ((spec, body), suffix) in dims.iter().zip(bodies).zip(suffixes) {
         push_row(&mut out, &format!("{}:", spec.label), &body, &suffix);
+        // The ask section's verdict row follows the complete ask row
+        // (headline, diagnostics, class block).
+        if spec.key == "ask" {
+            if let Some(bar) = ask_bar_line(cards) {
+                push_row(&mut out, "Ask bar:", &bar, "");
+            }
+        }
     }
     push_row(
         &mut out,
@@ -346,67 +369,6 @@ fn resolution_body(line: &ResolutionLine) -> String {
     )
 }
 
-fn ask_body(line: &AskLine) -> String {
-    let mut body = format!(
-        "{}/{} deterministic answers correct · recorded {} (ungraded) · no-path {} · no-match literals {}",
-        line.strict_correct, line.strict_total, line.recorded, line.no_path, line.no_match_literal
-    );
-    // Failing list questions surface their set difference as
-    // diagnostics — never credit: the verdict is already 0.
-    for detail in &line.list_diagnostics {
-        body.push_str(&format!(
-            "\n{:width$}  {id} list mismatch: got {got}/{expected} · missed: {missed} · invented: {invented}",
-            "",
-            id = detail.query_id,
-            got = detail.got,
-            expected = detail.expected,
-            missed = display_cap(&detail.missed),
-            invented = display_cap(&detail.invented),
-            width = LABEL_WIDTH
-        ));
-    }
-    // Failing value questions get the same treatment: gold kind and
-    // payload beside what the form actually carried.
-    for detail in &line.value_diagnostics {
-        let observed = detail.observed.as_deref().unwrap_or("no typed value");
-        body.push_str(&format!(
-            "\n{:width$}  {id} value mismatch: expected {expected} · got {observed}",
-            "",
-            id = detail.query_id,
-            expected = detail.expected,
-            observed = observed,
-            width = LABEL_WIDTH
-        ));
-    }
-    for item in &line.recorded_items {
-        let actual = item.actual.as_deref().unwrap_or(EM_DASH);
-        body.push_str(&format!(
-            "\n{:width$}  {} expected {} · actual {}",
-            "",
-            item.query_id,
-            item.expected,
-            actual,
-            width = LABEL_WIDTH
-        ));
-    }
-    body
-}
-
-/// Diagnostic name lists cap at five entries with the remainder
-/// counted — the card stays one line per question.
-fn display_cap(names: &[String]) -> String {
-    if names.is_empty() {
-        return "—".to_string();
-    }
-    let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
-    let remainder = names.len() - shown.len();
-    if remainder > 0 {
-        format!("{}… (+{} more)", shown.join(", "), remainder)
-    } else {
-        shown.join(", ")
-    }
-}
-
 /// The typed-fact agreement row: aggregate recall/exact/evidence over
 /// every graded gold row, the extraneous diagnostic count, and one
 /// continuation line per kind with its failure buckets. Dashed when
@@ -514,6 +476,7 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::score::classes;
     use crate::score::dims::{
         facts_perfect, FactKindLine, ListDiagnostic, RecordedAsk, SurfaceRecall, ValueDiagnostic,
     };
@@ -537,6 +500,7 @@ mod tests {
         ReportInput {
             meta: meta(),
             cards,
+            failure_views: FailureViews::default(),
             oracle_pass: true,
             baseline_note: String::new(),
             comparison: None,
@@ -920,6 +884,25 @@ mod tests {
         )));
     }
 
+    /// A model-controlled invented name cannot inject terminal escapes:
+    /// the list-mismatch line routes every name through the same
+    /// control-char strip as the projection lines.
+    #[test]
+    fn list_mismatch_neutralizes_control_chars_in_invented_names() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        card.ask.list_diagnostics = vec![ListDiagnostic {
+            query_id: "Q31".to_string(),
+            got: 10,
+            expected: 10,
+            missed: Vec::new(),
+            invented: vec!["\u{1b}[31mred\u{1b}[0m".to_string()],
+        }];
+        let out = render(&input(vec![card]));
+        assert!(out.contains("invented: [31mred[0m"));
+        assert!(!out.contains('\u{1b}'));
+    }
+
     /// A failing graded value question surfaces gold vs observed as a
     /// diagnostic-only detail line under the ask row, mirroring the
     /// list mismatch lines.
@@ -975,6 +958,268 @@ mod tests {
         assert!(out.contains(&format!(
             "{continuation}  Q25 expected 42 items: P02, P03, P04, P09, P13… · actual {EM_DASH}"
         )));
+    }
+
+    /// The failure classes surface three ways: the class label rides
+    /// the value/list mismatch lines, classed questions without their
+    /// own diagnostic line get one, and the three-line summary block
+    /// closes the ask section.
+    #[test]
+    fn failure_classes_render_on_lines_and_as_a_summary_block() {
+        let mut card = perfect_card();
+        card.ask.strict_correct = 1;
+        card.ask.value_diagnostics = vec![ValueDiagnostic {
+            query_id: "Q41".to_string(),
+            expected: "text 490".to_string(),
+            observed: None,
+        }];
+        let failures = vec![
+            classes::ClassifiedFailure {
+                query_id: "Q41".to_string(),
+                class: classes::DATA_PRESENT_ANSWER_MISSED,
+                detail: None,
+            },
+            classes::ClassifiedFailure {
+                query_id: "Q12".to_string(),
+                class: classes::PEOPLE_MEMORY_MISS,
+                detail: None,
+            },
+            classes::ClassifiedFailure {
+                query_id: "Q30".to_string(),
+                class: classes::COUNTING_DISAGREEMENT,
+                detail: Some("expected 19 · got 13".to_string()),
+            },
+        ];
+        let mut report_input = input(vec![card]);
+        report_input.failure_views.failure_classes = failures;
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q41 value mismatch: expected text 490 · got no typed value · \
+             {DATA_PRESENT}",
+            DATA_PRESENT = classes::DATA_PRESENT_ANSWER_MISSED
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}  Q12 {}",
+            classes::PEOPLE_MEMORY_MISS
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}  Q30 {} · expected 19 · got 13",
+            classes::COUNTING_DISAGREEMENT
+        )));
+        assert!(out.contains(&format!(
+            "{continuation}Failure classes:\n{continuation}{}: 1\n{continuation}{}: 1\n\
+             {continuation}{}: 1",
+            classes::PEOPLE_MEMORY_MISS,
+            classes::COUNTING_DISAGREEMENT,
+            classes::DATA_PRESENT_ANSWER_MISSED
+        )));
+        assert!(
+            !out.contains("Failure classes (repeat 1):"),
+            "a single-repeat card keeps the bare header"
+        );
+        assert!(
+            out.find("Ask Answers:").unwrap() < out.find("Failure classes:").unwrap(),
+            "the class block closes the ask section"
+        );
+    }
+
+    /// The class summary counts the first scored repeat, so a
+    /// multi-repeat card names that scope in its header; the counts
+    /// themselves are unchanged.
+    #[test]
+    fn class_summary_names_the_repeat_scope_on_multi_repeat_cards() {
+        let mut card = perfect_card();
+        card.ask.strict_correct = 1;
+        let mut report_input = input(vec![card, perfect_card()]);
+        report_input.failure_views.failure_classes = vec![classes::ClassifiedFailure {
+            query_id: "Q12".to_string(),
+            class: classes::PEOPLE_MEMORY_MISS,
+            detail: None,
+        }];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}Failure classes (repeat 1):\n{continuation}{}: 1",
+            classes::PEOPLE_MEMORY_MISS
+        )));
+        assert!(!out.contains("Failure classes:\n"));
+    }
+
+    /// A failed strict projection answered with wrong or extra rows
+    /// (the Q15 shape: expected the sole name, actual rows carrying it
+    /// plus strangers) prints its own diagnostic line — no failed
+    /// deterministic question stays silent — capped like the recorded
+    /// section's actual side.
+    #[test]
+    fn projection_mismatch_line_shows_expected_vs_actual_rows() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        let mut report_input = input(vec![card]);
+        report_input.failure_views.projection_diagnostics = vec![
+            ProjectionDiagnostic {
+                query_id: "Q15".to_string(),
+                expected: "Marc Tremblay".to_string(),
+                actual: "Sarah Chen, Marc Tremblay, S. C., M. T.".to_string(),
+            },
+            ProjectionDiagnostic {
+                query_id: "Q29".to_string(),
+                expected: "Amélie Lavoie".to_string(),
+                actual: (0..30).map(|index| format!("sender {index}")).collect(),
+            },
+        ];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}  Q15 projection mismatch: expected Marc Tremblay · \
+             got Sarah Chen, Marc Tremblay, S. C., M. T."
+        )));
+        let capped = out
+            .lines()
+            .find(|line| line.contains("Q29 projection mismatch"))
+            .expect("the projection line renders");
+        assert!(
+            capped.ends_with('…'),
+            "the capped line ends in an ellipsis: {capped}"
+        );
+        assert!(
+            !capped.contains("sender 29"),
+            "past-cap rows stay out: {capped}"
+        );
+    }
+
+    /// A sender_display carrying terminal escapes (CWE-150) renders
+    /// neutralized on the projection line: control characters are
+    /// stripped, the visible text keeps its spacing, and no ESC byte
+    /// reaches the card.
+    #[test]
+    fn projection_line_neutralizes_control_characters() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        let mut report_input = input(vec![card]);
+        report_input.failure_views.projection_diagnostics = vec![ProjectionDiagnostic {
+            query_id: "Q15".to_string(),
+            expected: "Marc Tremblay".to_string(),
+            actual: "Marc\x1b[31m Tremblay\x1b[0m".to_string(),
+        }];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(
+            out.chars().all(|ch| !ch.is_control() || ch.is_whitespace()),
+            "no control character survives onto the card: {out:?}"
+        );
+        assert!(out.contains(&format!(
+            "{continuation}  Q15 projection mismatch: expected Marc Tremblay · got Marc[31m Tremblay[0m"
+        )));
+    }
+
+    #[test]
+    fn class_summary_splits_strict_from_recorded_counts() {
+        let mut card = perfect_card();
+        card.ask.strict_correct = 1;
+        let failure = |query_id: &str| classes::ClassifiedFailure {
+            query_id: query_id.to_string(),
+            class: classes::DATA_PRESENT_ANSWER_MISSED,
+            detail: None,
+        };
+        let mut report_input = input(vec![card]);
+        report_input.failure_views.failure_classes = vec![
+            failure("Q20"),
+            failure("Q21"),
+            failure("Q12"),
+            classes::ClassifiedFailure {
+                query_id: "Q06".to_string(),
+                class: classes::PEOPLE_MEMORY_MISS,
+                detail: None,
+            },
+        ];
+        report_input.failure_views.recorded_failure_ids = vec!["Q12".to_string()];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(out.contains(&format!(
+            "{continuation}{}: 2 strict + 1 recorded",
+            classes::DATA_PRESENT_ANSWER_MISSED
+        )));
+        assert!(out.contains(&format!("{continuation}{}: 1", classes::PEOPLE_MEMORY_MISS)));
+        assert!(
+            !out.contains(&format!("{} strict", classes::PEOPLE_MEMORY_MISS)),
+            "an all-strict class keeps the bare count"
+        );
+    }
+
+    #[test]
+    fn no_failure_classes_no_summary_block() {
+        let out = render(&input(vec![perfect_card()]));
+        assert!(!out.contains("Failure classes:"));
+        assert!(!out.contains(classes::PEOPLE_MEMORY_MISS.as_str()));
+    }
+
+    /// A card over a 29-question ask gold with the given strict-correct
+    /// count, for the bar-line variants.
+    fn card_with_ask(correct: usize, total: usize) -> Card {
+        let mut card = perfect_card();
+        card.ask.strict_total = total;
+        card.ask.strict_correct = correct;
+        card
+    }
+
+    /// The verdict line at the bar on a single run: PASS with the Wilson
+    /// interval beside it in the [low%, high%] shape.
+    #[test]
+    fn ask_bar_line_passes_at_the_bar_on_a_single_run() {
+        let out = render(&input(vec![card_with_ask(15, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "15/29 strict correct - PASS · single run · Wilson 95% CI [34.43%, 68.61%]"
+        )));
+    }
+
+    /// Below the bar the verdict flips to FAIL; nothing else on the card
+    /// moves.
+    #[test]
+    fn ask_bar_line_fails_below_the_bar_on_a_single_run() {
+        let out = render(&input(vec![card_with_ask(5, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "5/29 strict correct - FAIL · single run · Wilson 95% CI [7.60%, 34.55%]"
+        )));
+    }
+
+    /// Multi-repeat runs score the mean against the bar and name the
+    /// repeat count; the fractional mean renders with the card's number
+    /// style and the interval feeds on the mean proportion.
+    #[test]
+    fn ask_bar_line_uses_the_mean_over_repeats() {
+        let out = render(&input(vec![card_with_ask(15, 29), card_with_ask(14, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "14.50/29 strict correct - FAIL · over 2 repeats · Wilson 95% CI [32.90%, 67.10%]"
+        )));
+
+        // A mean that clears the bar exactly passes.
+        let out = render(&input(vec![card_with_ask(16, 29), card_with_ask(14, 29)]));
+        assert!(out.contains(&row_str(
+            "Ask bar:",
+            "15/29 strict correct - PASS · over 2 repeats · Wilson 95% CI [34.43%, 68.61%]"
+        )));
+    }
+
+    /// The verdict row follows the complete ask row (headline,
+    /// diagnostics, class block) and precedes the typed-facts row.
+    #[test]
+    fn ask_bar_row_follows_the_ask_row_and_precedes_typed_facts() {
+        let mut card = card_with_ask(15, 29);
+        card.ask.value_diagnostics = vec![ValueDiagnostic {
+            query_id: "Q41".to_string(),
+            expected: "text 490".to_string(),
+            observed: None,
+        }];
+        let out = render(&input(vec![card]));
+        let headline = out.find("Ask Answers:").unwrap();
+        let diagnostic = out.find("Q41 value mismatch").unwrap();
+        let bar = out.find("Ask bar:").unwrap();
+        let facts = out.find("Typed facts:").unwrap();
+        assert!(headline < diagnostic && diagnostic < bar && bar < facts);
     }
 
     #[test]
