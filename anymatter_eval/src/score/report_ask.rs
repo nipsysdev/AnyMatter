@@ -1,8 +1,3 @@
-//! The ask section of the report card: the ask row body (headline,
-//! list/value diagnostics, projection diagnostics, uncovered-class
-//! lines, recorded items, class summary) and the ask-bar verdict line.
-//! Pure formatting over already-scored cards; no I/O.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::score::classes::{self, ClassifiedFailure};

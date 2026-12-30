@@ -1,8 +1,3 @@
-//! The scoring pipeline entry point: loads a run record plus the manifest's truth, fingerprint-checks them
-//! against each other, runs the oracle self-test, scores every ok repeat, optionally compares a second run
-//! version with paired re-draws, and renders + writes the plain-text report card. Deterministic: no clock, and
-//! the only randomness is the fixed comparison seed.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

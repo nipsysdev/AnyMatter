@@ -1,12 +1,3 @@
-//! Report-card dimension scorers. Classification joins truth emails to
-//! predictions by message id, threading compares cluster labels over
-//! multi-email truth threads, matters compare membership sets from both
-//! the email's and the matter's seat, extraction and resolution grade
-//! entity mentions and alias groupings, ask buckets answers by
-//! gradeability, and trust distills the failure signals those lines
-//! surface. Pure functions over the scoring IR; nothing here touches
-//! I/O.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::metrics::{

@@ -1,10 +1,3 @@
-//! The truth-side oracle: predictions derived from the manifest's own
-//! answer key. Feeding them to [`super::dims::score`] must drive every
-//! graded card line to its perfect value — except extraction, whose
-//! ceiling under shared name forms is the fan-out bound (see
-//! [`fanout_spurious_bound`]). The inline tests pin that contract and
-//! a few degraded neighbors around it.
-
 use std::collections::{HashMap, HashSet};
 
 use super::dims::ws_normalize;

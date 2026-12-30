@@ -1,8 +1,3 @@
-//! Paired bootstrap comparison of two prediction versions: truth emails are
-//! resampled with replacement, both versions score the same resample, and
-//! each card line reports B's win rate plus a delta interval. Deterministic
-//! in the seed; pure over the scoring IR.
-
 use std::collections::HashMap;
 
 use super::dims::{self, Card};

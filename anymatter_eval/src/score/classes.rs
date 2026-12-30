@@ -1,5 +1,3 @@
-//! Pure — no LLM, no I/O.
-
 use crate::score::dims::AskVerdict;
 use crate::score::model;
 use std::collections::HashMap;

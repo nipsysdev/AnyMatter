@@ -1,9 +1,3 @@
-//! Plain-text report card: fixed-width rows for one repeat's scored
-//! card, cross-run statistics appended per row when several repeats
-//! were scored, an optional paired version-comparison section, and the
-//! standing footer caveats. Pure formatting over already-scored cards;
-//! no I/O.
-
 use crate::score::classes::ClassifiedFailure;
 use crate::score::dims::{
     AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine, ResolutionLine,
