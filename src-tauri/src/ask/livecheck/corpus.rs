@@ -1142,6 +1142,7 @@ mod tests {
         let joined = newest_member_counts(&[
             "marc.tremblay@halcyoncafe.example",
             "chantal.dubois@fondationriviere.example",
+            "amelie.lavoie@northlightstudio.example",
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 4),
@@ -1153,6 +1154,7 @@ mod tests {
             // cross-import joins key on stored own message-ids, which
             // a reply imported before its parent never matches.
             ("chantal.dubois@fondationriviere.example", 2),
+            ("amelie.lavoie@northlightstudio.example", 2),
         ]
         .iter()
         .zip(joined)
@@ -1170,7 +1172,6 @@ mod tests {
         for (address, (_, member_count)) in [
             "olivier.girard@atelierpresse.example",
             "devi.rao@northlightstudio.example",
-            "amelie.lavoie@northlightstudio.example",
         ]
         .iter()
         .zip(singletons)
@@ -1208,7 +1209,7 @@ mod tests {
                 ),
                 (
                     1_787_062_800,
-                    Some("Re: Ouverture de la terrasse".to_string())
+                    Some("Re: Échéance terrasse Halcyon".to_string())
                 ),
             ]
         );

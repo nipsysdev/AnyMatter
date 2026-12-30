@@ -471,7 +471,7 @@ mod tests {
                 "E187", "E188", "E189", "E190", "E191", "E192", "E193", "E194", "E195", "E196",
                 "E197", "E198", "E199", "E200", "E201", "E202", "E203", "E204", "E205", "E206",
             ],
-            "the final 14 days of the corpus"
+            "the corpus window after the pinned cutoff"
         );
 
         let mut humans: Vec<&str> = window
