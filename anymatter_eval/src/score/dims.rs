@@ -1086,21 +1086,33 @@ fn list_item_display(item: &serde_json::Value) -> String {
 
 const LIST_DISPLAY_CAP: usize = 5;
 const EM_DASH: &str = "—";
-const ANSWER_DISPLAY_CAP: usize = 120;
+
+/// One card line's worth of free text: control characters other than
+/// whitespace are stripped, whitespace runs collapse to single spaces,
+/// and the line caps at [`DISPLAY_LINE_CAP`] characters with an
+/// ellipsis — the card stays one line per question and model- or
+/// corpus-controlled text cannot inject terminal escapes (CWE-150).
+pub const DISPLAY_LINE_CAP: usize = 120;
+
+pub fn display_line(text: &str) -> String {
+    let stripped: String = text
+        .chars()
+        .filter(|ch| !ch.is_control() || ch.is_whitespace())
+        .collect();
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let capped: String = collapsed.chars().take(DISPLAY_LINE_CAP).collect();
+    if collapsed.chars().count() > DISPLAY_LINE_CAP {
+        format!("{capped}…")
+    } else {
+        capped
+    }
+}
 
 /// The recorded section's actual side: the rendered answer on one line,
 /// whitespace-collapsed and capped.
 fn answer_display(answer: &str) -> Option<String> {
-    let collapsed = answer.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut text = String::new();
-    for (index, ch) in collapsed.chars().enumerate() {
-        if index == ANSWER_DISPLAY_CAP {
-            text.push('…');
-            break;
-        }
-        text.push(ch);
-    }
-    (!text.is_empty()).then_some(text)
+    let rendered = display_line(answer);
+    (!rendered.is_empty()).then_some(rendered)
 }
 
 /// One query's ask outcome, the unit [`AskLine`] aggregates. `strict`

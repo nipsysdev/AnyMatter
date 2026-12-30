@@ -6,8 +6,8 @@
 
 use crate::score::classes::{self, ClassifiedFailure};
 use crate::score::dims::{
-    AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine, ResolutionLine,
-    ThreadingLine, TrustLine,
+    display_line, AskLine, Card, ClassificationLine, ExtractionLine, FactsLine, MattersLine,
+    ResolutionLine, ThreadingLine, TrustLine,
 };
 use crate::score::stats::wilson_interval;
 
@@ -521,10 +521,20 @@ fn ask_body(
                 .count()
             {
                 0 => format!("{total}"),
-                recorded_count => format!(
-                    "{} strict + {recorded_count} recorded",
-                    total - recorded_count
-                ),
+                recorded_count => {
+                    // The recorded set partitions the class list, so the
+                    // strict remainder can never go negative; saturate and
+                    // assert in case a caller builds the two lists
+                    // independently.
+                    debug_assert!(
+                        recorded_count <= total,
+                        "recorded-tier count {recorded_count} exceeds class total {total} for {name}"
+                    );
+                    format!(
+                        "{} strict + {recorded_count} recorded",
+                        total.saturating_sub(recorded_count)
+                    )
+                }
             };
             body.push_str(&format!(
                 "\n{:width$}{name}: {summary}",
@@ -582,21 +592,6 @@ fn whole_or_two(value: f64) -> String {
         format!("{value:.2}")
     }
 }
-
-/// One line's worth of free text: whitespace-collapsed and capped like
-/// the recorded section's actual side — the card stays one line per
-/// question.
-fn display_line(text: &str) -> String {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let capped: String = collapsed.chars().take(DISPLAY_LINE_CAP).collect();
-    if collapsed.chars().count() > DISPLAY_LINE_CAP {
-        format!("{capped}…")
-    } else {
-        capped
-    }
-}
-
-const DISPLAY_LINE_CAP: usize = 120;
 
 /// Diagnostic name lists cap at five entries with the remainder
 /// counted — the card stays one line per question.
@@ -1286,6 +1281,31 @@ mod tests {
             !capped.contains("sender 29"),
             "past-cap rows stay out: {capped}"
         );
+    }
+
+    /// A sender_display carrying terminal escapes (CWE-150) renders
+    /// neutralized on the projection line: control characters are
+    /// stripped, the visible text keeps its spacing, and no ESC byte
+    /// reaches the card.
+    #[test]
+    fn projection_line_neutralizes_control_characters() {
+        let mut card = perfect_card();
+        card.ask.strict_correct -= 1;
+        let mut report_input = input(vec![card]);
+        report_input.projection_diagnostics = vec![ProjectionDiagnostic {
+            query_id: "Q15".to_string(),
+            expected: "Marc Tremblay".to_string(),
+            actual: "Marc\x1b[31m Tremblay\x1b[0m".to_string(),
+        }];
+        let out = render(&report_input);
+        let continuation = format!("{:<width$}", "", width = LABEL_WIDTH);
+        assert!(
+            out.chars().all(|ch| !ch.is_control() || ch.is_whitespace()),
+            "no control character survives onto the card: {out:?}"
+        );
+        assert!(out.contains(&format!(
+            "{continuation}  Q15 projection mismatch: expected Marc Tremblay · got Marc[31m Tremblay[0m"
+        )));
     }
 
     /// The class summary separates strict-graded from recorded-tier

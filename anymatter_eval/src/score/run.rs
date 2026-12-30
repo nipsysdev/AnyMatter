@@ -387,14 +387,16 @@ fn projection_diagnostics(
 }
 
 /// The gold side of a projection diagnostic: the expected name
-/// and/or organization display, verbatim from the answer key.
+/// and/or organization display, routed through the shared card
+/// display rule so corpus-controlled gold text stays one neutralized
+/// line.
 fn expected_projection_display(query: &model::TruthQuery) -> String {
-    let mut displays: Vec<&str> = Vec::new();
+    let mut displays: Vec<String> = Vec::new();
     if let Some(name) = &query.expected_name {
-        displays.push(name);
+        displays.push(dims::display_line(name));
     }
     if let Some(org) = &query.expected_org {
-        displays.push(org);
+        displays.push(dims::display_line(org));
     }
     displays.join(", ")
 }
