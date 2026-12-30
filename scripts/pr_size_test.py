@@ -23,7 +23,7 @@ def workflow_exclude():
 
 
 def script_label(name):
-    matches = re.findall(r'^%s = "(.*)"$' % name, SCRIPT.read_text(), re.MULTILINE)
+    matches = re.findall(r'^%s = "(.*)"$' % re.escape(name), SCRIPT.read_text(), re.MULTILINE)
     if len(matches) != 1:
         raise AssertionError(
             "expected exactly one %s in %s, found %d" % (name, SCRIPT, len(matches)))
@@ -32,6 +32,10 @@ def script_label(name):
 
 def fixture(name):
     return json.loads((FIXTURE_DIR / name).read_text())
+
+
+def over_line_entry():
+    return [{"filename": "src/a.ts", "additions": 1500}]
 
 
 def over_file_red_line_entries():
@@ -116,22 +120,22 @@ class OverrideTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("1001 added lines across 2 files", result.stderr)
 
-    def test_emergency_label_rescues_lines_and_files(self):
-        emergency = script_label("OVERRIDE_LABEL")
-        result, _ = run_gate(over_file_red_line_entries(), labels='["%s"]' % emergency)
+    def test_override_label_rescues_lines_and_files(self):
+        override = script_label("OVERRIDE_LABEL")
+        result, _ = run_gate(over_file_red_line_entries(), labels='["%s"]' % override)
         self.assertEqual(result.returncode, 0)
         self.assertIn("added=1500 files=21 bucket=size/1000", result.stdout)
         self.assertIn("over_limit=1", result.stdout)
-        self.assertIn("override=%s" % emergency, result.stdout)
+        self.assertIn("override=%s" % override, result.stdout)
 
-    def test_emergency_label_takes_precedence_over_pure_move(self):
-        emergency = script_label("OVERRIDE_LABEL")
+    def test_override_label_takes_precedence_over_pure_move(self):
+        override = script_label("OVERRIDE_LABEL")
         pure_move = script_label("PURE_MOVE_LABEL")
         result, _ = run_gate(over_file_red_line_entries(),
-                             labels='["%s", "%s"]' % (emergency, pure_move))
+                             labels='["%s", "%s"]' % (override, pure_move))
         self.assertEqual(result.returncode, 0)
         self.assertIn("over_limit=1", result.stdout)
-        self.assertIn("override=%s" % emergency, result.stdout)
+        self.assertIn("override=%s" % override, result.stdout)
 
 
 class PureMoveTests(unittest.TestCase):
@@ -152,7 +156,7 @@ class PureMoveTests(unittest.TestCase):
         self.assertIn("override=none", result.stdout)
 
     def test_unknown_label_fails_over_the_line(self):
-        entries = [{"filename": "src/a.ts", "additions": 1500}]
+        entries = over_line_entry()
         result, _ = run_gate(entries, labels='["size/unknown"]')
         self.assertEqual(result.returncode, 1)
         self.assertIn("over_limit=1", result.stdout)
@@ -166,7 +170,7 @@ class PureMoveTests(unittest.TestCase):
         self.assertIn("override=none", result.stdout)
 
     def test_no_label_failure_reports_no_exemption(self):
-        entries = [{"filename": "src/a.ts", "additions": 1500}]
+        entries = over_line_entry()
         result, _ = run_gate(entries)
         self.assertEqual(result.returncode, 1)
         self.assertIn("override=none", result.stdout)
@@ -204,7 +208,7 @@ class InvalidInputTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
 
     def test_non_array_pr_labels_exit_2(self):
-        for bad in ('"size/pure-move"', "[1, 2]"):
+        for bad in ('"size/pure-move"', "[1, 2]", "null", "[[1]]"):
             with self.subTest(labels=bad):
                 result, _ = run_gate([{"filename": "src/a.ts", "additions": 1}], labels=bad)
                 self.assertEqual(result.returncode, 2)
