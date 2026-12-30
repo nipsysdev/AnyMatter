@@ -493,7 +493,7 @@ fn spawn_fake_swiftlm_router_always(router_reply: &'static str) -> u16 {
 }
 
 #[tokio::test]
-async fn lists_exactly_the_seven_tools_and_reports_health() {
+async fn lists_exactly_the_eight_tools_and_reports_health() {
     let dir = scratch_dir("tools");
     let client = spawn_cli(&dir.join("m.db"), &[]).await;
 
@@ -509,6 +509,7 @@ async fn lists_exactly_the_seven_tools_and_reports_health() {
             "ingest_corpus",
             "pipeline_status",
             "run_pipeline",
+            "search_mail_eval",
             "seed_sender_facts",
         ]
     );

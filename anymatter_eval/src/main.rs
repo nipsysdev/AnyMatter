@@ -37,6 +37,10 @@ fn main() -> ExitCode {
             args.remove(0);
             render_command(&args)
         }
+        Some("retrieval") => {
+            args.remove(0);
+            retrieval_command(&args)
+        }
         Some("run") => {
             args.remove(0);
             run_command(&args)
@@ -73,6 +77,7 @@ fn main() -> ExitCode {
             );
             eprintln!("       anymatter_eval {GENERATE_USAGE}");
             eprintln!("       anymatter_eval {RENDER_USAGE}");
+            eprintln!("       anymatter_eval {RETRIEVAL_USAGE}");
             eprintln!("       anymatter_eval {RUN_USAGE}");
             eprintln!("       anymatter_eval {SCORE_USAGE}");
             eprintln!(
@@ -957,6 +962,71 @@ fn score_command(args: &[String]) -> ExitCode {
 
 const RENDER_USAGE: &str =
     "render <world.yaml> [--bodies <dir>] [--out <dir>] [--severity <none|light|moderate|heavy>]";
+
+const RETRIEVAL_USAGE: &str = "retrieval <scenario-dir> [--cli <PATH>]";
+
+fn parse_retrieval_args(args: &[String]) -> Result<(Option<String>, Option<String>), String> {
+    let mut scenario_dir: Option<String> = None;
+    let mut cli_path: Option<String> = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--cli" => {
+                cli_path = Some(
+                    args.next()
+                        .cloned()
+                        .ok_or("--cli needs a path to anymatter-cli")?,
+                )
+            }
+            path if !path.starts_with("--") => {
+                if scenario_dir.is_some() {
+                    return Err("expected exactly one scenario directory".to_string());
+                }
+                scenario_dir = Some(path.to_string());
+            }
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    Ok((scenario_dir, cli_path))
+}
+
+#[tokio::main]
+async fn retrieval_command(args: &[String]) -> ExitCode {
+    let (scenario_dir, cli_path) = match parse_retrieval_args(args) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("error: {err}");
+            eprintln!("usage: anymatter_eval {RETRIEVAL_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(scenario_dir) = scenario_dir else {
+        eprintln!("usage: anymatter_eval {RETRIEVAL_USAGE}");
+        return ExitCode::from(2);
+    };
+    let cli = match cli_path.map(PathBuf::from) {
+        Some(path) => path,
+        None => anymatter_eval::setup_cli::debug_binary(&repo_root()),
+    };
+    if !cli.is_file() {
+        eprintln!(
+            "error: anymatter-cli is not built: {} — build it first (cd src-tauri && cargo build -p anymatter-cli) or pass --cli <path>",
+            cli.display()
+        );
+        return ExitCode::FAILURE;
+    }
+    match anymatter_eval::retrieval::run_lane(Path::new(&scenario_dir), &cli).await {
+        Ok((summary, record_path)) => {
+            anymatter_eval::retrieval::print_summary(&summary);
+            println!("run record: {}", record_path.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 struct RenderArgs {
     world_path: Option<String>,
