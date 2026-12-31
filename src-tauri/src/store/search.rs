@@ -29,8 +29,7 @@ pub struct SearchHit {
     pub sender_display: Option<String>,
 }
 
-/// Collapses an ordered hit pool to one row per message id, keeping the first occurrence,
-/// in first-seen order.
+/// Collapses an ordered hit pool to one row per message id, first occurrence wins.
 pub(crate) fn dedup_keep_first(hits: impl IntoIterator<Item = SearchHit>) -> Vec<SearchHit> {
     let mut seen = std::collections::HashSet::new();
     hits.into_iter()
@@ -38,8 +37,7 @@ pub(crate) fn dedup_keep_first(hits: impl IntoIterator<Item = SearchHit>) -> Vec
         .collect()
 }
 
-/// The hit columns, the join to messages, and the MATCH term, table-qualified so callers can
-/// append filters, ordering, and LIMIT around the join.
+/// The hit SELECT, table-qualified so callers append filters, ordering, and LIMIT around it.
 macro_rules! fts_match_sql {
     ($table:literal) => {
         concat!(
@@ -303,11 +301,37 @@ mod tests {
                     "Camille Four",
                     true,
                 );
+                insert_row(
+                    conn,
+                    3,
+                    303,
+                    "Une facture ancienne",
+                    "La facture ancienne est payee.",
+                    "Camille Four",
+                    true,
+                );
                 let ids = search_hits(conn, "factures");
                 assert_eq!(
-                    ids,
-                    vec!["301".to_string(), "302".to_string()],
-                    "the raw hit keeps its slot; the twin-only hit appends in twin rank order"
+                    ids.first(),
+                    Some(&"301".to_string()),
+                    "the raw hit keeps its slot"
+                );
+                let mut twin_hits = query_hits(
+                    conn,
+                    FTS_MATCH_SQL_NORMALIZED,
+                    "messages_fts_normalized.rank",
+                    &fts_safe_query(&stem_normalized("factures")),
+                )
+                .unwrap();
+                twin_hits.retain(|hit| hit.message_id != "301");
+                assert_eq!(twin_hits.len(), 2, "two twin-only hits");
+                assert_ne!(twin_hits[0].rank, twin_hits[1].rank, "distinct twin ranks");
+                let twin_ids: Vec<String> =
+                    twin_hits.iter().map(|hit| hit.message_id.clone()).collect();
+                assert_eq!(
+                    &ids[1..],
+                    &twin_ids[..],
+                    "the appended hits follow twin rank order"
                 );
                 let truncated = search(conn, "factures", 1).unwrap();
                 assert_eq!(truncated[0].message_id, "301", "limit truncates raw-first");

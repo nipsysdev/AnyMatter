@@ -360,9 +360,9 @@ fn hybrid_rows(
     scopes: &ContactScopes,
     query_vector: Option<&[f32]>,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    let keyword = fts_rows(conn, query, cutoff, decision)?;
+    let raw = fts_rows(conn, query, cutoff, decision)?;
     let twin = twin_rows(conn, decision, scopes, cutoff)?;
-    let keyword = dedup_keep_first(keyword.into_iter().chain(twin));
+    let keyword = merge_keyword_pool(raw, twin);
     let Some(query_vector) = query_vector else {
         return Ok(keyword);
     };
@@ -373,6 +373,13 @@ fn hybrid_rows(
             Ok(keyword)
         }
     }
+}
+
+/// Ranks from two bm25 tables do not compare: each arm sorts in its own order, raw first.
+fn merge_keyword_pool(mut raw: Vec<SearchHit>, mut twin: Vec<SearchHit>) -> Vec<SearchHit> {
+    raw.sort_by(|a, b| a.rank.total_cmp(&b.rank));
+    twin.sort_by(|a, b| a.rank.total_cmp(&b.rank));
+    dedup_keep_first(raw.into_iter().chain(twin))
 }
 
 /// The stemmed twin of fts_rows: French-inflected terms whose exact surface form is absent from
@@ -417,17 +424,9 @@ fn fused_rows(
     decision: &RouterDecision,
     scopes: &ContactScopes,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    // Keyword ids in bm25 order; ids serialize as strings for JS, and the parse is exact because
-    // the column holds integers.
-    let mut best_per_id: Vec<&SearchHit> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for hit in keyword {
-        if seen.insert(hit.message_id.clone()) {
-            best_per_id.push(hit);
-        }
-    }
-    best_per_id.sort_by(|a, b| a.rank.total_cmp(&b.rank));
-    let fts_ids = best_per_id
+    // Keyword ids arrive in merged arm order — raw ranks first, twin-only hits behind; ids
+    // serialize as strings for JS, and the parse is exact because the column holds integers.
+    let fts_ids = keyword
         .iter()
         .map(|hit| hit.message_id.parse::<i64>().ok())
         .collect::<Option<Vec<i64>>>()
@@ -443,7 +442,7 @@ fn fused_rows(
 
     let catch = hybrid::fuse(&fts_ids, &knn_in_scope, hybrid::CATCH_SIZE);
     let mut rows = hydrate_catch(conn, &catch, cutoff, decision)?;
-    let keyword_row: std::collections::HashMap<&str, (&str, f64)> = best_per_id
+    let keyword_row: std::collections::HashMap<&str, (&str, f64)> = keyword
         .iter()
         .map(|hit| (hit.message_id.as_str(), (hit.snippet.as_str(), hit.rank)))
         .collect();
@@ -761,13 +760,14 @@ mod tests {
                 )
                 .unwrap();
 
-                let d = decision(&["factures"], None, None, false);
-                let raw_arm = fts_rows(conn, &quoted_terms(&d.terms), None, &d).unwrap();
+                let decision = decision(&["factures"], None, None, false);
+                let raw_arm = fts_rows(conn, &quoted_terms(&decision.terms), None, &decision).unwrap();
                 assert!(
                     raw_arm.is_empty(),
                     "the raw surface form is absent, so the hit is twin-only"
                 );
-                let outcome = search_decision(conn, &d, &scopes(&d), 1_000, 10, None).unwrap();
+                let outcome =
+                    search_decision(conn, &decision, &scopes(&decision), 1_000, 10, None).unwrap();
                 assert_eq!(
                     outcome
                         .hits
@@ -778,9 +778,68 @@ mod tests {
                     "the twin-only French hit reaches the keyword pool"
                 );
                 assert_eq!(outcome.total_matched, 1);
-                let summary = counts(conn, &d, &scopes(&d), 1_000).unwrap();
+                let summary = counts(conn, &decision, &scopes(&decision), 1_000).unwrap();
                 assert_eq!(summary.total, 1, "the count guard counts the twin hit");
                 assert_eq!(summary.unread, 1);
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn twin_only_hits_fill_in_behind_every_raw_hit_in_the_fusion_order() {
+        let (store, dir) = crate::store::testutil::crafted("ask-fused-order");
+        crate::store::testutil::ready_row(&store, 1, 501, "Voici les factures du trimestre.");
+        crate::store::testutil::ready_row(&store, 2, 502, "Les factures sont payees.");
+        crate::store::testutil::ready_row(&store, 3, 503, "Voici la facture finale.");
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE messages SET body_text_normalized = ?1 WHERE message_id = 503",
+                    rusqlite::params![stem_normalized("Voici la facture finale.")],
+                )
+                .unwrap();
+                let decision = decision(&["factures"], None, None, false);
+                let raw = fts_rows(conn, &quoted_terms(&decision.terms), None, &decision).unwrap();
+                assert_eq!(raw.len(), 2, "two raw hits");
+                let twin = twin_rows(conn, &decision, &scopes(&decision), None).unwrap();
+                assert_eq!(twin.len(), 1, "only the twin arm finds it");
+                assert_eq!(twin[0].message_id, "503");
+                let pool = merge_keyword_pool(raw, twin);
+                let last = pool.last().map(|hit| hit.message_id.as_str());
+                assert_eq!(
+                    last,
+                    Some("503"),
+                    "the twin-only hit fills in behind every raw hit"
+                );
+                let vector = vec![0.25f32; crate::store::schema::EMBEDDING_DIMS];
+                crate::store::vec::upsert_embeddings_for_message(
+                    conn,
+                    503,
+                    0,
+                    "test-model",
+                    1,
+                    1_000,
+                    std::slice::from_ref(&vector),
+                )
+                .unwrap();
+                let outcome = search_decision(
+                    conn,
+                    &decision,
+                    &scopes(&decision),
+                    1_000,
+                    10,
+                    Some(&vector),
+                )
+                .unwrap();
+                let fused: Vec<&str> = outcome
+                    .hits
+                    .iter()
+                    .map(|hit| hit.message_id.as_str())
+                    .collect();
+                for id in ["501", "502", "503"] {
+                    assert!(fused.contains(&id), "{id} missing from the fused result");
+                }
             })
             .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

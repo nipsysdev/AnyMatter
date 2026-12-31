@@ -656,10 +656,10 @@ fn sanitize_stem(name: &str) -> String {
 
 fn french_detected(body_text: Option<&str>, subject: &str, sender_name: &str) -> bool {
     let probe = match body_text {
-        Some(text) if !text.trim().is_empty() => text.to_string(),
-        _ => format!("{subject} {sender_name}"),
+        Some(text) if !text.trim().is_empty() => std::borrow::Cow::Borrowed(text),
+        _ => std::borrow::Cow::Owned(format!("{subject} {sender_name}")),
     };
-    whatlang::detect(&probe).is_some_and(|info| info.lang() == whatlang::Lang::Fra)
+    whatlang::detect(probe.as_ref()).is_some_and(|info| info.lang() == whatlang::Lang::Fra)
 }
 
 fn twin_text(raw_text: &str, french: bool) -> String {
@@ -2137,6 +2137,27 @@ mod tests {
                     ),
                     "an English body keeps twins equal to the normalize-only pipeline"
                 );
+
+                // Universal invariant: every imported row's twin is one of the two legal
+                // pipelines of its raw column — normalized, or normalized-then-stemmed.
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT subject, body_text, sender_name, subject_normalized,
+                                body_text_normalized, sender_name_normalized FROM messages",
+                    )
+                    .unwrap();
+                let mut rows = stmt.query([]).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    let cell =
+                        |c: usize| row.get::<_, Option<String>>(c).unwrap().unwrap_or_default();
+                    for (raw, twin) in [(cell(0), cell(3)), (cell(1), cell(4)), (cell(2), cell(5))]
+                    {
+                        assert!(
+                            twin == normalize_search_text(&raw) || twin == stem_normalized(&raw),
+                            "twin {twin:?} of {raw:?} is neither legal pipeline"
+                        );
+                    }
+                }
             })
             .unwrap();
 
@@ -2200,6 +2221,26 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn empty_body_detection_falls_back_to_subject_and_sender_name() {
+        // Empty bodies detect on the joined subject and sender name; the twins follow.
+        assert!(french_detected(
+            Some("   "),
+            "Facture du mois",
+            "Camille Four"
+        ));
+        assert!(french_detected(None, "Facture du mois", "Camille Four"));
+        assert!(!french_detected(None, "Quarterly check", "Ann One"));
+        assert_eq!(
+            twin_text("Facture du mois", true),
+            stem_normalized("Facture du mois")
+        );
+        assert_eq!(
+            twin_text("Quarterly check", false),
+            normalize_search_text("Quarterly check")
+        );
     }
 
     #[test]

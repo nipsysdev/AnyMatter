@@ -91,9 +91,9 @@ mod tests {
     #[test]
     fn stemmed_text_stays_a_normalize_search_text_fixed_point() {
         let corpus = [
-            "La facture s'élève à 1 250,50 € pour l'œuvre commandée.",
+            "La facture s’élève à 1 250,50 € pour l’œuvre commandée.",
             "The quarterly budget covers three invoices.",
-            "Réunion du conseil l'année prochaine.",
+            "Réunion du conseil l’année prochaine.",
         ];
         for text in corpus {
             let stemmed = stem_tokens(&normalize_search_text(text));
