@@ -27,7 +27,7 @@ use rmcp::{ErrorData, ServiceExt};
 use serde::{Deserialize, Serialize};
 
 use anymatter_lib::headless::{
-    ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store,
+    ask_envelope, eval_labels_snapshot, health_snapshot, import_mbox, open_store, search_mail,
     seed_sender_facts, EndpointSlot, MailboxKind, PipelineRunner, PipelineState, SenderClassSeed,
     Store, StoreLock, StoreLockError, Versions,
 };
@@ -137,6 +137,12 @@ struct IngestParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct AskParams {
     question: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SearchMailEvalParams {
+    terms: String,
+    limit: u32,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -313,6 +319,25 @@ impl CliServer {
         })
         .await?;
         json_result(envelope)
+    }
+
+    #[tool(
+        description = "The synthetic eval's door to the app's real keyword search: runs the store's production bm25 search over the raw query terms with no rewrite, no ask layer, and no model, and returns the ranked SearchHit rows (message_id is the app's numeric message id as a JSON string, sent comes from the folder, snippets need a match). Primary use: French keyword-search retrieval measurement — this is the eval's instrument, not a product feature."
+    )]
+    async fn search_mail_eval(
+        &self,
+        Parameters(SearchMailEvalParams { terms, limit }): Parameters<SearchMailEvalParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let store = self.store.clone();
+        match blocking_tool("search task failed", move || {
+            search_mail(&store, &terms, limit)
+        })
+        .await
+        {
+            Ok(Ok(doc)) => json_result(doc),
+            Ok(Err(code)) => fixed_error(&code),
+            Err(e) => Err(e),
+        }
     }
 
     #[tool(

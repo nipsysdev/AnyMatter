@@ -111,7 +111,7 @@ questions:
   - E200
   targets: inflection
 - id: F23
-  query: invitation lancement
+  query: invitations lancement
   gold_email_ids:
   - E196
   targets: inflection
@@ -231,9 +231,9 @@ questions:
   - E186
   targets: number
 - id: F47
-  query: 450 cafétéria
+  query: 2299 solde
   gold_email_ids:
-  - E200
+  - E204
   targets: number
 - id: F48
   query: 1200 spirale
@@ -241,14 +241,14 @@ questions:
   - E180
   targets: number
 - id: F49
-  query: 500 inscription
+  query: 1200 paiement
   gold_email_ids:
-  - E189
+  - E182
   targets: number
 - id: F50
-  query: 750 commission
+  query: 6800 commande
   gold_email_ids:
-  - E178
+  - E190
   targets: number
 - id: F51
   query: rendez-vous terrasse juin

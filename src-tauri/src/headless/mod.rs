@@ -19,6 +19,7 @@ pub(crate) mod ask;
 pub(crate) mod labels;
 pub(crate) mod model;
 pub(crate) mod pipeline;
+pub(crate) mod search;
 pub(crate) mod seed;
 pub(crate) mod store_lock;
 
@@ -28,6 +29,7 @@ pub use ask::{ask_envelope, AskEnvelope};
 pub use labels::{eval_labels_snapshot, LabelsDoc, Versions};
 pub use model::{EndpointSlot, EndpointStatus, ModelEndpoint};
 pub use pipeline::{PipelineRunner, PipelineState};
+pub use search::{search_mail, SearchMailDoc};
 pub use seed::{seed_sender_facts, SeedDoc, SenderClassSeed};
 pub use store_lock::{StoreLock, StoreLockError};
 
