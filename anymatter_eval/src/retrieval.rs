@@ -69,6 +69,9 @@ pub async fn run_lane(
             .map_err(|err| format!("cannot read {}: {err}", set_path.display()))?,
     )
     .map_err(|err| format!("cannot parse retrieval_fr.yaml: {err}"))?;
+    if set.questions.is_empty() {
+        return Err("retrieval set holds 0 questions".to_string());
+    }
     let manifest = expected::read(&scenario_dir.join("manifest_eval.db"))
         .map_err(|err| format!("cannot read manifest_eval.db: {err}"))?;
     if set.scenario != manifest.scenario_id {
@@ -101,7 +104,10 @@ pub async fn run_lane(
         HANDSHAKE,
     )
     .await
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| {
+        let _ = std::fs::remove_dir_all(&scratch);
+        err.to_string()
+    })?;
     let outcome = lane_against_session(
         &session,
         &set,
@@ -190,6 +196,18 @@ async fn lane_against_session(
             "inbox"
         };
         gold.insert(email.id.clone(), (bare, mailbox.to_string()));
+    }
+    for question in &set.questions {
+        for gold_id in &question.gold_email_ids {
+            if let Some((bare, _)) = gold.get(gold_id) {
+                if !rfc_by_numeric.values().any(|rfc| rfc == bare) {
+                    return Err(format!(
+                        "eval_labels returned no Message-ID {bare} for gold {gold_id} named by question {}",
+                        question.id
+                    ));
+                }
+            }
+        }
     }
     let mut overall_hits = 0usize;
     let mut per_class: BTreeMap<String, BucketScore> = BTreeMap::new();
