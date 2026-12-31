@@ -1,7 +1,3 @@
-//! bm25-ranked FTS search: the same message can sit in several mailboxes, so hits are deduped by
-//! message id keeping the best rank; ids serialize as JSON strings — 63-bit ids lose precision
-//! as JS numbers.
-
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
 
@@ -112,6 +108,7 @@ fn query_hits(
 /// serves both paths.
 pub(crate) fn map_hit(row: &Row<'_>) -> rusqlite::Result<SearchHit> {
     Ok(SearchHit {
+        // Ids serialize as strings: 63-bit ids lose precision as JS numbers.
         mail_rowid: row.get::<_, i64>(0)?.to_string(),
         message_id: row.get::<_, i64>(1)?.to_string(),
         subject: row.get(2)?,

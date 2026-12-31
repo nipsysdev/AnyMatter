@@ -151,10 +151,7 @@ pub(crate) fn counts(
     );
     let mut values: Vec<Value> = Vec::new();
     if !decision.terms.is_empty() {
-        // A term-scoped count question ("how many mention the
-        // contract?") must scope the count, or the number is a lie.
-        // Either table's match counts — the count must see what the
-        // search arms see.
+        // A match in either table counts — the number must see what the search arms see.
         sql.push_str(
             " AND (EXISTS (SELECT 1 FROM messages_fts \
                WHERE messages_fts.rowid = messages.mail_rowid AND messages_fts MATCH ?) \
@@ -382,10 +379,8 @@ fn merge_keyword_pool(mut raw: Vec<SearchHit>, mut twin: Vec<SearchHit>) -> Vec<
     dedup_keep_first(raw.into_iter().chain(twin))
 }
 
-/// The stemmed twin of fts_rows: French-inflected terms whose exact surface form is absent from
-/// the raw table still reach their stems in the twin table. The twin has no sender-address or
-/// recipients columns, so the contact scope reuses the raw-table EXISTS phrase the vector arm
-/// applies — one scope predicate across all three channels.
+/// The twin table has no sender-address or recipients columns, so the contact scope reuses the
+/// raw-table EXISTS phrase the vector arm applies — one scope predicate across all three channels.
 fn twin_rows(
     conn: &Connection,
     decision: &RouterDecision,
