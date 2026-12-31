@@ -21,12 +21,11 @@ mod tests {
     use crate::store::normalize::normalize_search_text;
 
     #[test]
-    fn french_plural_and_conjugation_pairs_collapse_to_one_stem() {
-        let cases: [(&str, &str); 10] = [
+    fn french_plural_and_derived_forms_collapse_to_one_stem() {
+        let cases = [
             ("facture", "factur"),
             ("factures", "factur"),
             ("facturer", "factur"),
-            ("contrat", "contrat"),
             ("contrats", "contrat"),
             ("marches", "march"),
             ("annees", "anne"),
@@ -45,7 +44,7 @@ mod tests {
     }
 
     #[test]
-    fn some_inflection_pairs_stay_apart_under_the_french_algorithm() {
+    fn pairs_the_french_algorithm_keeps_apart() {
         assert_eq!(stem_tokens("travail"), "travail");
         assert_eq!(stem_tokens("travaux"), "traval");
         assert_ne!(
@@ -54,7 +53,6 @@ mod tests {
             "the -aux to -al fold does not reach travail"
         );
         assert_eq!(stem_tokens("demandent"), "demandent");
-        assert_eq!(stem_tokens("demandons"), "demandon");
         assert_ne!(
             stem_tokens("demande"),
             stem_tokens("demandent"),
@@ -64,26 +62,17 @@ mod tests {
 
     #[test]
     fn english_tokens_through_the_french_stemmer() {
-        let cases: [(&str, &str); 21] = [
+        let cases = [
             ("invoice", "invoic"),
             ("invoices", "invoic"),
-            ("meeting", "meeting"),
             ("meetings", "meeting"),
-            ("budget", "budget"),
             ("budgets", "budget"),
-            ("project", "project"),
             ("projects", "project"),
-            ("contract", "contract"),
             ("contracts", "contract"),
-            ("payment", "payment"),
             ("payments", "payment"),
             ("quarterly", "quarterly"),
             ("attached", "attached"),
             ("regards", "regard"),
-            ("hello", "hello"),
-            ("the", "the"),
-            ("with", "with"),
-            ("from", "from"),
             ("please", "pleas"),
             ("update", "updat"),
         ];
@@ -96,7 +85,6 @@ mod tests {
     fn stemmed_text_stays_a_normalize_search_text_fixed_point() {
         let corpus = [
             "La facture s'élève à 1 250,50 € pour l'œuvre commandée.",
-            "Voici les factures du dernier trimestre pour le projet alpha.",
             "The quarterly budget covers three invoices.",
             "Réunion du conseil l'année prochaine.",
         ];

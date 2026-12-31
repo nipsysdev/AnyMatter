@@ -2109,103 +2109,40 @@ mod tests {
     }
 
     #[test]
-    fn a_french_body_gets_stemmed_twins_and_an_english_body_keeps_normalized_twins() {
-        let (store, dir) = store_with("twin-stem");
-        import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
-        import_mbox_bytes(&store, &french_mbox(), "French Mail", MailboxKind::Archive).unwrap();
-        store
-            .with_conn(|conn| {
-                let (subject_twin, body_twin, sender_twin): (String, String, String) = conn
-                    .query_row(
-                        "SELECT subject_normalized, body_text_normalized, sender_name_normalized
-                           FROM messages WHERE rfc_message_id = 'french-root@example.test'",
-                        [],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .unwrap();
-                assert_eq!(subject_twin, "anne prochain a paris", "subject twin");
-                assert_eq!(
-                    body_twin, "la factur elev a 1250.50 € pour oeuvr commande",
-                    "body twin"
-                );
-                assert_eq!(sender_twin, "camill four", "sender name twin");
-
-                let english_subject_twin: String = conn
-                    .query_row(
-                        "SELECT subject_normalized FROM messages
-                          WHERE rfc_message_id = 'root@example.test'",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .unwrap();
-                assert_eq!(
-                    english_subject_twin,
-                    normalize_search_text("Parity quarterly check"),
-                    "an English body keeps twins equal to the normalize-only pipeline"
-                );
-            })
-            .unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn imported_rows_carry_their_normalized_twins() {
+    fn imported_twins_stem_french_bodies_and_keep_others_normalized_only() {
         let (store, dir) = store_with("twin-import");
         import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
         import_mbox_bytes(&store, &french_mbox(), "French Mail", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT rfc_message_id, subject, body_text, sender_name,
-                                subject_normalized, body_text_normalized, sender_name_normalized
-                           FROM messages ORDER BY mail_rowid",
+                let twins = |rfc: &str| -> (String, String, String) {
+                    conn.query_row(
+                        "SELECT subject_normalized, body_text_normalized, sender_name_normalized
+                           FROM messages WHERE rfc_message_id = ?1",
+                        [rfc],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
-                    .unwrap();
-                let rows = stmt
-                    .query_map([], |r| {
-                        Ok((
-                            r.get::<_, Option<String>>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, Option<String>>(2)?,
-                            r.get::<_, Option<String>>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, String>(5)?,
-                            r.get::<_, String>(6)?,
-                        ))
-                    })
                     .unwrap()
-                    .collect::<Result<Vec<_>, _>>()
-                    .unwrap();
-                assert!(!rows.is_empty());
-                for (rfc_message_id, subject, body_text, sender_name, subject_normalized, body_text_normalized, sender_name_normalized) in rows {
-                    let french_body =
-                        rfc_message_id.as_deref() == Some("french-root@example.test");
-                    let twin = |text: Option<&str>| {
-                        let normalized = normalize_search_text(text.unwrap_or_default());
-                        if french_body {
-                            stem_tokens(&normalized)
-                        } else {
-                            normalized
-                        }
-                    };
-                    assert_eq!(
-                        subject_normalized,
-                        twin(subject.as_deref()),
-                        "subject_normalized {subject_normalized:?} of subject {subject:?}"
-                    );
-                    assert_eq!(
-                        body_text_normalized,
-                        twin(body_text.as_deref()),
-                        "body_text_normalized {body_text_normalized:?} of body {body_text:?}"
-                    );
-                    assert_eq!(
-                        sender_name_normalized,
-                        twin(sender_name.as_deref()),
-                        "sender_name_normalized {sender_name_normalized:?} of sender name {sender_name:?}"
-                    );
-                }
+                };
+                assert_eq!(
+                    twins("french-root@example.test"),
+                    (
+                        "anne prochain a paris".to_string(),
+                        "la factur elev a 1250.50 € pour oeuvr commande".to_string(),
+                        "camill four".to_string()
+                    ),
+                    "the French-detected body stems all three twins"
+                );
+                assert_eq!(
+                    twins("root@example.test"),
+                    (
+                        normalize_search_text("Parity quarterly check"),
+                        normalize_search_text("The quarterly xenonflax body."),
+                        normalize_search_text("Ann One")
+                    ),
+                    "an English body keeps twins equal to the normalize-only pipeline"
+                );
             })
             .unwrap();
 

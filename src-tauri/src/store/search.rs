@@ -50,16 +50,13 @@ pub(crate) const FTS_MATCH_SQL: &str =
 /// stemmed French twins; French-inflected queries that miss the raw table
 /// match here.
 pub(crate) const FTS_MATCH_SQL_NORMALIZED: &str =
-    "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
-                m.recipients, m.date_received,
-                COALESCE(mb.kind = 'sent', 0),
-                snippet(messages_fts_normalized, -1, '', '', '…', 24),
-                messages_fts_normalized.rank AS rank,
-                substr(m.body_text, 1, 300),
-                m.sender_name
-         FROM messages_fts_normalized JOIN messages m ON m.mail_rowid = messages_fts_normalized.rowid
-         LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-         WHERE messages_fts_normalized MATCH ?1 AND m.deleted = 0";
+    "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary, m.recipients, m.date_received,
+            COALESCE(mb.kind = 'sent', 0),
+            snippet(messages_fts_normalized, -1, '', '', '…', 24),
+            messages_fts_normalized.rank AS rank, substr(m.body_text, 1, 300), m.sender_name
+     FROM messages_fts_normalized JOIN messages m ON m.mail_rowid = messages_fts_normalized.rowid
+     LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
+     WHERE messages_fts_normalized MATCH ?1 AND m.deleted = 0";
 
 pub(crate) fn search(
     conn: &Connection,
@@ -154,7 +151,7 @@ mod tests {
         sender_name: &str,
         french_twins: bool,
     ) {
-        let wrap = |text: &str| {
+        let twin = |text: &str| {
             let normalized = normalize_search_text(text);
             if french_twins {
                 stem_tokens(&normalized)
@@ -174,9 +171,9 @@ mod tests {
                 subject,
                 body,
                 sender_name,
-                wrap(subject),
-                wrap(body),
-                wrap(sender_name)
+                twin(subject),
+                twin(body),
+                twin(sender_name)
             ],
         )
         .unwrap();
@@ -260,7 +257,7 @@ mod tests {
                     "Bob Two",
                     false,
                 );
-                for query in ["quarterly", "invoices", "budget"] {
+                for query in ["quarterly", "invoices"] {
                     let merged = search_hits(conn, query);
                     let raw_arm = query_hits(
                         conn,

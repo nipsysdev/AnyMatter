@@ -764,15 +764,12 @@ mod tests {
     #[test]
     fn the_twin_arm_feeds_the_keyword_pool_and_the_count_guard() {
         let (store, dir) = crate::store::testutil::crafted("ask-twin-pool");
+        crate::store::testutil::ready_row(&store, 1, 401, "Voici la facture du mois de mars.");
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO messages
-                       (mail_rowid, mailbox_id, message_id, sender, subject, body_text,
-                        body_state, body_version, sender_name,
-                        subject_normalized, body_text_normalized, sender_name_normalized)
-                     VALUES (1, 1, 401, 'camille@example.test', 'Facture du mois',
-                             'Voici la facture du mois de mars.', 'ready', 1, 'Camille Four', ?1, ?2, ?3)",
+                    "UPDATE messages SET subject = 'Facture du mois', sender_name = 'Camille Four',
+                            subject_normalized = ?1, body_text_normalized = ?2, sender_name_normalized = ?3",
                     rusqlite::params![
                         stem_tokens(&normalize_search_text("Facture du mois")),
                         stem_tokens(&normalize_search_text(
