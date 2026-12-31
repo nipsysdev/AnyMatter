@@ -527,7 +527,7 @@ pub(crate) fn normalize_for_span(text: &str) -> String {
         .join(" ")
 }
 
-fn is_diacritic(c: char) -> bool {
+pub(crate) fn is_diacritic(c: char) -> bool {
     // Combining marks that decompose off letters; the NFC-then-NFD roundtrip leaves base letters
     // intact, so dropping combining marks is enough.
     matches!(c as u32, 0x0300..=0x036F) || matches!(c as u32, 0x1AB0..=0x1AFF)
