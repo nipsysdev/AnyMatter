@@ -2131,8 +2131,7 @@ mod tests {
             })
             .unwrap();
 
-        // The twin index answers a term that exists only in normalized form: the elided,
-        // accented subject word carries no standalone ASCII token in any raw column.
+        // The twin index answers a term that exists only in normalized form: the elided, accented subject word carries no standalone ASCII token in any raw column.
         let twin_hits: i64 = store
             .with_conn(|conn| {
                 conn.query_row(
@@ -2158,6 +2157,38 @@ mod tests {
             })
             .unwrap();
         assert_eq!(raw_carriers, 0, "no raw column holds the token standalone");
+
+        let body_hits: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages_fts_normalized
+                      WHERE messages_fts_normalized MATCH '{body_text} : 1250'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            body_hits, 1,
+            "the twin index finds the folded amount token in body_text"
+        );
+
+        let sender_hits: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages_fts_normalized
+                      WHERE messages_fts_normalized MATCH '{sender_name} : camille'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            sender_hits, 1,
+            "the twin index finds the sender token in sender_name"
+        );
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
