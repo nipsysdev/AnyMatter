@@ -23,6 +23,7 @@ pub(crate) mod occasions;
 pub(crate) mod rebuild;
 pub(crate) mod schema;
 pub(crate) mod search;
+pub(crate) mod stem;
 pub(crate) mod sync;
 pub(crate) mod typefloor;
 // The vec0 seam: the embed sweep writes through it and the ask stage's hybrid search reads KNN
