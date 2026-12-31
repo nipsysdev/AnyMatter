@@ -11,6 +11,7 @@ use rusqlite::{params, Connection, Transaction};
 
 use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
+use crate::store::normalize::normalize_search_text;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
 use crate::store::typefloor::{clear_type_floor, floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
@@ -506,9 +507,9 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
                    (mail_rowid, mailbox_id, message_id, remote_id, subject, summary, sender,
                     recipients, sender_name, to_names, date_sent, date_received, read, flagged,
                     deleted, conversation_id, body_text, body_state, body_version,
-                    rfc_message_id)
+                    rfc_message_id, subject_normalized, body_text_normalized, sender_name_normalized)
                   VALUES (?1, ?2, ?3, NULL, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0, 0, ?11,
-                          ?12, ?13, {BODIES_DERIVATION_VERSION}, ?14)"
+                          ?12, ?13, {BODIES_DERIVATION_VERSION}, ?14, ?15, ?16, ?17)"
             ))
             .map_err(store_err)?;
         let mut insert_member = tx
@@ -528,6 +529,11 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
             };
             // date_received mirrors date_sent — an mbox carries no separate arrival time.
             let date = row.date_sent;
+            let subject_normalized =
+                normalize_search_text(row.subject.as_deref().unwrap_or_default());
+            let body_text_normalized = normalize_search_text(body_text.unwrap_or_default());
+            let sender_name_normalized =
+                normalize_search_text(row.sender_name.as_deref().unwrap_or_default());
             insert_message
                 .execute(params![
                     mail_rowid,
@@ -543,7 +549,10 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
                     conversation_id,
                     body_text,
                     body_state,
-                    row.threading.message_id.as_deref()
+                    row.threading.message_id.as_deref(),
+                    subject_normalized,
+                    body_text_normalized,
+                    sender_name_normalized
                 ])
                 .map_err(store_err)?;
             insert_member
@@ -734,11 +743,26 @@ pub(crate) mod testdata {
             .to_string()
             .into_bytes()
     }
+
+    /// One French message: accented elided subject, separator-formatted amount in the body.
+    pub(crate) fn french_mbox() -> Vec<u8> {
+        "From camille@example.test Thu Feb 20 14:04:05 2025\n\
+         From: Camille Four <camille@example.test>\n\
+         To: ann@example.test\n\
+         Subject: L'année prochaine à Paris\n\
+         Date: Thu, 20 Feb 2025 14:04:05 +0000\n\
+         Message-ID: <french-root@example.test>\n\
+         Content-Type: text/plain; charset=utf-8\n\
+         \n\
+         La facture s'élève à 1 250,50 € pour l'œuvre commandée.\n"
+            .to_string()
+            .into_bytes()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testdata::{parity_mbox, two_message_mbox};
+    use super::testdata::{french_mbox, parity_mbox, two_message_mbox};
     use super::*;
     use crate::store::testutil::scratch;
     use rusqlite::OptionalExtension;
@@ -2055,5 +2079,141 @@ mod tests {
         }
         let boxed: Box<dyn std::error::Error> = Box::new(ImportError::Read);
         assert_eq!(boxed.to_string(), "mbox file unreadable");
+    }
+
+    #[test]
+    fn imported_rows_carry_their_normalized_twins() {
+        let (store, dir) = store_with("twin-import");
+        import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
+        import_mbox_bytes(&store, &french_mbox(), "French Mail", MailboxKind::Archive).unwrap();
+
+        store
+            .with_conn(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT subject, body_text, sender_name,
+                                subject_normalized, body_text_normalized, sender_name_normalized
+                           FROM messages ORDER BY mail_rowid",
+                    )
+                    .unwrap();
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                        ))
+                    })
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert!(!rows.is_empty());
+                for (subject, body_text, sender_name, subject_normalized, body_text_normalized, sender_name_normalized) in rows {
+                    assert_eq!(
+                        subject_normalized,
+                        normalize_search_text(subject.as_deref().unwrap_or_default()),
+                        "subject_normalized {subject_normalized:?} of subject {subject:?}"
+                    );
+                    assert_eq!(
+                        body_text_normalized,
+                        normalize_search_text(body_text.as_deref().unwrap_or_default()),
+                        "body_text_normalized {body_text_normalized:?} of body {body_text:?}"
+                    );
+                    assert_eq!(
+                        sender_name_normalized,
+                        normalize_search_text(sender_name.as_deref().unwrap_or_default()),
+                        "sender_name_normalized {sender_name_normalized:?} of sender name {sender_name:?}"
+                    );
+                }
+            })
+            .unwrap();
+
+        // The twin index answers a term that exists only in normalized form: the elided, accented subject word carries no standalone ASCII token in any raw column.
+        let twin_hits: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages_fts_normalized
+                      WHERE messages_fts_normalized MATCH 'annee'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(twin_hits, 1, "the twin index finds the normalized term");
+        let raw_carriers: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages
+                      WHERE subject LIKE '%annee%' OR body_text LIKE '%annee%'
+                         OR sender_name LIKE '%annee%'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(raw_carriers, 0, "no raw column holds the token standalone");
+
+        let body_hits: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages_fts_normalized
+                      WHERE messages_fts_normalized MATCH '{body_text} : 1250'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            body_hits, 1,
+            "the twin index finds the folded amount token in body_text"
+        );
+
+        let sender_hits: i64 = store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM messages_fts_normalized
+                      WHERE messages_fts_normalized MATCH '{sender_name} : camille'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        assert_eq!(
+            sender_hits, 1,
+            "the twin index finds the sender token in sender_name"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn twin_import_is_byte_stable_across_fresh_stores() {
+        let import = |tag: &str| {
+            let (store, dir) = store_with(tag);
+            import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
+            import_mbox_bytes(&store, &french_mbox(), "French Mail", MailboxKind::Archive).unwrap();
+            let messages = store
+                .with_conn(|conn| crate::store::kb::testkit::dump(conn, "messages", "mail_rowid"))
+                .unwrap();
+            let twins = store
+                .with_conn(|conn| {
+                    crate::store::kb::testkit::dump(conn, "messages_fts_normalized", "rowid")
+                })
+                .unwrap();
+            (messages, twins, dir)
+        };
+        let (messages_first, twins_first, dir_first) = import("twin-stable-a");
+        let (messages_second, twins_second, dir_second) = import("twin-stable-b");
+        assert_eq!(messages_first, messages_second, "messages dump identical");
+        assert_eq!(twins_first, twins_second, "twin index dump identical");
+        std::fs::remove_dir_all(&dir_first).unwrap();
+        std::fs::remove_dir_all(&dir_second).unwrap();
     }
 }
