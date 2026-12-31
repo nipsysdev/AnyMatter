@@ -76,7 +76,8 @@ fn fold_numbers_and_punctuation(text: &str) -> String {
             out.push('.');
             continue;
         }
-        if matches!(c, ' ' | '\u{00A0}' | '\u{202F}') && digit_before && digits_after > 0 {
+        // Only a three-digit group reads as the French thousands grouping.
+        if matches!(c, ' ' | '\u{00A0}' | '\u{202F}') && digit_before && digits_after == 3 {
             continue;
         }
         out.push(' ');
@@ -187,12 +188,31 @@ mod tests {
     }
 
     #[test]
+    fn digit_group_separators_fold_only_before_exactly_three_digits() {
+        let cases = [
+            ("1 200", "1200"),
+            ("12 400,00 $", "12400.00 $"),
+            ("1 200 000", "1200000"),
+            ("10 30", "10 30"),
+            ("N° 2026-03-14", "n 2026 03 14"),
+            ("entre 3–5 personnes", "entre 3 5 personnes"),
+        ];
+        for (input, expected) in cases {
+            assert_normalization(input, expected);
+        }
+    }
+
+    #[test]
     fn normalizing_a_normalized_copy_changes_nothing() {
         let corpus = [
             "l'avocat d'une société jusqu'au 12 400,00 $",
             "1.200,50 € pour un café à côté",
             "The project's 2027 budget ($1,200,000) covers 3.5 FTEs.",
             "Dupont-Durand — rendez-vous lorsqu'il sera là",
+            "N° 2026-03-14",
+            "Rendez-vous à 10:30",
+            "entre 3–5 personnes",
+            "1 200 000",
         ];
         for text in corpus {
             let once = normalize_search_text(text);
