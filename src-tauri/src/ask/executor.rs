@@ -790,9 +790,8 @@ mod tests {
         crate::store::testutil::ready_row(&store, 3, 503, "Voici la facture finale.");
         store
             .with_conn(|conn| {
-                // A one-token twin document wins the best bm25 rank, so the rank precondition
-                // below holds by construction and the old cross-table sort placed the twin hit
-                // deterministically first.
+                // A one-token twin document holds the best bm25 rank, so the rank
+                // precondition below holds by construction.
                 conn.execute(
                     "UPDATE messages SET body_text_normalized = ?1 WHERE message_id = 503",
                     rusqlite::params![stem_normalized("Facture.")],
