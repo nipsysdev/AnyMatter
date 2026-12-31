@@ -231,7 +231,7 @@ questions:
   - E186
   targets: number
 - id: F47
-  query: 2299 acompte
+  query: 2299 solde
   gold_email_ids:
   - E204
   targets: number
