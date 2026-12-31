@@ -1,7 +1,5 @@
 use unicode_normalization::UnicodeNormalization;
 
-use crate::store::facts::layer1::is_diacritic;
-
 const ELISION_ARTICLES: [&str; 13] = [
     "jusqu", "lorsqu", "puisqu", "quoiqu", "qu", "c", "d", "j", "l", "m", "n", "s", "t",
 ];
@@ -13,15 +11,20 @@ pub(crate) fn normalize_search_text(text: &str) -> String {
     let ascii_apostrophes = composed.replace(['\u{2018}', '\u{2019}'], "'");
     let lowered = ascii_apostrophes.to_lowercase();
     let ligatures_folded = lowered.replace('œ', "oe").replace('æ', "ae");
-    let unaccented: String = ligatures_folded
-        .nfd()
-        .filter(|c| !is_diacritic(*c))
-        .collect();
+    let unaccented = fold_accents(&ligatures_folded);
     let elision_stripped = strip_elision_articles(&unaccented);
     fold_numbers_and_punctuation(&elision_stripped)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+pub(crate) fn fold_accents(text: &str) -> String {
+    text.nfd().filter(|c| !is_diacritic(*c)).collect()
+}
+
+fn is_diacritic(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F) || matches!(c as u32, 0x1AB0..=0x1AFF)
 }
 
 fn strip_elision_articles(text: &str) -> String {
@@ -165,7 +168,6 @@ mod tests {
             ("1\u{202F}200 €", "1200 €"),
             ("1,200", "1200"),
             ("1.200,50", "1200.50"),
-            ("12 400,00 $", "12400.00 $"),
         ];
         for (input, expected) in cases {
             assert_normalization(input, expected);

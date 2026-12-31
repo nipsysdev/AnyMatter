@@ -12,6 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::mlx::json::{parse_model_json, strip_markdown_fences, strip_think_spans, LadderRung};
 use crate::store::facts::{EvidenceSpan, Fact, FactStatus};
 use crate::store::ledger::{GESTURE_CATEGORIES, TYPE_CATEGORIES};
+use crate::store::normalize::fold_accents;
 
 pub(crate) const EXTRACTION_VERSION: u64 = 4;
 
@@ -515,22 +516,12 @@ fn signoff_region(body: &str) -> String {
 /// with or without diacritics, in both span verification and grading.
 pub(crate) fn normalize_for_span(text: &str) -> String {
     let nfc = text.nfc().collect::<String>();
-    let folded: String = nfc
-        .nfd()
-        .filter(|c| !is_diacritic(*c))
-        .collect::<String>()
-        .replace('’', "'");
+    let folded = fold_accents(&nfc).replace('’', "'");
     folded
         .to_lowercase()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-pub(crate) fn is_diacritic(c: char) -> bool {
-    // Combining marks that decompose off letters; the NFC-then-NFD roundtrip leaves base letters
-    // intact, so dropping combining marks is enough.
-    matches!(c as u32, 0x0300..=0x036F) || matches!(c as u32, 0x1AB0..=0x1AFF)
 }
 
 fn candidate_fact(
