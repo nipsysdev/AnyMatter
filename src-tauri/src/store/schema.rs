@@ -15,7 +15,7 @@ pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 /// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped
 /// and recreated at open; every schema change ships as a SCHEMA_VERSION bump plus the CREATE
 /// text below, never an in-place upgrade.
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 
 /// The complete current schema, created in one transaction on a fresh file or after a stamp-mismatch wipe.
 /// Facts, filings, extractions and the KB-adjacent tables carry no FK to the message store on purpose — their
@@ -58,7 +58,10 @@ CREATE TABLE messages (
   sender_name TEXT,
   to_names TEXT,
   rfc_message_id TEXT,
-  typed_facts_version INTEGER
+  typed_facts_version INTEGER,
+  subject_normalized TEXT NOT NULL DEFAULT '',
+  body_text_normalized TEXT NOT NULL DEFAULT '',
+  sender_name_normalized TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_messages_message_id ON messages(message_id);
 CREATE INDEX idx_messages_conversation ON messages(conversation_id);
@@ -129,6 +132,29 @@ CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
   VALUES ('delete', old.mail_rowid, old.subject, old.summary, old.sender, old.sender_name, old.recipients, old.body_text);
   INSERT INTO messages_fts(rowid, subject, summary, sender, sender_name, recipients, body_text)
   VALUES (new.mail_rowid, new.subject, new.summary, new.sender, new.sender_name, new.recipients, new.body_text);
+END;
+
+-- FTS twin over the normalized columns; the bm25 weights sit in the table's column order.
+CREATE VIRTUAL TABLE messages_fts_normalized USING fts5(
+  subject, body_text, sender_name,
+  content='messages', content_rowid='mail_rowid'
+);
+INSERT INTO messages_fts_normalized(messages_fts_normalized) VALUES ('rebuild');
+INSERT INTO messages_fts_normalized(messages_fts_normalized, rank) VALUES ('rank', 'bm25(10.0, 1.0, 6.0)');
+
+CREATE TRIGGER messages_fts_normalized_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts_normalized(rowid, subject, body_text, sender_name)
+  VALUES (new.mail_rowid, new.subject_normalized, new.body_text_normalized, new.sender_name_normalized);
+END;
+CREATE TRIGGER messages_fts_normalized_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts_normalized(messages_fts_normalized, rowid, subject, body_text, sender_name)
+  VALUES ('delete', old.mail_rowid, old.subject_normalized, old.body_text_normalized, old.sender_name_normalized);
+END;
+CREATE TRIGGER messages_fts_normalized_au AFTER UPDATE ON messages BEGIN
+  INSERT INTO messages_fts_normalized(messages_fts_normalized, rowid, subject, body_text, sender_name)
+  VALUES ('delete', old.mail_rowid, old.subject_normalized, old.body_text_normalized, old.sender_name_normalized);
+  INSERT INTO messages_fts_normalized(rowid, subject, body_text, sender_name)
+  VALUES (new.mail_rowid, new.subject_normalized, new.body_text_normalized, new.sender_name_normalized);
 END;
 
 CREATE TABLE meta (
@@ -521,7 +547,7 @@ pub(crate) fn open(path: &Path) -> Result<Connection, OpenStoreError> {
         }
         // The wipe law, for this wholesale reset and `store_reset` alike (both delete the database
         // files). DERIVED (job-recomputable): mailboxes, messages, conversations, conversation_members,
-        // contacts, messages_fts, sync_state — imported rows survive every derivation wipe (no source to
+        // contacts, messages_fts, messages_fts_normalized, sync_state — imported rows survive every derivation wipe (no source to
         // re-derive). AUTHORED (only a wholesale reset deletes): user classifications +
         // classification_current pointers, user facts, meta. MIXED (documented, never wiped):
         // model/rules classifications and model facts — no re-derivation job exists, so deletion is
@@ -634,6 +660,7 @@ mod tests {
             "classifications",
             "classification_current",
             "messages_fts",
+            "messages_fts_normalized",
             "meta",
             "facts",
             "message_extractions",
@@ -662,7 +689,14 @@ mod tests {
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
-        for name in ["messages_fts_ai", "messages_fts_ad", "messages_fts_au"] {
+        for name in [
+            "messages_fts_ai",
+            "messages_fts_ad",
+            "messages_fts_au",
+            "messages_fts_normalized_ai",
+            "messages_fts_normalized_ad",
+            "messages_fts_normalized_au",
+        ] {
             assert_eq!(trigger_count(&conn, name), 1, "trigger {name}");
         }
         let views: i64 = conn
@@ -806,7 +840,13 @@ mod tests {
             assert_eq!(rows("messages"), 0, "messages wiped");
             assert_eq!(rows("sources"), 0, "the registry clears with the store");
             assert_eq!(rows("meta"), 0, "meta wiped");
-            for name in ["facts", "message_vectors", "entity_events", "occasion_tags"] {
+            for name in [
+                "facts",
+                "message_vectors",
+                "entity_events",
+                "occasion_tags",
+                "messages_fts_normalized",
+            ] {
                 assert_eq!(table_count(&conn, name), 1, "table {name} rebuilt");
             }
             drop(conn);
@@ -858,25 +898,41 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, summary, sender, recipients)
-             VALUES (10, 1, 1001, 'quarterly fixture report', 'numbers only', 'a@example.test', 'b@example.test c@example.test')",
+            "INSERT INTO messages (mail_rowid, mailbox_id, message_id, subject, summary, sender, recipients,
+                                   subject_normalized, body_text_normalized)
+             VALUES (10, 1, 1001, 'quarterly fixture report', 'numbers only', 'a@example.test', 'b@example.test c@example.test',
+                     'quarterly fixture report', 'numbers only')",
             [],
         )
         .unwrap();
-        let match_count = |term: &str| -> i64 {
+        let match_count = |table: &str, term: &str| -> i64 {
             conn.query_row(
-                "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1",
+                &format!("SELECT COUNT(*) FROM {table} WHERE {table} MATCH ?1"),
                 [term],
                 |r| r.get(0),
             )
             .unwrap()
         };
-        assert_eq!(match_count("quarterly"), 1);
-        assert_eq!(match_count("\"c@example.test\""), 1);
+        assert_eq!(match_count("messages_fts", "quarterly"), 1);
+        assert_eq!(match_count("messages_fts", "\"c@example.test\""), 1);
+        assert_eq!(match_count("messages_fts_normalized", "quarterly"), 1);
+        assert_eq!(match_count("messages_fts_normalized", "numbers"), 1);
+        conn.execute(
+            "UPDATE messages SET summary = NULL, body_text = 'renamed body terms', body_text_normalized = 'renamed body terms'
+             WHERE mail_rowid = 10",
+            [],
+        )
+        .unwrap();
+        assert_eq!(match_count("messages_fts", "numbers"), 0);
+        assert_eq!(match_count("messages_fts", "renamed"), 1);
+        assert_eq!(match_count("messages_fts_normalized", "numbers"), 0);
+        assert_eq!(match_count("messages_fts_normalized", "renamed"), 1);
         conn.execute("DELETE FROM messages WHERE mail_rowid = 10", [])
             .unwrap();
-        assert_eq!(match_count("quarterly"), 0);
-        assert_eq!(match_count("\"c@example.test\""), 0);
+        assert_eq!(match_count("messages_fts", "quarterly"), 0);
+        assert_eq!(match_count("messages_fts", "\"c@example.test\""), 0);
+        assert_eq!(match_count("messages_fts_normalized", "quarterly"), 0);
+        assert_eq!(match_count("messages_fts_normalized", "renamed"), 0);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();
     }
