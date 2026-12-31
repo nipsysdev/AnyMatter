@@ -38,6 +38,10 @@ mail-parser = "=0.11.8"
 # network fetch at build or runtime (the list ships inside the crate)
 psl = "2"
 rusqlite = { version = "0.40", features = ["bundled"] }
+# French Snowball stemming for the normalized search twins; shared by the
+# import write and the query side so index and query stems cannot drift.
+# No default features — the optional serde support stays out.
+rust-stemmers = { version = "=2.0.0", default-features = false }
 # vec0 virtual tables for message embeddings; exact pin — pre-1.0, schema
 # may change across versions. Registered via rusqlite auto_extension, never
 # load_extension (no dylib, no version skew with the bundled SQLite).
@@ -48,6 +52,10 @@ serde = { version = "1", features = ["derive"] }
 # claim reads the FIRST To-address from to_names (store/facts/extraction.rs).
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
+# Per-message language detection at import: French-detected mail gets its
+# search twins stemmed. Exact pin — detection heuristics shift across
+# versions, and the twin content depends on this exact behaviour.
+whatlang = "=0.18.0"
 tauri = { version = "2", features = ["image-png"] }
 ureq = { version = "2", features = ["json"] }
 tauri-plugin-dialog = "2"
