@@ -374,6 +374,7 @@ fn hybrid_rows(
 
 /// Ranks from two bm25 tables do not compare: each arm sorts in its own order, raw first.
 fn merge_keyword_pool(mut raw: Vec<SearchHit>, mut twin: Vec<SearchHit>) -> Vec<SearchHit> {
+    // Stable sorts: equal ranks keep the newest-first fetch order; the unstable variant would change it.
     raw.sort_by(|a, b| a.rank.total_cmp(&b.rank));
     twin.sort_by(|a, b| a.rank.total_cmp(&b.rank));
     dedup_keep_first(raw.into_iter().chain(twin))
@@ -419,8 +420,8 @@ fn fused_rows(
     decision: &RouterDecision,
     scopes: &ContactScopes,
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
-    // Keyword ids arrive in merged arm order — raw ranks first, twin-only hits behind; ids
-    // serialize as strings for JS, and the parse is exact because the column holds integers.
+    // Keyword ids arrive in merged arm order — raw ranks first, copy-only hits behind; the
+    // integer parse is exact because the column holds integers.
     let fts_ids = keyword
         .iter()
         .map(|hit| hit.message_id.parse::<i64>().ok())
@@ -782,16 +783,19 @@ mod tests {
     }
 
     #[test]
-    fn twin_only_hits_fill_in_behind_every_raw_hit_in_the_fusion_order() {
+    fn twin_only_hits_enter_fusion_behind_every_raw_hit() {
         let (store, dir) = crate::store::testutil::crafted("ask-fused-order");
         crate::store::testutil::ready_row(&store, 1, 501, "Voici les factures du trimestre.");
         crate::store::testutil::ready_row(&store, 2, 502, "Les factures sont payees.");
         crate::store::testutil::ready_row(&store, 3, 503, "Voici la facture finale.");
         store
             .with_conn(|conn| {
+                // A one-token twin document wins the best bm25 rank, so the rank precondition
+                // below holds by construction and the old cross-table sort placed the twin hit
+                // deterministically first.
                 conn.execute(
                     "UPDATE messages SET body_text_normalized = ?1 WHERE message_id = 503",
-                    rusqlite::params![stem_normalized("Voici la facture finale.")],
+                    rusqlite::params![stem_normalized("Facture.")],
                 )
                 .unwrap();
                 let decision = decision(&["factures"], None, None, false);
@@ -800,41 +804,36 @@ mod tests {
                 let twin = twin_rows(conn, &decision, &scopes(&decision), None).unwrap();
                 assert_eq!(twin.len(), 1, "only the twin arm finds it");
                 assert_eq!(twin[0].message_id, "503");
-                let pool = merge_keyword_pool(raw, twin);
-                let last = pool.last().map(|hit| hit.message_id.as_str());
-                assert_eq!(
-                    last,
-                    Some("503"),
-                    "the twin-only hit fills in behind every raw hit"
+                assert!(
+                    raw.iter().all(|hit| twin[0].rank < hit.rank),
+                    "fixture drift: twin rank {} must beat every raw rank",
+                    twin[0].rank
                 );
-                let vector = vec![0.25f32; crate::store::schema::EMBEDDING_DIMS];
-                crate::store::vec::upsert_embeddings_for_message(
-                    conn,
-                    503,
-                    0,
-                    "test-model",
-                    1,
-                    1_000,
-                    std::slice::from_ref(&vector),
-                )
-                .unwrap();
-                let outcome = search_decision(
-                    conn,
-                    &decision,
-                    &scopes(&decision),
-                    1_000,
-                    10,
-                    Some(&vector),
-                )
-                .unwrap();
-                let fused: Vec<&str> = outcome
-                    .hits
+                let mut expected: Vec<String> =
+                    raw.iter().map(|hit| hit.message_id.clone()).collect();
+                expected.push("503".to_string());
+                let pool = merge_keyword_pool(raw, twin);
+                assert_eq!(
+                    pool.iter()
+                        .map(|hit| hit.message_id.clone())
+                        .collect::<Vec<_>>(),
+                    expected,
+                    "raw ids first in raw-rank order, the twin-only id behind"
+                );
+                let ids: Vec<i64> = expected
                     .iter()
-                    .map(|hit| hit.message_id.as_str())
+                    .map(|id| id.parse::<i64>().unwrap())
                     .collect();
-                for id in ["501", "502", "503"] {
-                    assert!(fused.contains(&id), "{id} missing from the fused result");
-                }
+                let fused = hybrid::fuse(&ids, &[], hybrid::CATCH_SIZE);
+                assert_eq!(
+                    fused
+                        .iter()
+                        .find(|candidate| candidate.message_id == 503)
+                        .expect("the twin-only id survives fusion")
+                        .fts_rank,
+                    Some(ids.len() - 1),
+                    "the twin-only id holds the highest keyword rank in fusion"
+                );
             })
             .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

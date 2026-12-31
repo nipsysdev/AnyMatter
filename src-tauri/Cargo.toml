@@ -51,8 +51,8 @@ serde = { version = "1", features = ["derive"] }
 # claim reads the FIRST To-address from to_names (store/facts/extraction.rs).
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
-# Exact pin — detection heuristics shift across versions, and the twin
-# content depends on this exact behaviour.
+# Language detection for the stemming gate at import. Exact pin —
+# detection heuristics shift across versions, and twins follow the behaviour.
 whatlang = "=0.18.0"
 tauri = { version = "2", features = ["image-png"] }
 ureq = { version = "2", features = ["json"] }

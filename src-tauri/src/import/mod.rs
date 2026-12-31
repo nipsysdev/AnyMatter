@@ -2138,7 +2138,7 @@ mod tests {
                     "an English body keeps twins equal to the normalize-only pipeline"
                 );
 
-                // Universal invariant: every imported row's twin is one of the two legal
+                // Every imported row's twin is one of the two legal
                 // pipelines of its raw column — normalized, or normalized-then-stemmed.
                 let mut stmt = conn
                     .prepare(
@@ -2225,7 +2225,7 @@ mod tests {
 
     #[test]
     fn empty_body_detection_falls_back_to_subject_and_sender_name() {
-        // Empty bodies detect on the joined subject and sender name; the twins follow.
+        // Empty bodies detect on the joined subject and sender name.
         assert!(french_detected(
             Some("   "),
             "Facture du mois",
@@ -2233,6 +2233,10 @@ mod tests {
         ));
         assert!(french_detected(None, "Facture du mois", "Camille Four"));
         assert!(!french_detected(None, "Quarterly check", "Ann One"));
+    }
+
+    #[test]
+    fn twin_text_stems_when_french_and_normalizes_otherwise() {
         assert_eq!(
             twin_text("Facture du mois", true),
             stem_normalized("Facture du mois")
