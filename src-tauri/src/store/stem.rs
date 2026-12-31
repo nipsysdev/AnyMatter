@@ -2,6 +2,8 @@ use std::sync::OnceLock;
 
 use rust_stemmers::{Algorithm, Stemmer};
 
+use crate::store::normalize::normalize_search_text;
+
 fn stemmer() -> &'static Stemmer {
     static STEMMER: OnceLock<Stemmer> = OnceLock::new();
     STEMMER.get_or_init(|| Stemmer::create(Algorithm::French))
@@ -13,6 +15,11 @@ pub(crate) fn stem_tokens(normalized_text: &str) -> String {
         .map(|token| stemmer().stem(token).into_owned())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The twin-text pipeline: normalize, then stem.
+pub(crate) fn stem_normalized(text: &str) -> String {
+    stem_tokens(&normalize_search_text(text))
 }
 
 #[cfg(test)]

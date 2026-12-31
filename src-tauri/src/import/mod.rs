@@ -13,7 +13,7 @@ use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::normalize::normalize_search_text;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
-use crate::store::stem::stem_tokens;
+use crate::store::stem::stem_normalized;
 use crate::store::typefloor::{clear_type_floor, floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
 use mboxrd::read_mboxrd;
@@ -535,16 +535,10 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
                 row.subject.as_deref().unwrap_or_default(),
                 row.sender_name.as_deref().unwrap_or_default(),
             );
-            let subject_normalized = twin_text(
-                normalize_search_text(row.subject.as_deref().unwrap_or_default()),
-                french,
-            );
-            let body_text_normalized =
-                twin_text(normalize_search_text(body_text.unwrap_or_default()), french);
-            let sender_name_normalized = twin_text(
-                normalize_search_text(row.sender_name.as_deref().unwrap_or_default()),
-                french,
-            );
+            let subject_normalized = twin_text(row.subject.as_deref().unwrap_or_default(), french);
+            let body_text_normalized = twin_text(body_text.unwrap_or_default(), french);
+            let sender_name_normalized =
+                twin_text(row.sender_name.as_deref().unwrap_or_default(), french);
             insert_message
                 .execute(params![
                     mail_rowid,
@@ -668,11 +662,11 @@ fn french_detected(body_text: Option<&str>, subject: &str, sender_name: &str) ->
     whatlang::detect(&probe).is_some_and(|info| info.lang() == whatlang::Lang::Fra)
 }
 
-fn twin_text(normalized_text: String, french: bool) -> String {
+fn twin_text(raw_text: &str, french: bool) -> String {
     if french {
-        stem_tokens(&normalized_text)
+        stem_normalized(raw_text)
     } else {
-        normalized_text
+        normalize_search_text(raw_text)
     }
 }
 

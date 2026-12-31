@@ -8,9 +8,10 @@ use rusqlite::{params_from_iter, types::Value, Connection};
 use crate::ask::hybrid::{self, FusedCandidate};
 use crate::ask::router::{Mailbox, RouterDecision};
 use crate::ask::senders::{effective_sender_classes, SenderClassifier, SenderKind};
-use crate::store::normalize::normalize_search_text;
-use crate::store::search::{map_hit, SearchHit, FTS_MATCH_SQL, FTS_MATCH_SQL_NORMALIZED};
-use crate::store::stem::stem_tokens;
+use crate::store::search::{
+    dedup_keep_first, map_hit, SearchHit, FTS_MATCH_SQL, FTS_MATCH_SQL_NORMALIZED,
+};
+use crate::store::stem::stem_normalized;
 use crate::store::vec::{knn_search, KnnHit};
 
 pub(crate) struct CountsSummary {
@@ -59,7 +60,7 @@ pub(crate) fn search_decision(
     } else {
         hybrid_rows(conn, &query, cutoff, decision, scopes, query_vector)?
     };
-    let unique = dedup_keep_best(rows);
+    let unique = dedup_keep_first(rows);
     let total_matched = unique.len();
     if query.is_empty() {
         // Listing questions want breadth: one record per sender (the sender's newest) so a day
@@ -196,13 +197,11 @@ fn quoted_terms(terms: &[String]) -> String {
         .join(" ")
 }
 
-/// The twin's query-side pipeline, identical to the import write: normalized, then stemmed —
-/// index and query stems cannot drift because both sides call this one function.
 fn normalized_quoted_terms(terms: &[String]) -> String {
     quoted_terms(
         &terms
             .iter()
-            .map(|term| stem_tokens(&normalize_search_text(term)))
+            .map(|term| stem_normalized(term))
             .collect::<Vec<_>>(),
     )
 }
@@ -363,7 +362,7 @@ fn hybrid_rows(
 ) -> Result<Vec<SearchHit>, rusqlite::Error> {
     let keyword = fts_rows(conn, query, cutoff, decision)?;
     let twin = twin_rows(conn, decision, scopes, cutoff)?;
-    let keyword = merge_raw_first(keyword, twin);
+    let keyword = dedup_keep_first(keyword.into_iter().chain(twin));
     let Some(query_vector) = query_vector else {
         return Ok(keyword);
     };
@@ -374,15 +373,6 @@ fn hybrid_rows(
             Ok(keyword)
         }
     }
-}
-
-/// Raw keyword hits keep their order and their row; twin-only hits append in twin rank order.
-fn merge_raw_first(raw: Vec<SearchHit>, twin: Vec<SearchHit>) -> Vec<SearchHit> {
-    let mut seen = std::collections::HashSet::new();
-    raw.into_iter()
-        .chain(twin)
-        .filter(|hit| seen.insert(hit.message_id.clone()))
-        .collect()
 }
 
 /// The stemmed twin of fts_rows: French-inflected terms whose exact surface form is absent from
@@ -667,13 +657,6 @@ fn query_hits(
     rows.collect()
 }
 
-fn dedup_keep_best(rows: Vec<SearchHit>) -> Vec<SearchHit> {
-    let mut seen = std::collections::HashSet::new();
-    rows.into_iter()
-        .filter(|hit| seen.insert(hit.message_id.clone()))
-        .collect()
-}
-
 /// Newest-first rows collapsed to one per sender, PEOPLE FIRST: every person sender in the
 /// window claims a slot before automated senders fill the rest, so a day of machine mail cannot
 /// bury the humans out of a listing card; separated by the shared classification cascade.
@@ -771,11 +754,9 @@ mod tests {
                     "UPDATE messages SET subject = 'Facture du mois', sender_name = 'Camille Four',
                             subject_normalized = ?1, body_text_normalized = ?2, sender_name_normalized = ?3",
                     rusqlite::params![
-                        stem_tokens(&normalize_search_text("Facture du mois")),
-                        stem_tokens(&normalize_search_text(
-                            "Voici la facture du mois de mars."
-                        )),
-                        stem_tokens(&normalize_search_text("Camille Four"))
+                        stem_normalized("Facture du mois"),
+                        stem_normalized("Voici la facture du mois de mars."),
+                        stem_normalized("Camille Four")
                     ],
                 )
                 .unwrap();

@@ -5,8 +5,7 @@
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
 
-use crate::store::normalize::normalize_search_text;
-use crate::store::stem::stem_tokens;
+use crate::store::stem::stem_normalized;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,33 +29,39 @@ pub struct SearchHit {
     pub sender_display: Option<String>,
 }
 
-/// Shared core of both FTS consumers: the hit columns, the join to messages, and the MATCH term.
-/// Column weights live in the table's persistent rank config, so the rank value is the
-/// `messages_fts.rank` hidden column; snippet(-1) auto-selects the best column. Both stay
-/// table-qualified because callers append filters, ordering, and LIMIT around the join.
-pub(crate) const FTS_MATCH_SQL: &str =
-    "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary,
-                m.recipients, m.date_received,
-                COALESCE(mb.kind = 'sent', 0),
-                snippet(messages_fts, -1, '', '', '…', 24),
-                messages_fts.rank AS rank,
-                substr(m.body_text, 1, 300),
-                m.sender_name
-         FROM messages_fts JOIN messages m ON m.mail_rowid = messages_fts.rowid
-         LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-         WHERE messages_fts MATCH ?1 AND m.deleted = 0";
+/// Collapses an ordered hit pool to one row per message id, keeping the first occurrence,
+/// in first-seen order.
+pub(crate) fn dedup_keep_first(hits: impl IntoIterator<Item = SearchHit>) -> Vec<SearchHit> {
+    let mut seen = std::collections::HashSet::new();
+    hits.into_iter()
+        .filter(|hit| seen.insert(hit.message_id.clone()))
+        .collect()
+}
 
-/// The same hit columns over the normalized twin table, which carries the
-/// stemmed French twins; French-inflected queries that miss the raw table
-/// match here.
-pub(crate) const FTS_MATCH_SQL_NORMALIZED: &str =
-    "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary, m.recipients, m.date_received,
-            COALESCE(mb.kind = 'sent', 0),
-            snippet(messages_fts_normalized, -1, '', '', '…', 24),
-            messages_fts_normalized.rank AS rank, substr(m.body_text, 1, 300), m.sender_name
-     FROM messages_fts_normalized JOIN messages m ON m.mail_rowid = messages_fts_normalized.rowid
-     LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id
-     WHERE messages_fts_normalized MATCH ?1 AND m.deleted = 0";
+/// The hit columns, the join to messages, and the MATCH term, table-qualified so callers can
+/// append filters, ordering, and LIMIT around the join.
+macro_rules! fts_match_sql {
+    ($table:literal) => {
+        concat!(
+            "SELECT m.mail_rowid, m.message_id, m.subject, m.sender, m.summary, m.recipients, \
+             m.date_received, COALESCE(mb.kind = 'sent', 0), snippet(",
+            $table,
+            ", -1, '', '', '…', 24), ",
+            $table,
+            ".rank AS rank, substr(m.body_text, 1, 300), m.sender_name FROM ",
+            $table,
+            " JOIN messages m ON m.mail_rowid = ",
+            $table,
+            ".rowid LEFT JOIN mailboxes mb ON mb.mail_rowid = m.mailbox_id WHERE ",
+            $table,
+            " MATCH ?1 AND m.deleted = 0"
+        )
+    };
+}
+
+pub(crate) const FTS_MATCH_SQL: &str = fts_match_sql!("messages_fts");
+/// The twin of [`FTS_MATCH_SQL`] over the stemmed French twin table.
+pub(crate) const FTS_MATCH_SQL_NORMALIZED: &str = fts_match_sql!("messages_fts_normalized");
 
 pub(crate) fn search(
     conn: &Connection,
@@ -75,7 +80,7 @@ pub(crate) fn search(
             &fts_safe_query(raw_query),
         )?,
     };
-    let normalized_query = fts_safe_query(&stem_tokens(&normalize_search_text(raw_query)));
+    let normalized_query = fts_safe_query(&stem_normalized(raw_query));
     let twin_hits = if normalized_query.is_empty() {
         Vec::new()
     } else {
@@ -86,11 +91,8 @@ pub(crate) fn search(
             &normalized_query,
         )?
     };
-    let mut seen = std::collections::HashSet::new();
-    Ok(raw_hits
+    Ok(dedup_keep_first(raw_hits.into_iter().chain(twin_hits))
         .into_iter()
-        .chain(twin_hits)
-        .filter(|hit| seen.insert(hit.message_id.clone()))
         .take(limit as usize)
         .collect())
 }
@@ -139,7 +141,7 @@ pub(crate) fn fts_safe_query(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::stem::stem_tokens;
+    use crate::store::normalize::normalize_search_text;
     use crate::store::testutil::crafted;
 
     fn insert_row(
@@ -152,11 +154,10 @@ mod tests {
         french_twins: bool,
     ) {
         let twin = |text: &str| {
-            let normalized = normalize_search_text(text);
             if french_twins {
-                stem_tokens(&normalized)
+                stem_normalized(text)
             } else {
-                normalized
+                normalize_search_text(text)
             }
         };
         conn.execute(
