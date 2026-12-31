@@ -313,8 +313,30 @@ fn reply_subject(envelope_subject: &str, parent_subject: &str) -> String {
 /// Peel every leading `Re:` (case-insensitive) plus following space.
 pub fn strip_reply_prefix(subject: &str) -> String {
     let mut rest = subject.trim_start_matches([' ', '\t']);
-    while rest.len() >= 3 && rest[..3].eq_ignore_ascii_case("re:") && rest.is_char_boundary(3) {
+    while rest.len() >= 3 && rest.is_char_boundary(3) && rest[..3].eq_ignore_ascii_case("re:") {
         rest = rest[3..].trim_start_matches([' ', '\t']);
     }
     rest.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_reply_prefix;
+
+    #[test]
+    fn multibyte_char_at_prefix_boundary_leaves_subject_unchanged() {
+        assert_eq!(strip_reply_prefix("Re—studio"), "Re—studio");
+    }
+
+    #[test]
+    fn ascii_reply_prefix_strips_repeatedly() {
+        assert_eq!(
+            strip_reply_prefix("Re: Re: Prêt matériel studio"),
+            "Prêt matériel studio"
+        );
+        assert_eq!(
+            strip_reply_prefix("résumé de la réunion"),
+            "résumé de la réunion"
+        );
+    }
 }
