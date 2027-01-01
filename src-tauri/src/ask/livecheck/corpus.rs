@@ -1,76 +1,3 @@
-//! Corpus battery provisioning: builds a store from the frozen eval
-//! corpus exactly the way the eval client does, so the livecheck
-//! battery can run against corpus fixtures with a pinned clock.
-//!
-//! # Procedure (dev machine, live model)
-//!
-//! ```text
-//! # 1. Provision the corpus store (ingest → pipeline → seed; minutes
-//! #    with the real model; re-run fails until the store is removed):
-//! LIVECHECK_SIDECAR_CMD="/ABS/PATH/AnyMatter/src-tauri/resources/swiftlm \
-//!   --host 127.0.0.1 --model mlx-community/Qwen3.5-4B-4bit" \
-//!   cargo test --manifest-path src-tauri/Cargo.toml livecheck_corpus_provision \
-//!   -- --ignored --nocapture
-//!
-//! # 2. Run the battery on the corpus store (isolated out dir so the
-//! #    corpus baseline never touches the real-store baseline):
-//! #    LIVECHECK_OUT_DIR is optional here: any LIVECHECK_STORE other
-//! #    than the app's derives its default out dir beside the store,
-//! #    never the real battery's ~/.anymatter-livecheck (a parentless
-//! #    store path falls back to ~/.anymatter-livecheck-scratch, also
-//! #    never the real battery dir). The explicit value below simply
-//! #    keeps artifacts grouped under "corpus".
-//! #    The clock needs NO env var: provisioning stamps the corpus
-//! #    manifest's observed_as_of beside the store, and the battery
-//! #    pins itself from it (ANYMATTER_FIXED_NOW still overrides).
-//! LIVECHECK_STORE="$HOME/.anymatter-livecheck/corpus-store/anymatter.db" \
-//!   LIVECHECK_CONTACT=marc.tremblay@halcyoncafe.example \
-//!   LIVECHECK_OUT_DIR="$HOME/.anymatter-livecheck/corpus" \
-//!   LIVECHECK_SIDECAR_CMD="/ABS/PATH/AnyMatter/src-tauri/resources/swiftlm \
-//!     --host 127.0.0.1 --model mlx-community/Qwen3.5-4B-4bit" \
-//!   cargo test --manifest-path src-tauri/Cargo.toml livecheck_run \
-//!   -- --ignored --nocapture
-//! ```
-//!
-//! `LIVECHECK_CORPUS_DIR` (default the repo's frozen
-//! `anymatter_eval/scenarios/northlight-machine`) and
-//! `LIVECHECK_CORPUS_STORE` (default
-//! `~/.anymatter-livecheck/corpus-store/anymatter.db`) scope step 1.
-//!
-//! # LIVECHECK_CONTACT fixture (pinned on the frozen corpus)
-//!
-//! A corpus fixture contact needs BOTH (i) owner-sent mail to the
-//! address and (ii) a multi-message newest conversation (<8 members,
-//! every member with subject + sender display). With cross-import
-//! conversation joining, `marc.tremblay@halcyoncafe.example`
-//! satisfies both: five owner-sent mails ground the sent question,
-//! and his newest involving mail — the owner's sent reply E023 —
-//! threads with its corpus-side parent E022 (References carry
-//! e022), so his newest conversation is the two-member E022+E023
-//! exchange and the multi-row rendering path IS exercised. See
-//! `marc_newest_conversation_is_the_joined_thread_after_cross_import`,
-//! which pins the evidence. chantal.dubois and olivier.girard also
-//! qualify (each joined a two-member thread); devi.rao and
-//! amelie.lavoie fail condition (ii) — each one's newest
-//! involving mail is a late-2025 OOO auto-reply that references
-//! nothing.
-//!
-//! # Why the seed mapping lives here (and not a call into
-//! # anymatter_eval)
-//!
-//! src-tauri cannot depend on anymatter_eval (the app must not
-//! depend on its eval harness), and shelling out would need a new
-//! dumper binary inside anymatter_eval. The laws being duplicated
-//! are small — a class mapping keyed on sender person-hood and
-//! human-class participation, plus the Message-ID minting ported
-//! verbatim from `anymatter_eval/src/format/threading.rs`
-//! (`message_id_from_parts` over manifest columns) — and drift is
-//! pinned from both ends: synthetic-row unit tests below, a
-//! frozen-corpus count test mirroring anymatter_eval's own pin
-//! (`anymatter_eval/src/client/seeds.rs`: 156 seeds, 89/13/26/28),
-//! and an mbox-membership test proving every seed mid is the exact
-//! Message-ID the frozen emission carries.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -83,9 +10,8 @@ use crate::headless::{
     import_mbox, open_store, seed_sender_facts, MailboxKind, PipelineRunner, SenderClassSeed,
 };
 
-/// Extraction + filing + embeddings over 155 corpus messages with the
-/// real model: the eval client's phases run tens of minutes, so the
-/// provision wait is generous and hard-stopped.
+/// Extraction, filing and embeddings over the corpus with the real model: the eval client's phases
+/// run tens of minutes, so the provision wait is generous and hard-stopped.
 const PIPELINE_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 
 /// The manifest meta key carrying the corpus's observation date — the
@@ -623,6 +549,8 @@ fn provision_corpus_store_inner() -> PathBuf {
         doc.resolved,
         pin
     );
+    // A corpus fixture contact needs owner-sent mail to the address and a multi-message newest
+    // conversation under eight members.
     println!(
         "livecheck-corpus: battery (clock pins itself; ANYMATTER_FIXED_NOW overrides):\n  \
           LIVECHECK_STORE=\"{}\" \\\n  \
@@ -1095,27 +1023,9 @@ mod tests {
         }
     }
 
-    /// THE FIXTURE, pinned: with cross-import conversation joining,
-    /// marc — the designated LIVECHECK_CONTACT — keeps a multi-member
-    /// newest conversation and the corpus battery exercises the
-    /// multi-row rendering path. His newest exchange is the 2026
-    /// Halcyon terrace chain: corpus-side E191+E192, joined by the
-    /// owner-sent replies E201 and E205 (the follow-ups carrying
-    /// In-Reply-To). The joined E022+E023 exchange stays
-    /// older. chantal's newest conversation is her 2026 calendar
-    /// invite E188 joined by the owner-sent reply E202 — two members.
-    /// The planted promise pair still stays split — a corpus-side
-    /// reply whose owner-sent parent imports second never joins,
-    /// because cross-import joins key on stored own message-ids,
-    /// which a reply imported before its parent never matches.
-    /// olivier and devi keep singleton newest conversations (their
-    /// newest entries reference nothing: olivier's 2026 OOO, devi's
-    /// late-2025 OOO — both newer than the owner-sent replies that
-    /// join their older exchanges). amelie's newest is her April note
-    /// joined by the owner-sent reply E203 — two members. If corpus
-    /// surgery or threading changes any of this, this test breaks
-    /// deliberately — revisit the designated contact and the module
-    /// docs together.
+    /// The designated LIVECHECK_CONTACT keeps a multi-member newest conversation, so the battery
+    /// exercises the multi-row rendering path. Cross-import joins key on stored own message-ids,
+    /// so a reply imported before its parent never joins.
     #[test]
     fn marc_newest_conversation_is_the_joined_thread_after_cross_import() {
         let dir = scenario();
@@ -1146,13 +1056,9 @@ mod tests {
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 4),
-            // Chantal's newest conversation is her 2026 calendar invite
-            // E188 joined by the owner-sent reply E202. The older planted
-            // promise pair also stays split into singletons: it
-            // imports reply-first (the corpus reply lands with
-            // corpus.mbox, the owner-sent parent with sent.mbox), and
-            // cross-import joins key on stored own message-ids, which
-            // a reply imported before its parent never matches.
+            // Chantal's promise pair imports reply-first (corpus reply, then the
+            // sent-mbox parent) and stays split. The invite thread is her newest
+            // conversation.
             ("chantal.dubois@fondationriviere.example", 2),
             ("amelie.lavoie@northlightstudio.example", 2),
         ]
@@ -1182,11 +1088,7 @@ mod tests {
             );
         }
 
-        // The designated default contact: marc's newest conversation
-        // is the joined 2026 Halcyon terrace chain — E191 on
-        // 2026-06-08 10:05 UTC, its In-Reply-To follow-up E192 on
-        // 17:20 UTC, then the owner-sent replies E201 (2026-06-09
-        // 09:15 UTC) and E205 (2026-08-18 14:20 UTC), oldest first.
+        // The designated LIVECHECK_CONTACT's newest conversation, oldest first.
         let marc = store
             .with_conn(|conn| {
                 super::super::contact_conversation_facts(conn, "marc.tremblay@halcyoncafe.example")

@@ -14,7 +14,7 @@ pub fn search_mail(store: &Store, terms: &str, limit: u32) -> Result<SearchMailD
         return Err("store inactive".to_string());
     }
     let hits = store
-        .with_conn(|conn| crate::store::search::search(conn, terms, limit))
+        .with_conn(|conn| crate::store::search::search_messages(conn, terms, limit))
         .ok_or("store inactive")?
         .map_err(|_| "search failed".to_string())?;
     Ok(SearchMailDoc {

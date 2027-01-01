@@ -1,8 +1,3 @@
-//! The AnyMatter-owned store: one SQLite database holding the imported archive's FTS index and classification
-//! ledger; opens at startup when a database file exists, on the first import otherwise — no separate flag file
-//! or permission. PRIVACY: `StoreStatus` carries counts, ids, and error strings only, never message-derived
-//! text.
-
 pub(crate) mod body_sync;
 pub(crate) mod embedding_sync;
 pub(crate) mod facts;
@@ -14,7 +9,6 @@ pub(crate) mod kb;
 // the API stays unwired until the triage surface consumes it.
 #[allow(dead_code)]
 pub(crate) mod ledger;
-#[allow(dead_code)]
 pub(crate) mod normalize;
 // The occasions detector runs from the rebuild funnel; the user-correction API is store-only
 // until the tags surface wires it.
@@ -49,6 +43,7 @@ pub struct Store {
     inner: Mutex<StoreInner>,
 }
 
+/// Counts, ids, timestamps, flags, a fixed scope name, and error strings only; never message-derived text.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreStatus {
@@ -166,7 +161,8 @@ impl Store {
     }
 }
 
-/// Counts and ids only. Errors degrade to zero, never panic (the release profile aborts on panic).
+/// Counts, ids, timestamps, flags, a fixed scope name, and error strings only; never message-derived text.
+/// Errors degrade to zero, never panic (the release profile aborts on panic).
 fn status_of(g: &StoreInner) -> StoreStatus {
     let Some(conn) = g.conn.as_ref() else {
         return StoreStatus {

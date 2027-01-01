@@ -9,7 +9,7 @@ fn stemmer() -> &'static Stemmer {
     STEMMER.get_or_init(|| Stemmer::create(Algorithm::French))
 }
 
-pub(crate) fn stem_tokens(normalized_text: &str) -> String {
+fn stem_tokens(normalized_text: &str) -> String {
     normalized_text
         .split_whitespace()
         .map(|token| stemmer().stem(token).into_owned())
