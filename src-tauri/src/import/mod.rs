@@ -13,6 +13,7 @@ use crate::body::clean_message_bytes;
 use crate::store::body_sync::BODIES_DERIVATION_VERSION;
 use crate::store::normalize::normalize_search_text;
 use crate::store::schema::IMPORT_CONVERSATION_BAND_BASE;
+use crate::store::stem::stem_normalized;
 use crate::store::typefloor::{clear_type_floor, floor_type, stamp_type_floor};
 use crate::store::{now_unix_ms, Store};
 use mboxrd::read_mboxrd;
@@ -529,11 +530,15 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
             };
             // date_received mirrors date_sent — an mbox carries no separate arrival time.
             let date = row.date_sent;
-            let subject_normalized =
-                normalize_search_text(row.subject.as_deref().unwrap_or_default());
-            let body_text_normalized = normalize_search_text(body_text.unwrap_or_default());
+            let french = french_detected(
+                body_text,
+                row.subject.as_deref().unwrap_or_default(),
+                row.sender_name.as_deref().unwrap_or_default(),
+            );
+            let subject_normalized = twin_text(row.subject.as_deref().unwrap_or_default(), french);
+            let body_text_normalized = twin_text(body_text.unwrap_or_default(), french);
             let sender_name_normalized =
-                normalize_search_text(row.sender_name.as_deref().unwrap_or_default());
+                twin_text(row.sender_name.as_deref().unwrap_or_default(), french);
             insert_message
                 .execute(params![
                     mail_rowid,
@@ -646,6 +651,22 @@ fn sanitize_stem(name: &str) -> String {
         "mbox".to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+fn french_detected(body_text: Option<&str>, subject: &str, sender_name: &str) -> bool {
+    let probe = match body_text {
+        Some(text) if !text.trim().is_empty() => std::borrow::Cow::Borrowed(text),
+        _ => std::borrow::Cow::Owned(format!("{subject} {sender_name}")),
+    };
+    whatlang::detect(probe.as_ref()).is_some_and(|info| info.lang() == whatlang::Lang::Fra)
+}
+
+fn twin_text(raw_text: &str, french: bool) -> String {
+    if french {
+        stem_normalized(raw_text)
+    } else {
+        normalize_search_text(raw_text)
     }
 }
 
@@ -2082,68 +2103,77 @@ mod tests {
     }
 
     #[test]
-    fn imported_rows_carry_their_normalized_twins() {
+    fn imported_twins_stem_french_bodies_and_keep_others_normalized_only() {
         let (store, dir) = store_with("twin-import");
         import_mbox_bytes(&store, &parity_mbox(), "Parity Mail", MailboxKind::Archive).unwrap();
         import_mbox_bytes(&store, &french_mbox(), "French Mail", MailboxKind::Archive).unwrap();
 
         store
             .with_conn(|conn| {
+                let twins = |rfc: &str| -> (String, String, String) {
+                    conn.query_row(
+                        "SELECT subject_normalized, body_text_normalized, sender_name_normalized
+                           FROM messages WHERE rfc_message_id = ?1",
+                        [rfc],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap()
+                };
+                assert_eq!(
+                    twins("french-root@example.test"),
+                    (
+                        "anne prochain a paris".to_string(),
+                        "la factur elev a 1250.50 € pour oeuvr commande".to_string(),
+                        "camill four".to_string()
+                    ),
+                    "the French-detected body stems all three twins"
+                );
+                assert_eq!(
+                    twins("root@example.test"),
+                    (
+                        normalize_search_text("Parity quarterly check"),
+                        normalize_search_text("The quarterly xenonflax body."),
+                        normalize_search_text("Ann One")
+                    ),
+                    "an English body keeps twins equal to the normalize-only pipeline"
+                );
+
+                // Every imported row's twin is one of the two legal
+                // pipelines of its raw column — normalized, or normalized-then-stemmed.
                 let mut stmt = conn
                     .prepare(
-                        "SELECT subject, body_text, sender_name,
-                                subject_normalized, body_text_normalized, sender_name_normalized
-                           FROM messages ORDER BY mail_rowid",
+                        "SELECT subject, body_text, sender_name, subject_normalized,
+                                body_text_normalized, sender_name_normalized FROM messages",
                     )
                     .unwrap();
-                let rows = stmt
-                    .query_map([], |r| {
-                        Ok((
-                            r.get::<_, Option<String>>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, Option<String>>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                            r.get::<_, String>(5)?,
-                        ))
-                    })
-                    .unwrap()
-                    .collect::<Result<Vec<_>, _>>()
-                    .unwrap();
-                assert!(!rows.is_empty());
-                for (subject, body_text, sender_name, subject_normalized, body_text_normalized, sender_name_normalized) in rows {
-                    assert_eq!(
-                        subject_normalized,
-                        normalize_search_text(subject.as_deref().unwrap_or_default()),
-                        "subject_normalized {subject_normalized:?} of subject {subject:?}"
-                    );
-                    assert_eq!(
-                        body_text_normalized,
-                        normalize_search_text(body_text.as_deref().unwrap_or_default()),
-                        "body_text_normalized {body_text_normalized:?} of body {body_text:?}"
-                    );
-                    assert_eq!(
-                        sender_name_normalized,
-                        normalize_search_text(sender_name.as_deref().unwrap_or_default()),
-                        "sender_name_normalized {sender_name_normalized:?} of sender name {sender_name:?}"
-                    );
+                let mut rows = stmt.query([]).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    let cell =
+                        |c: usize| row.get::<_, Option<String>>(c).unwrap().unwrap_or_default();
+                    for (raw, twin) in [(cell(0), cell(3)), (cell(1), cell(4)), (cell(2), cell(5))]
+                    {
+                        assert!(
+                            twin == normalize_search_text(&raw) || twin == stem_normalized(&raw),
+                            "twin {twin:?} of {raw:?} is neither legal pipeline"
+                        );
+                    }
                 }
             })
             .unwrap();
 
-        // The twin index answers a term that exists only in normalized form: the elided, accented subject word carries no standalone ASCII token in any raw column.
+        // The twin index answers a term that exists only in normalized+stemmed form: the elided, accented subject word carries no standalone ASCII token in any raw column.
         let twin_hits: i64 = store
             .with_conn(|conn| {
                 conn.query_row(
                     "SELECT COUNT(*) FROM messages_fts_normalized
-                      WHERE messages_fts_normalized MATCH 'annee'",
+                      WHERE messages_fts_normalized MATCH 'anne'",
                     [],
                     |r| r.get(0),
                 )
                 .unwrap()
             })
             .unwrap();
-        assert_eq!(twin_hits, 1, "the twin index finds the normalized term");
+        assert_eq!(twin_hits, 1, "the twin index finds the stemmed term");
         let raw_carriers: i64 = store
             .with_conn(|conn| {
                 conn.query_row(
@@ -2178,7 +2208,7 @@ mod tests {
             .with_conn(|conn| {
                 conn.query_row(
                     "SELECT COUNT(*) FROM messages_fts_normalized
-                      WHERE messages_fts_normalized MATCH '{sender_name} : camille'",
+                      WHERE messages_fts_normalized MATCH '{sender_name} : camill'",
                     [],
                     |r| r.get(0),
                 )
@@ -2191,6 +2221,30 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn empty_body_detection_falls_back_to_subject_and_sender_name() {
+        // Empty bodies detect on the joined subject and sender name.
+        assert!(french_detected(
+            Some("   "),
+            "Facture du mois",
+            "Camille Four"
+        ));
+        assert!(french_detected(None, "Facture du mois", "Camille Four"));
+        assert!(!french_detected(None, "Quarterly check", "Ann One"));
+    }
+
+    #[test]
+    fn twin_text_stems_when_french_and_normalizes_otherwise() {
+        assert_eq!(
+            twin_text("Facture du mois", true),
+            stem_normalized("Facture du mois")
+        );
+        assert_eq!(
+            twin_text("Quarterly check", false),
+            normalize_search_text("Quarterly check")
+        );
     }
 
     #[test]
