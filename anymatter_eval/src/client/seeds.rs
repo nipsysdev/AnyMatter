@@ -420,9 +420,7 @@ mod tests {
         assert_eq!(mids.len(), payload.len(), "mids are unique");
     }
 
-    /// The corpus sender-list window past the pinned cutoff holds at least one human-classified
-    /// and at least one automated-classified sender; the livecheck corpus battery builds its
-    /// automated-sender fixture from these rows.
+    /// The livecheck corpus battery builds its automated-sender fixture from these rows.
     #[test]
     fn fixture_final_fourteen_days_sender_inventory_is_pinned() {
         let manifest: ExpectedManifest =

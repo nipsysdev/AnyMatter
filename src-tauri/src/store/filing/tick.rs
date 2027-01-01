@@ -1,14 +1,3 @@
-//! Filing tick: claim ONE conversation via the scheduler, run the LLM outside the store lock, land ledger +
-//! observations + bookkeeping in one transaction; the anchor initializes once and never moves. Scheduler state
-//! and wait counters live in sync_state — a mail rebuild wipes them and aging restarts deterministically.
-//! Transport breaker mirrors extraction; defer budget: first-sync backlog never creates a window, any other
-//! undecided send-back ages past FILING_DEFER_BUDGET to defer terminals (keys pruned with the claimable set).
-//! Singleton key law: unthreaded messages key as -ABS(message_id), uncollidable — the kb ledger stores that
-//! same key, so replay reproduces the membership. Ledger: matters move only through kb writer APIs; a user
-//! unfile beats a later model file and the pipeline never re-asks; the model's single-message mentions
-//! deliberately do not feed the contact-name survivorship tiers. PRIVACY: codes and counts; the one
-//! storage-error log line is message-free only because search_messages() discards the content-bearing MATCH error.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
@@ -34,7 +23,7 @@ const RETRY_STREAK_CONV_KEY: &str = "filing_retry_streak_conv";
 const RETRY_STREAK_COUNT_KEY: &str = "filing_retry_streak_count";
 const DEFER_SINCE_KEY_PREFIX: &str = "filing_defer_since:";
 /// Consecutive retryable attempts on one conversation before the streak lands a `transport`
-/// terminal for its claimable messages.
+/// terminal for its claimable messages. Mirrors extraction's transport breaker.
 const FILING_MAX_RETRYABLE: i64 = 3;
 /// Wall-clock budget per conversation for ticks that defer without deciding: past it, the conversation's
 /// claimable members stamp `defer` and the drain moves on; backlog defers never create the window and refresh
@@ -166,6 +155,7 @@ pub(crate) fn filing_tick_with_budget(
         }
     };
 
+    // The model call runs outside the store lock.
     match assign_with_retry(&inputs.summary, &inputs.candidates, llm) {
         FilingResult::Fatal(LlmCallError::Retryable) => {
             handle_retryable(store, &claimed, now_unix_ms)
@@ -214,6 +204,7 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
             |r| r.get(0),
         )
         .optional()?;
+    // The anchor initializes once and never moves.
     let anchor_ms = match stored_anchor {
         Some(anchor) => anchor,
         None => {
@@ -227,6 +218,8 @@ fn claim(conn: &Connection) -> Result<Option<ClaimedConversation>, SyncError> {
 
     let mut scan: HashMap<i64, (i64, BTreeSet<i64>)> = HashMap::new();
     {
+        // Unthreaded messages key as -ABS(message_id), uncollidable.
+        // The kb ledger stores that same key: replay reproduces the membership.
         let sql = format!(
             "SELECT CASE WHEN m.conversation_id IS NULL OR m.conversation_id <= 0
                          THEN -ABS(m.message_id) ELSE m.conversation_id END AS conv,
@@ -308,6 +301,8 @@ fn max_message_date(conn: &Connection) -> Result<Option<i64>, SyncError> {
     )
 }
 
+/// Scheduler state and wait counters live in sync_state.
+/// A mail rebuild wipes them: aging restarts deterministically.
 fn load_scheduler_state(conn: &Connection) -> Result<SchedulerState, SyncError> {
     let picks = state_get(conn, FILING_CURSOR_KEY)?;
     let mut waits = BTreeMap::new();
@@ -484,6 +479,7 @@ fn member_settleable(conn: &Connection, message_id: i64) -> bool {
 
 /// The exact stderr line for one storage error on the prompt-input path: fixed code, the
 /// conversation's internal id, and the storage error string — never message-derived text.
+/// Message-free because search_messages() discards the content-bearing MATCH error.
 fn prompt_input_error_line(conversation_id: i64, error: &SyncError) -> String {
     format!(
         "[anymatter:filing] prompt inputs unavailable (code=filing-prompt-inputs conversation={conversation_id} error={error})"
@@ -644,8 +640,9 @@ fn sender_class_fact(conn: &Connection, message_id: i64) -> Option<String> {
 
 /// Land one decision: create the matter when the model chose create, file the conversation ONCE, write the
 /// surviving observations through the verified seam (failures drop and count), stamp every claimable member
-/// filed, reset the streak. A TagsOnly decision creates and joins nothing: observations still land, and the
-/// members stamp state `tags_only` — decided, never re-claimed at this filing version.
+/// filed, reset the streak. Ledger, observations, and bookkeeping land in one transaction. A TagsOnly decision
+/// creates and joins nothing: observations still land, and the members stamp state `tags_only` — decided,
+/// never re-claimed at this filing version.
 fn write_filed(
     store: &Store,
     model_id: Option<&str>,
@@ -692,6 +689,8 @@ fn write_filed(
             )?;
         }
         for observation in observations {
+            // Model single-message mentions deliberately stay out of the contact-name
+            // survivorship tiers.
             let input = VerifiedFactIn {
                 subject_entity_id: None,
                 subject_address: inputs.summary.from_address.as_deref(),

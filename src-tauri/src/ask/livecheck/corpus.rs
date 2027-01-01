@@ -1056,8 +1056,9 @@ mod tests {
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 4),
-            // Chantal's older promise pair imports reply-first (corpus reply, then the
-            // sent-mbox parent) and stays split, so the calendar invite stays her newest.
+            // Chantal's promise pair imports reply-first (corpus reply, then the
+            // sent-mbox parent) and stays split. The invite thread is her newest
+            // conversation.
             ("chantal.dubois@fondationriviere.example", 2),
             ("amelie.lavoie@northlightstudio.example", 2),
         ]

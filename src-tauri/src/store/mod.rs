@@ -43,7 +43,7 @@ pub struct Store {
     inner: Mutex<StoreInner>,
 }
 
-/// Counts, ids, and error strings only; never message-derived text.
+/// Counts, ids, timestamps, flags, a fixed scope name, and error strings only; never message-derived text.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreStatus {
@@ -161,7 +161,8 @@ impl Store {
     }
 }
 
-/// Counts and ids only. Errors degrade to zero, never panic (the release profile aborts on panic).
+/// Counts, ids, timestamps, flags, a fixed scope name, and error strings only; never message-derived text.
+/// Errors degrade to zero, never panic (the release profile aborts on panic).
 fn status_of(g: &StoreInner) -> StoreStatus {
     let Some(conn) = g.conn.as_ref() else {
         return StoreStatus {
