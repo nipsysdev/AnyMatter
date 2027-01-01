@@ -14,7 +14,6 @@ pub(crate) mod kb;
 // the API stays unwired until the triage surface consumes it.
 #[allow(dead_code)]
 pub(crate) mod ledger;
-#[allow(dead_code)]
 pub(crate) mod normalize;
 // The occasions detector runs from the rebuild funnel; the user-correction API is store-only
 // until the tags surface wires it.
