@@ -183,12 +183,12 @@ fn import_mbox_bytes_with_progress(
         eprintln!("[anymatter:import] failed ({})", ImportError::Superseded);
         return Err(ImportError::Superseded);
     }
-    let stem = sanitize_stem(name);
+    let mailbox_name = sanitize_mailbox_name(name);
     let outcome = store.with_conn(|conn| {
         write_import(
             conn,
             ImportBatch {
-                stem: &stem,
+                stem: &mailbox_name,
                 kind,
                 parsed: &parsed,
                 bodies: &bodies,
@@ -632,9 +632,8 @@ fn write_import(conn: &Connection, batch: ImportBatch<'_>) -> Result<ImportRepor
     })
 }
 
-/// Mailbox stem → URL-safe segment: keep ASCII alphanumerics and `_`, collapse other runs to one
-/// `-`, fall back to `mbox`.
-fn sanitize_stem(name: &str) -> String {
+/// Mailbox name to URL-safe segment: keep ASCII alphanumerics and underscore, collapse other runs to one dash, fall back to mbox.
+fn sanitize_mailbox_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut last_dash = false;
     for ch in name.chars() {
@@ -1886,13 +1885,13 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_stem_shapes_urls() {
-        assert_eq!(sanitize_stem("Parity Mail"), "Parity-Mail");
-        assert_eq!(sanitize_stem("  "), "mbox");
-        assert_eq!(sanitize_stem("---"), "mbox");
-        assert_eq!(sanitize_stem("a--b!.mbox"), "a-b-mbox");
-        assert_eq!(sanitize_stem("Inbox_2026"), "Inbox_2026");
-        assert_eq!(sanitize_stem("Bä old"), "B-old");
+    fn sanitize_mailbox_name_shapes_urls() {
+        assert_eq!(sanitize_mailbox_name("Parity Mail"), "Parity-Mail");
+        assert_eq!(sanitize_mailbox_name("  "), "mbox");
+        assert_eq!(sanitize_mailbox_name("---"), "mbox");
+        assert_eq!(sanitize_mailbox_name("a--b!.mbox"), "a-b-mbox");
+        assert_eq!(sanitize_mailbox_name("Inbox_2026"), "Inbox_2026");
+        assert_eq!(sanitize_mailbox_name("Bä old"), "B-old");
     }
 
     /// The sniff capture rides the import: one populated message_sniff_headers row per message.
