@@ -492,9 +492,7 @@ CREATE TABLE sources (
 );
 CREATE UNIQUE INDEX idx_sources_one_active ON sources(active) WHERE active = 1;
 
--- ask traces: one derived diagnosis row per GUI ask, keyed on the request id. No FK — message
--- ids are data (same convention as the KB-adjacent tables). Wiped with the store on a stamp
--- mismatch; never pruned and subject to no retention setting.
+-- ask traces: derived rows, wiped with the store on a stamp mismatch, no retention.
 CREATE TABLE ask_traces (
     request_id INTEGER PRIMARY KEY,
     created_at_unix_ms INTEGER NOT NULL,
@@ -1001,13 +999,16 @@ mod tests {
     }
 
     #[test]
-    fn ask_trace_rows_roundtrip_and_replace_by_request_id() {
+    fn ask_trace_rows_roundtrip_and_reject_a_duplicate_request_id() {
         let dir = scratch("trace-roundtrip");
         let db = dir.join("anymatter.db");
         let conn = open(&db).unwrap();
         crate::store::trace::insert_ask_trace(&conn, &trace_row(7, "first")).unwrap();
         crate::store::trace::insert_ask_trace(&conn, &trace_row(8, "kept")).unwrap();
-        crate::store::trace::insert_ask_trace(&conn, &trace_row(7, "second")).unwrap();
+        assert!(
+            crate::store::trace::insert_ask_trace(&conn, &trace_row(7, "second")).is_err(),
+            "a colliding id fails instead of erasing the older trace"
+        );
         let (question, count): (String, i64) = conn
             .query_row(
                 "SELECT question, (SELECT COUNT(*) FROM ask_traces) FROM ask_traces
@@ -1016,7 +1017,7 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(question, "second");
+        assert_eq!(question, "first");
         assert_eq!(count, 2);
         drop(conn);
         fs::remove_dir_all(&dir).unwrap();

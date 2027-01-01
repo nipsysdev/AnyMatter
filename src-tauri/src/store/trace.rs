@@ -1,7 +1,6 @@
 use rusqlite::{params, Connection};
 
-/// One stored ask trace, mirroring the ask_traces columns. JSON payloads are
-/// pre-serialized text — the shapes live with the record type in the ask stage.
+/// One stored ask trace; the JSON payloads are pre-serialized shapes from the ask stage.
 pub(crate) struct AskTraceRow {
     pub(crate) request_id: i64,
     pub(crate) created_at_unix_ms: i64,
@@ -16,10 +15,10 @@ pub(crate) struct AskTraceRow {
     pub(crate) dropped_rows: i64,
 }
 
-/// Keyed on request_id: a retried id replaces its earlier row instead of doubling.
+/// A colliding request_id fails the insert and the older row stays; the frontend never retries an id.
 pub(crate) fn insert_ask_trace(conn: &Connection, row: &AskTraceRow) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT OR REPLACE INTO ask_traces (
+        "INSERT INTO ask_traces (
             request_id, created_at_unix_ms, question, lang, tool, outcome,
             router_json, candidates_json, empty_lanes_json, facts_json, dropped_rows
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",

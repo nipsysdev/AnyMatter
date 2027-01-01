@@ -38,7 +38,6 @@ pub(crate) mod sender_list;
 pub(crate) mod senders;
 #[cfg(test)]
 pub(crate) mod test_support;
-/// The ask trace record: one row per GUI ask explaining why the answer came out.
 pub(crate) mod trace_record;
 
 use std::collections::HashMap;

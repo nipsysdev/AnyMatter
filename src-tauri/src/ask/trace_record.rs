@@ -5,8 +5,7 @@ use crate::ask::router_call::RouterTrace;
 use crate::store::trace::AskTraceRow;
 use serde::Serialize;
 
-/// One ask's lane diagnostics: both arms' candidates, the fused list, and the lane flags. The
-/// serialized entry keys are the recorded contract later surfaces read back.
+/// The serialized entry keys are the recorded contract later surfaces read back.
 #[derive(Default)]
 pub(crate) struct LaneDiagnostics {
     pub(crate) fts: Vec<FtsCandidate>,
@@ -49,8 +48,7 @@ pub(crate) struct RerankCandidate {
     pub(crate) above_cut: bool,
 }
 
-/// One ask's full retrieval chain, assembled after the answer is decided and written to the
-/// store as derived data. Nothing here changes ranking; the record only observes it.
+/// One ask's full retrieval chain, assembled after the answer is decided; nothing here changes ranking.
 pub(crate) struct AskTraceRecord {
     request_id: u64,
     created_at_unix_ms: i64,

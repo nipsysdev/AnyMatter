@@ -112,9 +112,7 @@ pub(crate) fn grounded_ask(
     outcome
 }
 
-/// Write the ask's trace row; an instrument must never fail the ask, so any failure is one
-/// fixed log line and the ask's result, events, and form stand untouched. Cancelled and busy
-/// paths never reach here: nothing ran, nothing to explain.
+/// An instrument must never fail the ask: every failure here is one log line.
 fn write_ask_trace(
     store: &Store,
     request_id: Option<u64>,

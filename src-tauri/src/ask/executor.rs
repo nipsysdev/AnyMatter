@@ -17,10 +17,8 @@ use crate::store::search::{
 use crate::store::stem::stem_normalized;
 use crate::store::vec::{knn_search, KnnHit};
 
-// The lane side-channel out of the Search lane: search_decision records the diagnostics of the
-// decision that actually produced the hits (each ladder rung overwrites the previous), and the
-// ask wiring consumes them right after execute. Asks never overlap on one thread, so the cell
-// can never leak across a concurrent retrieval.
+// search_decision records the diagnostics of the decision that produced the hits; the ask
+// wiring consumes them right after execute. Asks never overlap on one thread.
 thread_local! {
     static SEARCH_LANES: std::cell::RefCell<Option<LaneDiagnostics>> =
         const { std::cell::RefCell::new(None) };
@@ -36,7 +34,7 @@ fn record_search_lanes(lanes: LaneDiagnostics) {
     SEARCH_LANES.with(|cell| *cell.borrow_mut() = Some(lanes));
 }
 
-/// above_cut marks the reranker entries whose message made the final displayed set; the rest are near-misses.
+/// above_cut marks the reranker entries that made the displayed set; the rest are near-misses.
 fn mark_displayed(lanes: &mut LaneDiagnostics, hits: &[SearchHit]) {
     let displayed: std::collections::HashSet<&str> =
         hits.iter().map(|hit| hit.message_id.as_str()).collect();
@@ -45,7 +43,7 @@ fn mark_displayed(lanes: &mut LaneDiagnostics, hits: &[SearchHit]) {
     }
 }
 
-/// No truncation: the whole union is fused for the diagnostics and CATCH_SIZE is cut at hydration.
+/// The full fused list feeds the diagnostics; hydration cuts CATCH_SIZE.
 const UNBOUNDED_CATCH: usize = usize::MAX;
 
 pub(crate) struct CountsSummary {
@@ -396,6 +394,7 @@ fn hybrid_rows(
     let raw = fts_rows(conn, query, cutoff, decision)?;
     let twin = twin_rows(conn, decision, scopes, cutoff)?;
     let keyword = merge_keyword_pool(raw, twin);
+    // The fts arm is the merged keyword pool: raw FTS rows plus twin-only rows.
     let fts_candidates: Vec<FtsCandidate> = keyword
         .iter()
         .enumerate()
