@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 
 use crate::ask::hybrid::KNN_MAX_DISTANCE;
-use crate::store::search::{fts_safe_query, search};
+use crate::store::search::{fts_safe_query, search_messages};
 use crate::store::vec::{knn_search, message_chunk_vectors};
 
 /// Combined cap; the lineage matter, when present, takes slot 1.
@@ -154,7 +154,7 @@ fn fts_matters(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let hits = search(conn, &query, FTS_HIT_LIMIT)?;
+    let hits = search_messages(conn, &query, FTS_HIT_LIMIT)?;
     let own: HashSet<i64> = snapshot.message_ids.iter().copied().collect();
     let mut stat: HashMap<i64, (u64, i64)> = HashMap::new();
     let mut lookup = conn.prepare(

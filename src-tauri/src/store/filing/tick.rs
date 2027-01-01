@@ -7,7 +7,7 @@
 //! same key, so replay reproduces the membership. Ledger: matters move only through kb writer APIs; a user
 //! unfile beats a later model file and the pipeline never re-asks; the model's single-message mentions
 //! deliberately do not feed the contact-name survivorship tiers. PRIVACY: codes and counts; the one
-//! storage-error log line is message-free only because search() discards the content-bearing MATCH error.
+//! storage-error log line is message-free only because search_messages() discards the content-bearing MATCH error.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;

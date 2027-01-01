@@ -70,7 +70,7 @@ declare_fts_table!(
     "messages_fts_normalized"
 );
 
-pub(crate) fn search(
+pub(crate) fn search_messages(
     conn: &Connection,
     raw_query: &str,
     limit: u32,
@@ -184,7 +184,7 @@ mod tests {
     }
 
     fn search_hits(conn: &Connection, query: &str) -> Vec<String> {
-        search(conn, query, 10)
+        search_messages(conn, query, 10)
             .unwrap()
             .into_iter()
             .map(|hit| hit.message_id)
@@ -328,7 +328,7 @@ mod tests {
                     &twin_ids[..],
                     "the appended hits follow twin rank order"
                 );
-                let truncated = search(conn, "factures", 1).unwrap();
+                let truncated = search_messages(conn, "factures", 1).unwrap();
                 assert_eq!(truncated[0].message_id, "301", "limit truncates raw-first");
             })
             .unwrap();
