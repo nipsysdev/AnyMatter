@@ -397,10 +397,7 @@ mod tests {
     }
 
     /// The frozen corpus's seed payload: every mapped class counted,
-    /// the person auto-replies and all calendar mail skipped. The
-    /// realism re-freeze adds the DSN-wrapped owner sends and the
-    /// recent-person plantings to person, and the fresh-address
-    /// dilution split across business/system.
+    /// the person auto-replies and all calendar mail skipped.
     #[test]
     fn fixture_payload_counts_match_the_frozen_corpus() {
         let manifest: ExpectedManifest =
@@ -425,21 +422,9 @@ mod tests {
 
     /// FIXTURE VERIFICATION for the corpus sender-list window: the
     /// window past the pinned cutoff must hold ≥1 human-classified
-    /// and ≥1 automated-classified sender for the seeded-facts tier.
-    ///
-    /// On the frozen corpus v2, both halves hold. The human half —
-    /// seven distinct persons with Personal mail in the window
-    /// (damien.rocher, fanny.ollier, lucie.chevalier, sarah.kubler,
-    /// tom.s.ferreira, yohan.demange, yusuf.adeyemi, all → person;
-    /// calendar mail stays unseeded by the calendar rule). The
-    /// automated half — bulletin@meridianbank speaks as both a
-    /// notification (system) and the issue digest (newsletter, newest
-    /// wins), and the corpus-v2 Wise plantings add
-    /// notifications@wise.example money-in/out mail (business). The
-    /// livecheck corpus battery builds its "automated sender in the
-    /// last 14 days" fixture from these rows; if the corpus loses
-    /// in-window machine mail or the mapping changes, this assertion
-    /// breaks and the inventory must be re-derived deliberately.
+    /// and ≥1 automated-classified sender for the seeded-facts tier;
+    /// the livecheck corpus battery builds its "automated sender in
+    /// the last 14 days" fixture from these rows.
     #[test]
     fn fixture_final_fourteen_days_sender_inventory_is_pinned() {
         let manifest: ExpectedManifest =
