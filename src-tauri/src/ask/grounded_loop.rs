@@ -9,7 +9,7 @@ use crate::ask::oneliner;
 use crate::ask::picker;
 use crate::ask::router::RouterDecision;
 use crate::ask::router_call::{Responder, Retrieval, RouterTrace, ToolsRouter};
-use crate::ask::trace_record::AskTraceRecord;
+use crate::ask::trace_record::{AskTraceRecord, LaneDiagnostics};
 use crate::ask::{
     ask_cancelled, AskEvent, AskPhase, ERR_ASK_CANCELLED, ERR_EMPTY_QUESTION, ERR_LOCAL_MODEL,
     ERR_SEARCH_FAILED, ERR_STORE_INACTIVE, MAX_QUESTION_CHARS, WAIT_MODEL_FREE_CAP,
@@ -18,9 +18,14 @@ use crate::mlx::priority::{
     model_call_in_flight, wait_model_free, AskPriorityGuard, ModelFreeWait,
 };
 use crate::mlx::runtime::FrontDoor;
+use crate::store::trace::insert_ask_trace;
+use crate::store::Store;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+/// The one fixed line every trace-write failure logs; no question text, terms, or contact names.
+const TRACE_WRITE_FAILURE_LOG: &str = "[anymatter:ask] trace write failed (code=ask-trace)";
 
 /// Shared ask wiring (app command + headless CLI): loopback gate, truncation, store check, router/retrieval,
 /// ask_once. resource/cache roots locate the embedding model (env → bundled → app-data cache, read-only — never
@@ -30,7 +35,7 @@ use std::time::Duration;
 /// transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
-    store: &crate::store::Store,
+    store: &Store,
     base_url: &str,
     model: &str,
     question: &str,
@@ -74,7 +79,10 @@ pub(crate) fn grounded_ask(
             .with_conn(|conn| execute(conn, decision, now_unix, query_vector.as_deref()))
             .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
             .map_err(|_| ERR_SEARCH_FAILED.to_string());
-        *lanes.borrow_mut() = Some(executor::take_search_lanes());
+        *lanes.borrow_mut() = Some(LaneDiagnostics {
+            conversation_thread: decision.conversation,
+            ..executor::take_search_lanes()
+        });
         if let Ok(Retrieval::Facts(lookup)) = &retrieved {
             *facts.borrow_mut() = Some(lookup.clone());
         }
@@ -108,21 +116,28 @@ pub(crate) fn grounded_ask(
 /// fixed log line and the ask's result, events, and form stand untouched. Cancelled and busy
 /// paths never reach here: nothing ran, nothing to explain.
 fn write_ask_trace(
-    store: &crate::store::Store,
+    store: &Store,
     request_id: Option<u64>,
     question: &str,
     trace: &Option<RouterTrace>,
-    lanes: &std::cell::RefCell<Option<crate::ask::trace_record::LaneDiagnostics>>,
+    lanes: &std::cell::RefCell<Option<LaneDiagnostics>>,
     facts: &std::cell::RefCell<Option<FactsLookup>>,
     form: &Option<AnswerForm>,
 ) {
     let (Some(request_id), Some(router)) = (request_id, trace.as_ref()) else {
         return;
     };
+    let created_at_unix_ms = match i64::try_from(crate::store::now_unix_ms()) {
+        Ok(created_at_unix_ms) => created_at_unix_ms,
+        Err(_) => {
+            eprintln!("{TRACE_WRITE_FAILURE_LOG}");
+            return;
+        }
+    };
     let lanes = lanes.borrow_mut().take().unwrap_or_default();
     let record = AskTraceRecord::new(
         request_id,
-        i64::try_from(crate::store::now_unix_ms()).unwrap_or_default(),
+        created_at_unix_ms,
         question,
         router.clone(),
         lanes,
@@ -132,12 +147,12 @@ fn write_ask_trace(
     let row = match record.to_row() {
         Ok(row) => row,
         Err(_) => {
-            eprintln!("[anymatter:ask] trace write failed (code=ask-trace)");
+            eprintln!("{TRACE_WRITE_FAILURE_LOG}");
             return;
         }
     };
-    if store.with_conn(|conn| crate::store::trace::insert_ask_trace(conn, &row)) != Some(Ok(())) {
-        eprintln!("[anymatter:ask] trace write failed (code=ask-trace)");
+    if store.with_conn(|conn| insert_ask_trace(conn, &row)) != Some(Ok(())) {
+        eprintln!("{TRACE_WRITE_FAILURE_LOG}");
     }
 }
 

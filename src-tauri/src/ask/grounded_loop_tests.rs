@@ -316,6 +316,7 @@ fn loopback_gate_rejects_lookalikes_and_https() {
 const ROUTER_COUNTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_FACTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"lookup_facts","arguments":"{\"kind\":\"deadline\",\"subject\":\"Camille Four\",\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_PROSE_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":"prose only"},"finish_reason":"stop"}]}"#;
+const ROUTER_CONVERSATION_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"terms\":[],\"sender\":\"someone@x.test\",\"conversation\":true,\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 
 fn router(body: &'static str) -> u16 {
     crate::testhttp::spawn_responder(move |_| ("HTTP/1.1 200 OK".to_string(), body.to_string()))
@@ -491,6 +492,56 @@ fn a_trace_write_failure_leaves_the_answer_unchanged() {
     assert!(
         answer.contains("in your indexed mail"),
         "the counts answer stands: {answer}"
+    );
+    drop(store);
+    std::fs::remove_dir_all(&store_dir).unwrap();
+}
+
+/// A conversation-shaped ask flags its record: the thread retrieval ran no search arms.
+#[test]
+fn a_conversation_ask_records_the_conversation_thread_flag() {
+    let port = router(ROUTER_CONVERSATION_REPLY);
+    let store_dir = crate::store::testutil::scratch("ask-trace-conversation");
+    let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+    store.ensure_open(1_000).unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                 VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
+                [],
+            )
+            .unwrap();
+            for (rowid, message_id) in [(1, 10), (2, 11)] {
+                conn.execute(
+                    "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, subject,
+                                           body_text, body_state, body_version, conversation_id)
+                     VALUES (?1, 1, ?2, 'someone@x.test', 'Thread update', 'Latest news.',
+                             'ready', 1, 7)",
+                    rusqlite::params![rowid, message_id],
+                )
+                .unwrap();
+            }
+        })
+        .unwrap();
+    traced_ask(&store, port, "what is the latest in that thread?", 21).unwrap();
+    let empty_lanes_json: String = store
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT empty_lanes_json FROM ask_traces WHERE request_id = 21",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let empty_lanes: serde_json::Value = serde_json::from_str(&empty_lanes_json).unwrap();
+    assert_eq!(
+        empty_lanes,
+        serde_json::json!({
+            "fts_empty": true, "knn_empty": true,
+            "vector_degraded": false, "conversation_thread": true
+        })
     );
     drop(store);
     std::fs::remove_dir_all(&store_dir).unwrap();

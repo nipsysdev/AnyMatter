@@ -3,16 +3,50 @@ use crate::ask::facts::FactsLookup;
 use crate::ask::form::AnswerForm;
 use crate::ask::router_call::RouterTrace;
 use crate::store::trace::AskTraceRow;
+use serde::Serialize;
 
-/// Lane diagnostics for one executed search: both arms' scored candidates and the fused list,
-/// serialized into the candidates_json column. Entry field names are the recorded contract —
-/// later surfaces read them back; `rank` is each arm's own 0-based position as the code feeds it.
+/// One ask's lane diagnostics: both arms' candidates, the fused list, and the lane flags. The
+/// serialized entry keys are the recorded contract later surfaces read back.
 #[derive(Default)]
 pub(crate) struct LaneDiagnostics {
-    pub(crate) fts: Vec<serde_json::Value>,
-    pub(crate) knn: Vec<serde_json::Value>,
-    pub(crate) reranker: Vec<serde_json::Value>,
+    pub(crate) fts: Vec<FtsCandidate>,
+    pub(crate) knn: Vec<KnnCandidate>,
+    pub(crate) reranker: Vec<RerankCandidate>,
     pub(crate) vector_degraded: bool,
+    pub(crate) conversation_thread: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct FtsCandidate {
+    pub(crate) message_id: String,
+    pub(crate) rank: usize,
+    pub(crate) snippet: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct KnnCandidate {
+    pub(crate) message_id: String,
+    pub(crate) chunk_index: i64,
+    pub(crate) rank: usize,
+    pub(crate) distance: f64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CandidateLane {
+    Fts,
+    Knn,
+    Both,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct RerankCandidate {
+    pub(crate) message_id: String,
+    pub(crate) lane: CandidateLane,
+    pub(crate) fts_rank: Option<usize>,
+    pub(crate) knn_rank: Option<usize>,
+    pub(crate) score: f64,
+    pub(crate) above_cut: bool,
 }
 
 /// One ask's full retrieval chain, assembled after the answer is decided and written to the
@@ -86,6 +120,7 @@ impl AskTraceRecord {
             "fts_empty": self.lanes.fts.is_empty(),
             "knn_empty": self.lanes.knn.is_empty(),
             "vector_degraded": self.lanes.vector_degraded,
+            "conversation_thread": self.lanes.conversation_thread,
         });
         Ok(AskTraceRow {
             request_id: self.request_id as i64,
