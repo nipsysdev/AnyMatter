@@ -1056,8 +1056,8 @@ mod tests {
         ]);
         for ((address, count), (_, member_count)) in [
             ("marc.tremblay@halcyoncafe.example", 4),
-            // Imports reply-first, and cross-import joins key on stored own message-ids: the
-            // reply imported before its parent never joins.
+            // Chantal's older promise pair imports reply-first (corpus reply, then the
+            // sent-mbox parent) and stays split, so the calendar invite stays her newest.
             ("chantal.dubois@fondationriviere.example", 2),
             ("amelie.lavoie@northlightstudio.example", 2),
         ]

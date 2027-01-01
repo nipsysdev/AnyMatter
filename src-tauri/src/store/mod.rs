@@ -1,8 +1,3 @@
-//! The AnyMatter-owned store: one SQLite database holding the imported archive's FTS index and classification
-//! ledger; opens at startup when a database file exists, on the first import otherwise — no separate flag file
-//! or permission. PRIVACY: `StoreStatus` carries counts, ids, and error strings only, never message-derived
-//! text.
-
 pub(crate) mod body_sync;
 pub(crate) mod embedding_sync;
 pub(crate) mod facts;
@@ -48,6 +43,7 @@ pub struct Store {
     inner: Mutex<StoreInner>,
 }
 
+/// Counts, ids, and error strings only; never message-derived text.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreStatus {
