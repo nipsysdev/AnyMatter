@@ -127,12 +127,9 @@ fn write_ask_trace(
     let (Some(request_id), Some(router)) = (request_id, trace.as_ref()) else {
         return;
     };
-    let created_at_unix_ms = match i64::try_from(crate::store::now_unix_ms()) {
-        Ok(created_at_unix_ms) => created_at_unix_ms,
-        Err(_) => {
-            eprintln!("{TRACE_WRITE_FAILURE_LOG}");
-            return;
-        }
+    let Some(created_at_unix_ms) = i64::try_from(crate::store::now_unix_ms()).ok() else {
+        eprintln!("{TRACE_WRITE_FAILURE_LOG}");
+        return;
     };
     let lanes = lanes.borrow_mut().take().unwrap_or_default();
     let record = AskTraceRecord::new(

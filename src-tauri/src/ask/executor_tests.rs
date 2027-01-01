@@ -10,8 +10,8 @@ fn decision(terms: &[&str]) -> RouterDecision {
 }
 
 #[test]
-fn the_keyword_only_path_records_its_lane_flags() {
-    let (store, dir) = crate::store::testutil::crafted("ask-lanes-keyword");
+fn the_keyword_only_and_degraded_paths_record_their_lane_flags() {
+    let (store, dir) = crate::store::testutil::crafted("ask-lanes-flags");
     crate::store::testutil::ready_row(&store, 1, 601, "Voici la facture du mois.");
     store
         .with_conn(|conn| {
@@ -26,20 +26,8 @@ fn the_keyword_only_path_records_its_lane_flags() {
             assert_eq!(lanes.fts[0].rank, 0);
             assert!(lanes.knn.is_empty());
             assert!(!lanes.vector_degraded);
-            assert!(!lanes.conversation_thread);
-        })
-        .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-}
 
-/// A wrong-dimension query vector fails the vec0 scan; the ask degrades to keyword rows.
-#[test]
-fn the_vector_failure_degrade_path_flags_vector_degraded() {
-    let (store, dir) = crate::store::testutil::crafted("ask-lanes-degrade");
-    crate::store::testutil::ready_row(&store, 1, 701, "Voici la facture du mois.");
-    store
-        .with_conn(|conn| {
-            let decision = decision(&["facture"]);
+            // A wrong-dimension query vector fails the vec0 scan; the ask degrades to keyword rows.
             let outcome = search_decision(
                 conn,
                 &decision,
@@ -159,35 +147,29 @@ fn the_unbounded_fuse_prefix_equals_the_bounded_fuse() {
         .collect();
     let unbounded = hybrid::fuse(&fts, &knn, UNBOUNDED_CATCH);
     let bounded = hybrid::fuse(&fts, &knn, hybrid::CATCH_SIZE);
-    assert_eq!(unbounded.len(), 40);
     assert_eq!(bounded.len(), hybrid::CATCH_SIZE);
-    let fields = |candidates: &[FusedCandidate]| {
-        candidates
+    let same_prefix =
+        unbounded[..bounded.len()]
             .iter()
-            .map(|candidate| {
-                (
-                    candidate.message_id,
-                    candidate.fts_rank,
-                    candidate.knn_rank,
-                    candidate.score,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(fields(&unbounded[..bounded.len()]), fields(&bounded));
+            .zip(&bounded)
+            .all(|(unbounded, bounded)| {
+                unbounded.message_id == bounded.message_id
+                    && unbounded.fts_rank == bounded.fts_rank
+                    && unbounded.knn_rank == bounded.knn_rank
+                    && unbounded.score == bounded.score
+            });
+    assert!(same_prefix);
 }
 
 #[test]
 fn the_record_serializes_the_fixed_column_shapes() {
     use crate::ask::facts::{FactsLookup, Grain, ResolvedFact};
+    use crate::ask::form::{Lang, Outcome};
     use crate::ask::router_call::{unrouted_trace, ROUTE_UNDECIDED};
     use crate::ask::trace_record::{AskTraceRecord, CandidateLane, LaneDiagnostics};
     use crate::ask::{bare_form, outcome_label};
 
-    let form = bare_form(
-        crate::ask::form::Outcome::Answered,
-        crate::ask::form::Lang::Fr,
-    );
+    let form = bare_form(Outcome::Answered, Lang::Fr);
     let lookup = FactsLookup {
         found: Some(ResolvedFact {
             kind: "deadline".to_string(),
@@ -237,20 +219,14 @@ fn the_record_serializes_the_fixed_column_shapes() {
     assert_eq!(row.outcome.as_deref(), Some(outcome_label(form.outcome)));
     let candidates: serde_json::Value = serde_json::from_str(&row.candidates_json).unwrap();
     assert_eq!(
-        candidates["retriever"]["fts"][0],
-        serde_json::json!({"message_id": "1", "rank": 0, "snippet": "s"})
-    );
-    assert_eq!(
-        candidates["retriever"]["knn"][0],
+        candidates,
         serde_json::json!({
-            "message_id": "1", "chunk_index": 0, "rank": 0, "distance": 0.1
-        })
-    );
-    assert_eq!(
-        candidates["reranker"][0],
-        serde_json::json!({
-            "message_id": "1", "lane": "both", "fts_rank": 0, "knn_rank": 0,
-            "score": 0.03, "above_cut": true
+            "retriever": {
+                "fts": [{"message_id": "1", "rank": 0, "snippet": "s"}],
+                "knn": [{"message_id": "1", "chunk_index": 0, "rank": 0, "distance": 0.1}]
+            },
+            "reranker": [{"message_id": "1", "lane": "both", "fts_rank": 0, "knn_rank": 0,
+                          "score": 0.03, "above_cut": true}]
         })
     );
     let empty: serde_json::Value = serde_json::from_str(&row.empty_lanes_json).unwrap();

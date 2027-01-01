@@ -512,16 +512,14 @@ fn a_conversation_ask_records_the_conversation_thread_flag() {
                 [],
             )
             .unwrap();
-            for (rowid, message_id) in [(1, 10), (2, 11)] {
-                conn.execute(
-                    "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, subject,
-                                           body_text, body_state, body_version, conversation_id)
-                     VALUES (?1, 1, ?2, 'someone@x.test', 'Thread update', 'Latest news.',
-                             'ready', 1, 7)",
-                    rusqlite::params![rowid, message_id],
-                )
-                .unwrap();
-            }
+            conn.execute(
+                "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, subject,
+                                       body_text, body_state, body_version, conversation_id)
+                 VALUES (1, 1, 10, 'someone@x.test', 'Thread update', 'Latest news.', 'ready', 1, 7),
+                        (2, 1, 11, 'someone@x.test', 'Thread update', 'Latest news.', 'ready', 1, 7)",
+                [],
+            )
+            .unwrap();
         })
         .unwrap();
     traced_ask(&store, port, "what is the latest in that thread?", 21).unwrap();
