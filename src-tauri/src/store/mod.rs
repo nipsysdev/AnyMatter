@@ -19,6 +19,8 @@ pub(crate) mod schema;
 pub(crate) mod search;
 pub(crate) mod stem;
 pub(crate) mod sync;
+/// Ask-trace rows: the store surface of the ask record lane.
+pub(crate) mod trace;
 pub(crate) mod typefloor;
 // The vec0 seam: the embed sweep writes through it and the ask stage's hybrid search reads KNN
 // through it. The standalone one-message upsert wrapper stays test-only (sweeps batch through

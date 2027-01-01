@@ -15,7 +15,7 @@ pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 /// The schema stamp, carried in `PRAGMA user_version`: a store stamped by another build is wiped
 /// and recreated at open; every schema change ships as a SCHEMA_VERSION bump plus the CREATE
 /// text below, never an in-place upgrade.
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+pub(crate) const SCHEMA_VERSION: i64 = 5;
 
 /// The complete current schema, created in one transaction on a fresh file or after a stamp-mismatch wipe.
 /// Facts, filings, extractions and the KB-adjacent tables carry no FK to the message store on purpose — their
@@ -491,6 +491,23 @@ CREATE TABLE sources (
   created_at_unix_ms INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX idx_sources_one_active ON sources(active) WHERE active = 1;
+
+-- ask traces: one derived diagnosis row per GUI ask, keyed on the request id. No FK — message
+-- ids are data (same convention as the KB-adjacent tables). Wiped with the store on a stamp
+-- mismatch; never pruned and subject to no retention setting.
+CREATE TABLE ask_traces (
+    request_id INTEGER PRIMARY KEY,
+    created_at_unix_ms INTEGER NOT NULL,
+    question TEXT NOT NULL,
+    lang TEXT,
+    tool TEXT,
+    outcome TEXT,
+    router_json TEXT NOT NULL,
+    candidates_json TEXT NOT NULL,
+    empty_lanes_json TEXT NOT NULL,
+    facts_json TEXT NOT NULL,
+    dropped_rows INTEGER NOT NULL DEFAULT 0
+);
 "#;
 
 // Filing-stage contract constants live beside the table that
@@ -686,6 +703,7 @@ mod tests {
             "occasion_suppressions",
             "occasion_pair_suppressions",
             "sources",
+            "ask_traces",
         ] {
             assert_eq!(table_count(&conn, name), 1, "table {name}");
         }
@@ -962,6 +980,62 @@ mod tests {
         let hits = crate::store::vec::knn_search(&reopened, &vector, 1, None).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].message_id, 1001);
+        drop(reopened);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn trace_row(request_id: i64, question: &str) -> crate::store::trace::AskTraceRow {
+        crate::store::trace::AskTraceRow {
+            request_id,
+            created_at_unix_ms: 1_000,
+            question: question.to_string(),
+            lang: Some("en".to_string()),
+            tool: Some("count_mail".to_string()),
+            outcome: Some("answered".to_string()),
+            router_json: "{}".to_string(),
+            candidates_json: "{}".to_string(),
+            empty_lanes_json: "{}".to_string(),
+            facts_json: "{}".to_string(),
+            dropped_rows: 0,
+        }
+    }
+
+    #[test]
+    fn ask_trace_rows_roundtrip_and_replace_by_request_id() {
+        let dir = scratch("trace-roundtrip");
+        let db = dir.join("anymatter.db");
+        let conn = open(&db).unwrap();
+        crate::store::trace::insert_ask_trace(&conn, &trace_row(7, "first")).unwrap();
+        crate::store::trace::insert_ask_trace(&conn, &trace_row(8, "kept")).unwrap();
+        crate::store::trace::insert_ask_trace(&conn, &trace_row(7, "second")).unwrap();
+        let (question, count): (String, i64) = conn
+            .query_row(
+                "SELECT question, (SELECT COUNT(*) FROM ask_traces) FROM ask_traces
+                  WHERE request_id = 7",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(question, "second");
+        assert_eq!(count, 2);
+        drop(conn);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An ordinary close+reopen keeps its stamp, so the trace rows survive it — only a stamp
+    /// mismatch wipes them.
+    #[test]
+    fn ask_trace_rows_survive_an_ordinary_close_and_reopen() {
+        let dir = scratch("trace-reopen");
+        let db = dir.join("anymatter.db");
+        let conn = open(&db).unwrap();
+        crate::store::trace::insert_ask_trace(&conn, &trace_row(9, "why")).unwrap();
+        drop(conn);
+        let reopened = open(&db).unwrap();
+        let count: i64 = reopened
+            .query_row("SELECT COUNT(*) FROM ask_traces", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
         drop(reopened);
         fs::remove_dir_all(&dir).unwrap();
     }

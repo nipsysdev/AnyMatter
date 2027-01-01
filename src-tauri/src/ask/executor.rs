@@ -8,11 +8,46 @@ use rusqlite::{params_from_iter, types::Value, Connection};
 use crate::ask::hybrid::{self, FusedCandidate};
 use crate::ask::router::{Mailbox, RouterDecision};
 use crate::ask::senders::{effective_sender_classes, SenderClassifier, SenderKind};
+use crate::ask::trace_record::LaneDiagnostics;
 use crate::store::search::{
     dedup_keep_first, map_hit, SearchHit, FTS_MATCH_SQL, FTS_MATCH_SQL_NORMALIZED,
 };
 use crate::store::stem::stem_normalized;
 use crate::store::vec::{knn_search, KnnHit};
+
+// The lane side-channel out of the Search lane: search_decision records the diagnostics of the
+// decision that actually produced the hits (each ladder rung overwrites the previous), and the
+// ask wiring consumes them right after execute. Asks never overlap on one thread, so the cell
+// can never leak across a concurrent retrieval.
+thread_local! {
+    static SEARCH_LANES: std::cell::RefCell<Option<LaneDiagnostics>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn take_search_lanes() -> LaneDiagnostics {
+    SEARCH_LANES
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default()
+}
+
+fn record_search_lanes(lanes: LaneDiagnostics) {
+    SEARCH_LANES.with(|cell| *cell.borrow_mut() = Some(lanes));
+}
+
+/// above_cut marks the reranker entries whose message made the final displayed set; the rest are near-misses.
+fn mark_displayed(lanes: &mut LaneDiagnostics, hits: &[SearchHit]) {
+    let displayed: std::collections::HashSet<i64> = hits
+        .iter()
+        .filter_map(|hit| hit.message_id.parse().ok())
+        .collect();
+    for candidate in &mut lanes.reranker {
+        let made = candidate
+            .get("message_id")
+            .and_then(|value| value.as_i64())
+            .is_some_and(|id| displayed.contains(&id));
+        candidate["above_cut"] = serde_json::Value::Bool(made);
+    }
+}
 
 pub(crate) struct CountsSummary {
     pub(crate) total: i64,
@@ -55,26 +90,27 @@ pub(crate) fn search_decision(
 ) -> Result<SearchOutcome, rusqlite::Error> {
     let cutoff = since_cutoff(decision, now_unix);
     let query = match_query(decision, scopes);
-    let rows = if query.is_empty() {
-        recent_rows(conn, cutoff, decision)?
+    let (unique, mut lanes) = if query.is_empty() {
+        let rows = recent_rows(conn, cutoff, decision)?;
+        (dedup_keep_first(rows), LaneDiagnostics::default())
     } else {
-        hybrid_rows(conn, &query, cutoff, decision, scopes, query_vector)?
+        let (rows, lanes) = hybrid_rows(conn, &query, cutoff, decision, scopes, query_vector)?;
+        (dedup_keep_first(rows), lanes)
     };
-    let unique = dedup_keep_first(rows);
     let total_matched = unique.len();
-    if query.is_empty() {
+    let hits = if query.is_empty() {
         // Listing questions want breadth: one record per sender (the sender's newest) so a day
         // of automated mail cannot bury the only human message.
-        Ok(SearchOutcome {
-            hits: diverse_take(conn, unique, now_unix, limit)?,
-            total_matched,
-        })
+        diverse_take(conn, unique, now_unix, limit)?
     } else {
-        Ok(SearchOutcome {
-            hits: unique.into_iter().take(limit as usize).collect(),
-            total_matched,
-        })
-    }
+        unique.into_iter().take(limit as usize).collect()
+    };
+    mark_displayed(&mut lanes, &hits);
+    record_search_lanes(lanes);
+    Ok(SearchOutcome {
+        hits,
+        total_matched,
+    })
 }
 
 /// The newest conversation involving the scoped contact, capped and chronological. Unthreaded
@@ -356,18 +392,48 @@ fn hybrid_rows(
     decision: &RouterDecision,
     scopes: &ContactScopes,
     query_vector: Option<&[f32]>,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<(Vec<SearchHit>, LaneDiagnostics), rusqlite::Error> {
     let raw = fts_rows(conn, query, cutoff, decision)?;
     let twin = twin_rows(conn, decision, scopes, cutoff)?;
     let keyword = merge_keyword_pool(raw, twin);
+    let fts_candidates: Vec<serde_json::Value> = keyword
+        .iter()
+        .enumerate()
+        .filter_map(|(rank, hit)| {
+            Some(serde_json::json!({
+                "message_id": hit.message_id.parse::<i64>().ok()?,
+                "rank": rank,
+                "snippet": hit.snippet,
+            }))
+        })
+        .collect();
     let Some(query_vector) = query_vector else {
-        return Ok(keyword);
+        return Ok((
+            keyword,
+            LaneDiagnostics {
+                fts: fts_candidates,
+                ..LaneDiagnostics::default()
+            },
+        ));
     };
     match fused_rows(conn, &keyword, query_vector, cutoff, decision, scopes) {
-        Ok(rows) => Ok(rows),
+        Ok((rows, lanes)) => Ok((
+            rows,
+            LaneDiagnostics {
+                fts: fts_candidates,
+                ..lanes
+            },
+        )),
         Err(_) => {
             eprintln!("[anymatter:ask] hybrid vector arm failed (code=ask-knn); keyword-only");
-            Ok(keyword)
+            Ok((
+                keyword,
+                LaneDiagnostics {
+                    fts: fts_candidates,
+                    vector_degraded: true,
+                    ..LaneDiagnostics::default()
+                },
+            ))
         }
     }
 }
@@ -419,7 +485,7 @@ fn fused_rows(
     cutoff: Option<i64>,
     decision: &RouterDecision,
     scopes: &ContactScopes,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<(Vec<SearchHit>, LaneDiagnostics), rusqlite::Error> {
     // Keyword ids arrive in merged arm order — raw ranks first, copy-only hits behind; the
     // integer parse is exact because the column holds integers.
     let fts_ids = keyword
@@ -436,8 +502,10 @@ fn fused_rows(
         .filter(|hit| hit.distance <= hybrid::KNN_MAX_DISTANCE)
         .collect();
 
-    let catch = hybrid::fuse(&fts_ids, &knn_in_scope, hybrid::CATCH_SIZE);
-    let mut rows = hydrate_catch(conn, &catch, cutoff, decision)?;
+    // The full fused list feeds the diagnostics; the catch truncates exactly as before.
+    let fused = hybrid::fuse(&fts_ids, &knn_in_scope, usize::MAX);
+    let catch_len = fused.len().min(hybrid::CATCH_SIZE);
+    let mut rows = hydrate_catch(conn, &fused[..catch_len], cutoff, decision)?;
     let keyword_row: std::collections::HashMap<&str, (&str, f64)> = keyword
         .iter()
         .map(|hit| (hit.message_id.as_str(), (hit.snippet.as_str(), hit.rank)))
@@ -448,7 +516,43 @@ fn fused_rows(
             row.rank = *rank;
         }
     }
-    Ok(rows)
+    let knn_candidates: Vec<serde_json::Value> = knn_in_scope
+        .iter()
+        .enumerate()
+        .map(|(rank, hit)| {
+            serde_json::json!({
+                "message_id": hit.message_id,
+                "chunk_index": hit.chunk_index,
+                "rank": rank,
+                "distance": hit.distance,
+            })
+        })
+        .collect();
+    let reranker: Vec<serde_json::Value> = fused
+        .iter()
+        .map(|candidate| {
+            let lane = match (candidate.fts_rank, candidate.knn_rank) {
+                (Some(_), Some(_)) => "both",
+                (Some(_), None) => "fts",
+                (None, Some(_)) => "knn",
+                (None, None) => "both",
+            };
+            serde_json::json!({
+                "message_id": candidate.message_id,
+                "lane": lane,
+                "fts_rank": candidate.fts_rank,
+                "knn_rank": candidate.knn_rank,
+                "score": candidate.score,
+                "above_cut": false,
+            })
+        })
+        .collect();
+    let lanes = LaneDiagnostics {
+        knn: knn_candidates,
+        reranker,
+        ..LaneDiagnostics::default()
+    };
+    Ok((rows, lanes))
 }
 
 /// KNN message ids that survive the SAME predicates the keyword arm applies — deleted = 0, the
@@ -873,5 +977,242 @@ mod tests {
             ),
             ""
         );
+    }
+
+    #[test]
+    fn the_keyword_only_path_records_its_lane_flags() {
+        let (store, dir) = crate::store::testutil::crafted("ask-lanes-keyword");
+        crate::store::testutil::ready_row(&store, 1, 601, "Voici la facture du mois.");
+        store
+            .with_conn(|conn| {
+                let d = decision(&["facture"], None, None, false);
+                let outcome = search_decision(conn, &d, &scopes(&d), 1_000, 10, None).unwrap();
+                assert_eq!(outcome.hits.len(), 1);
+                let lanes = take_search_lanes();
+                assert_eq!(lanes.fts.len(), 1);
+                assert_eq!(lanes.fts[0]["message_id"], serde_json::json!(601));
+                assert_eq!(lanes.fts[0]["rank"], serde_json::json!(0));
+                assert!(lanes.knn.is_empty());
+                assert!(!lanes.vector_degraded);
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A wrong-dimension query vector fails the vec0 scan; the ask degrades to keyword rows and
+    /// the diagnostics say so.
+    #[test]
+    fn the_vector_failure_degrade_path_flags_vector_degraded() {
+        let (store, dir) = crate::store::testutil::crafted("ask-lanes-degrade");
+        crate::store::testutil::ready_row(&store, 1, 701, "Voici la facture du mois.");
+        store
+            .with_conn(|conn| {
+                let d = decision(&["facture"], None, None, false);
+                let outcome =
+                    search_decision(conn, &d, &scopes(&d), 1_000, 10, Some(&[0.5; 8])).unwrap();
+                assert_eq!(outcome.hits.len(), 1, "keyword rows survive the degrade");
+                let lanes = take_search_lanes();
+                assert_eq!(lanes.fts.len(), 1);
+                assert!(lanes.knn.is_empty());
+                assert!(lanes.vector_degraded);
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn both_lane_hits_carry_fused_score_and_knn_distance() {
+        let (store, dir) = crate::store::testutil::crafted("ask-lanes-both");
+        crate::store::testutil::ready_row(&store, 1, 801, "Facture commune du mois.");
+        crate::store::testutil::ready_row(&store, 2, 802, "Facture commune du trimestre.");
+        let vector: Vec<f32> = vec![1.0; crate::store::schema::EMBEDDING_DIMS];
+        let neighbor: Vec<f32> = vec![0.9; crate::store::schema::EMBEDDING_DIMS];
+        store
+            .with_conn(|conn| {
+                crate::store::vec::upsert_embeddings_for_message(
+                    conn,
+                    801,
+                    0,
+                    "model-hash",
+                    1,
+                    1,
+                    std::slice::from_ref(&vector),
+                )
+                .unwrap();
+                crate::store::vec::upsert_embeddings_for_message(
+                    conn,
+                    802,
+                    0,
+                    "model-hash",
+                    1,
+                    1,
+                    std::slice::from_ref(&neighbor),
+                )
+                .unwrap();
+                let d = decision(&["facture"], None, None, false);
+                let outcome =
+                    search_decision(conn, &d, &scopes(&d), 1_000, 10, Some(&vector)).unwrap();
+                assert_eq!(outcome.hits.len(), 2);
+                let lanes = take_search_lanes();
+                assert_eq!(lanes.fts.len(), 2);
+                assert_eq!(lanes.knn.len(), 2);
+                let both = lanes
+                    .reranker
+                    .iter()
+                    .find(|c| c["message_id"] == serde_json::json!(801))
+                    .expect("801 fused");
+                assert_eq!(both["lane"], serde_json::json!("both"));
+                assert_eq!(both["above_cut"], serde_json::json!(true));
+                assert!(both["score"].as_f64().unwrap() > 0.0);
+                let knn_801 = lanes
+                    .knn
+                    .iter()
+                    .find(|c| c["message_id"] == serde_json::json!(801))
+                    .expect("801 in the knn arm");
+                assert_eq!(knn_801["chunk_index"], serde_json::json!(0));
+                assert!(
+                    knn_801["distance"].as_f64().unwrap().abs() < 0.01,
+                    "the query is 801's own vector: {}",
+                    knn_801["distance"]
+                );
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The fts arm is capped at the fetch window (32) even over a deeper match set.
+    #[test]
+    fn the_fts_arm_is_bounded_at_32() {
+        let (store, dir) = crate::store::testutil::crafted("ask-lanes-bound");
+        for i in 0..33 {
+            crate::store::testutil::ready_row(
+                &store,
+                i + 1,
+                900 + i,
+                "La facture du mois est arrivee.",
+            );
+        }
+        store
+            .with_conn(|conn| {
+                let d = decision(&["facture"], None, None, false);
+                let outcome = search_decision(conn, &d, &scopes(&d), 1_000, 8, None).unwrap();
+                // The arm's fetch window IS the 32 bound: 33 matches, 32 fetched.
+                assert_eq!(outcome.total_matched, 32);
+                assert_eq!(outcome.hits.len(), 8);
+                assert_eq!(take_search_lanes().fts.len(), 32);
+            })
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_record_serializes_the_fixed_column_shapes() {
+        use crate::ask::facts::{FactsLookup, Grain, ResolvedFact};
+        use crate::ask::router_call::{unrouted_trace, ROUTE_UNDECIDED};
+        use crate::ask::trace_record::{AskTraceRecord, LaneDiagnostics};
+        use crate::ask::{bare_form, outcome_label};
+
+        let form = bare_form(
+            crate::ask::form::Outcome::Answered,
+            crate::ask::form::Lang::Fr,
+        );
+        let lookup = FactsLookup {
+            found: Some(ResolvedFact {
+                kind: "deadline".to_string(),
+                value_date: Some("2026-03-06".to_string()),
+                value_number: None,
+                value: "March 6".to_string(),
+                source_subject: Some("Facture".to_string()),
+                source_date_unix_s: Some(700),
+            }),
+            grain: Grain::Person,
+            newer_rejected: true,
+        };
+        let lanes = LaneDiagnostics {
+            fts: vec![serde_json::json!({"message_id": 1, "rank": 0, "snippet": "s"})],
+            knn: vec![serde_json::json!({
+                "message_id": 1, "chunk_index": 0, "rank": 0, "distance": 0.1
+            })],
+            reranker: vec![serde_json::json!({
+                "message_id": 1, "lane": "both", "fts_rank": 0, "knn_rank": 0,
+                "score": 0.03, "above_cut": true
+            })],
+            vector_degraded: false,
+        };
+        let record = AskTraceRecord::new(
+            5,
+            1_000,
+            "why?",
+            unrouted_trace("undecided", ROUTE_UNDECIDED),
+            lanes,
+            Some(&lookup),
+            Some(&form),
+        );
+        let row = record.to_row().unwrap();
+        assert_eq!(row.request_id, 5);
+        assert_eq!(row.lang.as_deref(), Some("fr"));
+        assert_eq!(row.outcome.as_deref(), Some(outcome_label(form.outcome)));
+        let candidates: serde_json::Value = serde_json::from_str(&row.candidates_json).unwrap();
+        assert_eq!(
+            candidates["retriever"]["fts"][0],
+            serde_json::json!({"message_id": 1, "rank": 0, "snippet": "s"})
+        );
+        assert_eq!(
+            candidates["retriever"]["knn"][0],
+            serde_json::json!({
+                "message_id": 1, "chunk_index": 0, "rank": 0, "distance": 0.1
+            })
+        );
+        assert_eq!(candidates["reranker"][0]["lane"], serde_json::json!("both"));
+        assert_eq!(
+            candidates["reranker"][0]["above_cut"],
+            serde_json::json!(true)
+        );
+        let empty: serde_json::Value = serde_json::from_str(&row.empty_lanes_json).unwrap();
+        assert_eq!(
+            empty,
+            serde_json::json!({"fts_empty": false, "knn_empty": false, "vector_degraded": false})
+        );
+        let facts: serde_json::Value = serde_json::from_str(&row.facts_json).unwrap();
+        assert_eq!(facts["considered"][0]["won"], serde_json::json!(true));
+        assert_eq!(
+            facts["considered"][0]["value_date"],
+            serde_json::json!("2026-03-06")
+        );
+        assert_eq!(
+            facts["considered"][0]["source_date_unix_s"],
+            serde_json::json!(700)
+        );
+        assert_eq!(facts["newer_rejected"], serde_json::json!(true));
+        let router: serde_json::Value = serde_json::from_str(&row.router_json).unwrap();
+        assert_eq!(router["provenance"], serde_json::json!("undecided"));
+        assert_eq!(row.dropped_rows, 0);
+
+        let empty_record = AskTraceRecord::new(
+            6,
+            1_000,
+            "why?",
+            unrouted_trace("unavailable", ROUTE_UNDECIDED),
+            LaneDiagnostics::default(),
+            None,
+            None,
+        );
+        let row = empty_record.to_row().unwrap();
+        let candidates: serde_json::Value = serde_json::from_str(&row.candidates_json).unwrap();
+        assert_eq!(
+            candidates,
+            serde_json::json!({"retriever": {"fts": [], "knn": []}, "reranker": []})
+        );
+        let empty: serde_json::Value = serde_json::from_str(&row.empty_lanes_json).unwrap();
+        assert_eq!(
+            empty,
+            serde_json::json!({"fts_empty": true, "knn_empty": true, "vector_degraded": false})
+        );
+        let facts: serde_json::Value = serde_json::from_str(&row.facts_json).unwrap();
+        assert_eq!(
+            facts,
+            serde_json::json!({"considered": [], "newer_rejected": false})
+        );
+        assert_eq!((row.lang, row.tool, row.outcome), (None, None, None));
     }
 }

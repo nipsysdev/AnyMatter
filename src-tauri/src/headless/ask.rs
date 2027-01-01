@@ -90,6 +90,7 @@ pub fn ask_envelope(store: &Store, status: &EndpointStatus, question: &str) -> A
         &mut form,
         ask_door.as_ref(),
         None,
+        None,
     );
     match outcome {
         Ok(text) => AskEnvelope {
@@ -208,6 +209,29 @@ mod tests {
         assert_eq!(envelope.model, None);
         assert_eq!(envelope.schema_version, 1);
         assert_eq!(envelope.extraction_version, EXTRACTION_VERSION);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The headless path passes no request id: no trace row is written for it.
+    #[test]
+    fn the_headless_path_writes_no_trace_row() {
+        let port = spawn_responder(ROUTER_COUNTS);
+        let (store, dir) = opened_store("ask-headless-no-trace");
+        let envelope = ask_envelope(
+            &store,
+            &ready_endpoint(&format!("http://127.0.0.1:{port}"), "fake-model"),
+            "how many messages do I have?",
+        );
+        assert_eq!(envelope.status, "ok", "{:?}", envelope.answer);
+        let count = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM ask_traces", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(count, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
