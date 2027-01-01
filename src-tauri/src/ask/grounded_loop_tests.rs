@@ -313,7 +313,7 @@ fn loopback_gate_rejects_lookalikes_and_https() {
     assert!(!is_loopback_base_url("localhost:8080"));
 }
 
-const ROUTER_COUNTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_COUNTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\",\"conversation\":true}"}}]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_FACTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"lookup_facts","arguments":"{\"kind\":\"deadline\",\"subject\":\"Camille Four\",\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
 const ROUTER_PROSE_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":"prose only"},"finish_reason":"stop"}]}"#;
 const ROUTER_CONVERSATION_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"terms\":[],\"sender\":\"someone@x.test\",\"conversation\":true,\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
@@ -347,11 +347,11 @@ fn traced_ask(
     )
 }
 
-fn trace_rows(store: &crate::store::Store) -> Vec<(i64, String, String, String)> {
+fn trace_rows(store: &crate::store::Store) -> Vec<(i64, String, String, String, String)> {
     store
         .with_conn(|conn| {
             let mut stmt = conn
-                .prepare("SELECT request_id, tool, outcome, facts_json FROM ask_traces")
+                .prepare("SELECT request_id, tool, outcome, facts_json, empty_lanes_json FROM ask_traces")
                 .unwrap();
             let rows = stmt
                 .query_map([], |row| {
@@ -360,6 +360,7 @@ fn trace_rows(store: &crate::store::Store) -> Vec<(i64, String, String, String)>
                         row.get::<_, Option<String>>(1)?.unwrap_or_default(),
                         row.get::<_, Option<String>>(2)?.unwrap_or_default(),
                         row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 })
                 .unwrap();
@@ -378,13 +379,15 @@ fn a_completed_ask_writes_one_trace_row_keyed_by_request_id() {
     traced_ask(&store, port, "how many messages do I have?", 42).unwrap();
     let rows = trace_rows(&store);
     assert_eq!(rows.len(), 1, "one row per ask");
-    let (request_id, tool, outcome, facts_json) = &rows[0];
+    let (request_id, tool, outcome, facts_json, empty_lanes_json) = &rows[0];
     assert_eq!(*request_id, 42);
     assert_eq!(tool, "count_mail");
     assert_eq!(outcome, "answered");
     let facts: serde_json::Value = serde_json::from_str(facts_json).unwrap();
     assert_eq!(facts["considered"], serde_json::json!([]));
     assert_eq!(facts["newer_rejected"], serde_json::json!(false));
+    let empty_lanes: serde_json::Value = serde_json::from_str(empty_lanes_json).unwrap();
+    assert_eq!(empty_lanes["conversation_thread"], serde_json::json!(false));
     drop(store);
     std::fs::remove_dir_all(&store_dir).unwrap();
 }
@@ -428,7 +431,7 @@ fn a_facts_ask_records_the_winner_and_newer_rejected() {
     traced_ask(&store, port, "when is Camille's deadline?", 7).unwrap();
     let rows = trace_rows(&store);
     assert_eq!(rows.len(), 1);
-    let (_, tool, outcome, facts_json) = &rows[0];
+    let (_, tool, outcome, facts_json, _) = &rows[0];
     assert_eq!(tool, "lookup_facts");
     assert_eq!(outcome, "answered");
     let facts: serde_json::Value = serde_json::from_str(facts_json).unwrap();
@@ -457,7 +460,7 @@ fn an_unrouted_ask_records_a_degraded_row() {
     traced_ask(&store, port, "anything?", 11).unwrap();
     let rows = trace_rows(&store);
     assert_eq!(rows.len(), 1);
-    let (_, tool, outcome, _) = &rows[0];
+    let (_, tool, outcome, _, _) = &rows[0];
     assert_eq!(tool, "");
     assert_eq!(outcome, "undecided");
     let router_json: String = store
@@ -497,7 +500,7 @@ fn a_trace_write_failure_leaves_the_answer_unchanged() {
     std::fs::remove_dir_all(&store_dir).unwrap();
 }
 
-/// A conversation-shaped ask flags its record: the thread retrieval ran no search arms.
+/// The thread retrieval ran no search arms.
 #[test]
 fn a_conversation_ask_records_the_conversation_thread_flag() {
     let port = router(ROUTER_CONVERSATION_REPLY);

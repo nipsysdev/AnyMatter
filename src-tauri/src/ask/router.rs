@@ -552,7 +552,9 @@ fn coerce(value: &serde_json::Value, action: Action) -> Option<RouterDecision> {
     };
     let (terms, since_days, unread_only, order, conversation) = match action {
         Action::Facts => (Vec::new(), None, false, None, false),
-        _ => (terms, since_days, unread_only, order, conversation),
+        // A thread path exists only for a search.
+        Action::Search => (terms, since_days, unread_only, order, conversation),
+        _ => (terms, since_days, unread_only, order, false),
     };
     let (kind, subject, version) = match action {
         Action::Facts => (kind, subject, version),

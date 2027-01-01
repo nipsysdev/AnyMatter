@@ -27,7 +27,7 @@ fn the_keyword_only_and_degraded_paths_record_their_lane_flags() {
             assert!(lanes.knn.is_empty());
             assert!(!lanes.vector_degraded);
 
-            // A wrong-dimension query vector fails the vec0 scan; the ask degrades to keyword rows.
+            // A wrong-dimension query vector fails the vec0 scan. The ask degrades to keyword rows.
             let outcome = search_decision(
                 conn,
                 &decision,
@@ -110,11 +110,11 @@ fn both_lane_hits_carry_fused_score_and_knn_distance() {
 #[test]
 fn the_fts_arm_is_bounded_at_32() {
     let (store, dir) = crate::store::testutil::crafted("ask-lanes-bound");
-    for i in 0..33 {
+    for row_number in 0..33 {
         crate::store::testutil::ready_row(
             &store,
-            i + 1,
-            900 + i,
+            row_number + 1,
+            900 + row_number,
             "La facture du mois est arrivée.",
         );
     }
@@ -133,8 +133,6 @@ fn the_fts_arm_is_bounded_at_32() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Disjoint fts and knn candidate sets fuse past CATCH_SIZE: the unbounded fuse's first
-/// CATCH_SIZE entries are the bounded fuse's output.
 #[test]
 fn the_unbounded_fuse_prefix_equals_the_bounded_fuse() {
     let fts: Vec<i64> = (0..20).collect();

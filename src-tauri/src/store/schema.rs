@@ -18,8 +18,8 @@ pub(crate) const IMPORT_CONVERSATION_BAND_BASE: i64 = 1 << 62;
 pub(crate) const SCHEMA_VERSION: i64 = 5;
 
 /// The complete current schema, created in one transaction on a fresh file or after a stamp-mismatch wipe.
-/// Facts, filings, extractions and the KB-adjacent tables carry no FK to the message store on purpose — their
-/// rows survive derivation wipes keyed on the stable messages.message_id. The vec0 virtual table requires the
+/// Facts, filings, extractions, the KB-adjacent tables and ask_traces carry no FK to the message store on
+/// purpose — their rows survive derivation wipes keyed on the stable messages.message_id. The vec0 virtual table requires the
 /// sqlite-vec module registered before the connection opens.
 const CREATE_SQL: &str = r#"
 CREATE TABLE sync_state (
