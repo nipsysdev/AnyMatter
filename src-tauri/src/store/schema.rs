@@ -492,7 +492,7 @@ CREATE TABLE sources (
 );
 CREATE UNIQUE INDEX idx_sources_one_active ON sources(active) WHERE active = 1;
 
--- ask traces: derived rows, wiped with the store on a stamp mismatch, no retention.
+-- derived rows, no retention.
 CREATE TABLE ask_traces (
     request_id INTEGER PRIMARY KEY,
     created_at_unix_ms INTEGER NOT NULL,
@@ -1023,8 +1023,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// An ordinary close+reopen keeps its stamp, so the trace rows survive it — only a stamp
-    /// mismatch wipes them.
     #[test]
     fn ask_trace_rows_survive_an_ordinary_close_and_reopen() {
         let dir = scratch("trace-reopen");

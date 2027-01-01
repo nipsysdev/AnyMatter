@@ -24,7 +24,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// The one fixed line every trace-write failure logs. It carries no question text, terms, or contact names.
+/// No question text, terms, or contact names.
 const TRACE_WRITE_FAILURE_LOG: &str = "[anymatter:ask] trace write failed (code=ask-trace)";
 
 /// Shared ask wiring (app command + headless CLI): loopback gate, truncation, store check, router/retrieval,
@@ -112,7 +112,8 @@ pub(crate) fn grounded_ask(
     outcome
 }
 
-/// An instrument must never fail the ask: every failure here is one log line.
+/// An instrument must never fail the ask.
+/// Every failure here is one log line.
 fn write_ask_trace(
     store: &Store,
     request_id: Option<u64>,

@@ -369,7 +369,6 @@ fn trace_rows(store: &crate::store::Store) -> Vec<(i64, String, String, String, 
         .unwrap()
 }
 
-/// A completed GUI-path ask writes exactly one row, keyed on the request id.
 #[test]
 fn a_completed_ask_writes_one_trace_row_keyed_by_request_id() {
     let port = router(ROUTER_COUNTS_REPLY);
@@ -392,7 +391,6 @@ fn a_completed_ask_writes_one_trace_row_keyed_by_request_id() {
     std::fs::remove_dir_all(&store_dir).unwrap();
 }
 
-/// The facts path records the winner's fields and the rejected-newer flag.
 #[test]
 fn a_facts_ask_records_the_winner_and_newer_rejected() {
     let port = router(ROUTER_FACTS_REPLY);
@@ -450,7 +448,6 @@ fn a_facts_ask_records_the_winner_and_newer_rejected() {
     std::fs::remove_dir_all(&store_dir).unwrap();
 }
 
-/// An unrouted ask still records its row, carrying the degraded terminal.
 #[test]
 fn an_unrouted_ask_records_a_degraded_row() {
     let port = router(ROUTER_PROSE_REPLY);
@@ -480,7 +477,6 @@ fn an_unrouted_ask_records_a_degraded_row() {
     std::fs::remove_dir_all(&store_dir).unwrap();
 }
 
-/// A trace-write failure logs and moves on: the answer is byte-identical to a healthy ask.
 #[test]
 fn a_trace_write_failure_leaves_the_answer_unchanged() {
     let port = router(ROUTER_COUNTS_REPLY);

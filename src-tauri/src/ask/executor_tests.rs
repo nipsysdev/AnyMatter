@@ -27,7 +27,7 @@ fn the_keyword_only_and_degraded_paths_record_their_lane_flags() {
             assert!(lanes.knn.is_empty());
             assert!(!lanes.vector_degraded);
 
-            // A wrong-dimension query vector fails the vec0 scan. The ask degrades to keyword rows.
+            // A wrong-dimension query vector fails the vec0 scan.
             let outcome = search_decision(
                 conn,
                 &decision,
@@ -124,7 +124,7 @@ fn the_fts_arm_is_bounded_at_32() {
             let outcome =
                 search_decision(conn, &decision, &ContactScopes::default(), 1_000, 8, None)
                     .unwrap();
-            // hybrid::FTS_POOL is the per-arm bound: 33 matches, 32 fetched.
+            // hybrid::FTS_POOL is the per-arm bound.
             assert_eq!(outcome.total_matched, 32);
             assert_eq!(outcome.hits.len(), 8);
             assert_eq!(take_search_lanes().fts.len(), 32);

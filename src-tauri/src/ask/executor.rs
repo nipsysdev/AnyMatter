@@ -17,8 +17,7 @@ use crate::store::search::{
 use crate::store::stem::stem_normalized;
 use crate::store::vec::{knn_search, KnnHit};
 
-// search_decision records the diagnostics of the decision that produced the hits. The ask
-// wiring consumes them right after execute. Asks never overlap on one thread.
+// Asks never overlap on one thread.
 thread_local! {
     static SEARCH_LANES: std::cell::RefCell<Option<LaneDiagnostics>> =
         const { std::cell::RefCell::new(None) };
@@ -34,7 +33,7 @@ fn record_search_lanes(lanes: LaneDiagnostics) {
     SEARCH_LANES.with(|cell| *cell.borrow_mut() = Some(lanes));
 }
 
-/// above_cut marks the reranker entries that made the displayed set. The rest are near-misses.
+/// above_cut marks the reranker entries that made the displayed set.
 fn mark_displayed(lanes: &mut LaneDiagnostics, hits: &[SearchHit]) {
     let displayed: std::collections::HashSet<&str> =
         hits.iter().map(|hit| hit.message_id.as_str()).collect();
@@ -43,7 +42,8 @@ fn mark_displayed(lanes: &mut LaneDiagnostics, hits: &[SearchHit]) {
     }
 }
 
-/// The full fused list feeds the diagnostics. Hydration cuts CATCH_SIZE.
+/// The full fused list feeds the diagnostics.
+/// Hydration takes the first CATCH_SIZE.
 const UNBOUNDED_CATCH: usize = usize::MAX;
 
 pub(crate) struct CountsSummary {

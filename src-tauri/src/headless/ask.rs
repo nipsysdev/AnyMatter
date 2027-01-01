@@ -212,7 +212,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The headless path passes no request id: no trace row is written for it.
     #[test]
     fn the_headless_path_writes_no_trace_row() {
         let port = spawn_responder(ROUTER_COUNTS);

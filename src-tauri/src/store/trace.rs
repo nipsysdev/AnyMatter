@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection};
 
-/// One stored ask trace. The JSON payloads are pre-serialized shapes from the ask stage.
+/// The JSON payloads are pre-serialized shapes from the ask stage.
 pub(crate) struct AskTraceRow {
     pub(crate) request_id: i64,
     pub(crate) created_at_unix_ms: i64,
