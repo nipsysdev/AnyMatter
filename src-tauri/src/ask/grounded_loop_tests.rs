@@ -496,7 +496,6 @@ fn a_trace_write_failure_leaves_the_answer_unchanged() {
     std::fs::remove_dir_all(&store_dir).unwrap();
 }
 
-/// The thread retrieval ran no search arms.
 #[test]
 fn a_conversation_ask_records_the_conversation_thread_flag() {
     let port = router(ROUTER_CONVERSATION_REPLY);
