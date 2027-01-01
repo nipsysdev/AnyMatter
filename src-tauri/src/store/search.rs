@@ -53,9 +53,22 @@ macro_rules! fts_match_sql {
     };
 }
 
-pub(crate) const FTS_MATCH_SQL: &str = fts_match_sql!("messages_fts");
-/// The twin of [`FTS_MATCH_SQL`] over the stemmed French twin table.
-pub(crate) const FTS_MATCH_SQL_NORMALIZED: &str = fts_match_sql!("messages_fts_normalized");
+/// One declaration per FTS table: the match SQL and the ORDER BY rank column both derive from the
+/// same literal, so the table name can never drift between them.
+macro_rules! declare_fts_table {
+    ($match_const:ident, $rank_const:ident, $table:literal) => {
+        pub(crate) const $match_const: &str = fts_match_sql!($table);
+        const $rank_const: &str = concat!($table, ".rank");
+    };
+}
+
+declare_fts_table!(FTS_MATCH_SQL, FTS_RANK, "messages_fts");
+// The stemmed French twin table.
+declare_fts_table!(
+    FTS_MATCH_SQL_NORMALIZED,
+    FTS_RANK_NORMALIZED,
+    "messages_fts_normalized"
+);
 
 pub(crate) fn search(
     conn: &Connection,
@@ -65,14 +78,9 @@ pub(crate) fn search(
     if raw_query.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let raw_hits = match query_hits(conn, FTS_MATCH_SQL, "messages_fts.rank", raw_query) {
+    let raw_hits = match query_hits(conn, FTS_MATCH_SQL, FTS_RANK, raw_query) {
         Ok(hits) => hits,
-        Err(_) => query_hits(
-            conn,
-            FTS_MATCH_SQL,
-            "messages_fts.rank",
-            &fts_safe_query(raw_query),
-        )?,
+        Err(_) => query_hits(conn, FTS_MATCH_SQL, FTS_RANK, &fts_safe_query(raw_query))?,
     };
     let normalized_query = fts_safe_query(&stem_normalized(raw_query));
     let twin_hits = if normalized_query.is_empty() {
@@ -81,7 +89,7 @@ pub(crate) fn search(
         query_hits(
             conn,
             FTS_MATCH_SQL_NORMALIZED,
-            "messages_fts_normalized.rank",
+            FTS_RANK_NORMALIZED,
             &normalized_query,
         )?
     };
@@ -214,13 +222,8 @@ mod tests {
                     vec!["101".to_string()],
                     "the plural query lands on the singular raw text via the stemmed twin"
                 );
-                let raw_arm = query_hits(
-                    conn,
-                    FTS_MATCH_SQL,
-                    "messages_fts.rank",
-                    &fts_safe_query("factures"),
-                )
-                .unwrap();
+                let raw_arm =
+                    query_hits(conn, FTS_MATCH_SQL, FTS_RANK, &fts_safe_query("factures")).unwrap();
                 assert!(
                     raw_arm.is_empty(),
                     "the raw arm alone misses, so the hit is twin-only"
@@ -255,16 +258,11 @@ mod tests {
                 );
                 for query in ["quarterly", "invoices"] {
                     let merged = search_hits(conn, query);
-                    let raw_arm = query_hits(
-                        conn,
-                        FTS_MATCH_SQL,
-                        "messages_fts.rank",
-                        &fts_safe_query(query),
-                    )
-                    .unwrap()
-                    .into_iter()
-                    .map(|hit| hit.message_id)
-                    .collect::<Vec<_>>();
+                    let raw_arm = query_hits(conn, FTS_MATCH_SQL, FTS_RANK, &fts_safe_query(query))
+                        .unwrap()
+                        .into_iter()
+                        .map(|hit| hit.message_id)
+                        .collect::<Vec<_>>();
                     assert_eq!(
                         merged, raw_arm,
                         "query {query:?}: the twin arm adds nothing to an English corpus"
@@ -316,7 +314,7 @@ mod tests {
                 let mut twin_hits = query_hits(
                     conn,
                     FTS_MATCH_SQL_NORMALIZED,
-                    "messages_fts_normalized.rank",
+                    FTS_RANK_NORMALIZED,
                     &fts_safe_query(&stem_normalized("factures")),
                 )
                 .unwrap();
