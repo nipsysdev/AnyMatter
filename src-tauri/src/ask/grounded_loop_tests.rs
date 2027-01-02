@@ -384,7 +384,6 @@ fn a_completed_ask_writes_one_trace_row_keyed_by_request_id() {
     assert_eq!(outcome, "answered");
     let facts: serde_json::Value = serde_json::from_str(facts_json).unwrap();
     assert_eq!(facts["considered"], serde_json::json!([]));
-    assert_eq!(facts["newer_rejected"], serde_json::json!(false));
     assert_eq!(facts["newer_rejected_fact"], serde_json::Value::Null);
     let empty_lanes: serde_json::Value = serde_json::from_str(empty_lanes_json).unwrap();
     assert_eq!(empty_lanes["conversation_thread"], serde_json::json!(false));
@@ -444,7 +443,6 @@ fn a_facts_ask_records_the_winner_and_newer_rejected() {
     assert_eq!(considered[0]["value"], serde_json::json!("March 6"));
     assert_eq!(considered[0]["value_date"], serde_json::json!("2026-03-06"));
     assert_eq!(considered[0]["won"], serde_json::json!(true));
-    assert_eq!(facts["newer_rejected"], serde_json::json!(true));
     assert_eq!(
         facts["newer_rejected_fact"],
         serde_json::json!({

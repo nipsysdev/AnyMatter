@@ -1,9 +1,3 @@
-//! Fact-layer lookup for ask: resolve the subject at the finest matched grain (who → conversation → matter),
-//! then pick the newest servable row of the kind; a grain stands down on ambiguity — never guesses; nothing
-//! found is an honest miss. POINT-IN-TIME: Current serves live statuses, user words above model rows (the
-//! store's precedence law already decided that; no second ranking here); Previous serves superseded rows,
-//! newest validity first.
-
 use rusqlite::{params, Connection, OptionalExtension};
 use unicode_normalization::UnicodeNormalization;
 
@@ -90,7 +84,7 @@ pub(crate) fn lookup_facts(
                scope_value: i64,
                picked: PickedRow|
      -> rusqlite::Result<FactsLookup> {
-        let newer_rejected_fact = rejected_newer_fact(conn, kind, scope_sql, scope_value, &picked)?;
+        let newer_rejected_fact = newer_rejected_fact(conn, kind, scope_sql, scope_value, &picked)?;
         Ok(FactsLookup {
             found: Some(resolved(conn, kind, picked)?),
             grain,
@@ -210,8 +204,7 @@ fn pick(
     .optional()
 }
 
-/// Newer by the same ordering the pick used; rejections never serve, but the note tells the truth about them.
-fn rejected_newer_fact(
+fn newer_rejected_fact(
     conn: &Connection,
     kind: &str,
     scope_sql: &str,

@@ -249,7 +249,6 @@ fn the_record_serializes_the_fixed_column_shapes() {
             "source_subject": "Facture", "source_date_unix_s": 700, "won": true
         })
     );
-    assert_eq!(facts["newer_rejected"], serde_json::json!(true));
     assert_eq!(
         facts["newer_rejected_fact"],
         serde_json::json!({
@@ -292,7 +291,6 @@ fn the_record_serializes_the_fixed_column_shapes() {
         facts,
         serde_json::json!({
             "considered": [],
-            "newer_rejected": false,
             "newer_rejected_fact": null
         })
     );
