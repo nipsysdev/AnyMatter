@@ -256,6 +256,8 @@ pub fn run() {
             ask::ask,
             ask::ask_cancel,
             ask::greeting::ask_greeting,
+            ask::ask_trace,
+            ask::recent_ask_traces,
             mlx::mlx_status,
             jobs::jobs_status,
             store::store_status,
