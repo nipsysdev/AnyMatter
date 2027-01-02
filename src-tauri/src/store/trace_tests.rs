@@ -14,7 +14,7 @@ fn row(request_id: i64, created_at_unix_ms: i64, question: &str) -> AskTraceRow 
         router_json: r#"{"action":"search_mail","terms":["alpha"]}"#.to_string(),
         candidates_json: r#"{"retriever":{"fts":[{"message_id":"1","rank":0,"snippet":"s"}],"knn":[]},"reranker":[]}"#.to_string(),
         empty_lanes_json: r#"{"fts_empty":false,"knn_empty":true,"vector_degraded":false,"conversation_thread":false}"#.to_string(),
-        facts_json: r#"{"considered":[],"newer_rejected":false}"#.to_string(),
+        facts_json: r#"{"considered":[],"newer_rejected_fact":null}"#.to_string(),
         dropped_rows: 2,
     }
 }
@@ -49,7 +49,7 @@ fn read_returns_scalars_and_parsed_json() {
         .unwrap()
         .is_empty());
     assert_eq!(trace.empty_lanes["knn_empty"], true);
-    assert_eq!(trace.facts["newer_rejected"], false);
+    assert_eq!(trace.facts["newer_rejected_fact"], serde_json::Value::Null);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

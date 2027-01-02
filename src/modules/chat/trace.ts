@@ -64,9 +64,17 @@ export type AskTraceFact = {
   won: boolean;
 };
 
+export type RejectedFact = {
+  value: string;
+  value_date: string | null;
+  valid_from_unix_ms: number | null;
+  status: string;
+  source: string;
+};
+
 export type AskTraceFacts = {
   considered: AskTraceFact[];
-  newer_rejected: boolean;
+  newer_rejected_fact: RejectedFact | null;
 };
 
 export type AskTraceRead = {
@@ -95,8 +103,8 @@ export type AskTraceSummary = {
 export async function fetchAskTrace(requestId: number): Promise<AskTraceRead | null> {
   try {
     return await invoke<AskTraceRead | null>(COMMANDS.askTrace, { requestId });
-  } catch (e) {
-    throw toErrorWithCause(e);
+  } catch (error) {
+    throw toErrorWithCause(error);
   }
 }
 

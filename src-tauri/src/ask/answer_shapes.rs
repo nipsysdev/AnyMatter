@@ -238,9 +238,7 @@ pub(crate) fn ask_once(
                     fact.source_date_unix_s,
                 ),
             };
-            // The serve stays — rejections never serve — but the note
-            // tells the truth about the newer dismissed value.
-            if lookup.newer_rejected {
+            if lookup.newer_rejected_fact.is_some() {
                 note.push_str(" — ");
                 note.push_str(fixed::rejected_newer_note(lang));
             }
