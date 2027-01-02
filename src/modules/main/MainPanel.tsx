@@ -3,6 +3,8 @@ import "./MainPanel.css";
 import { useEffect } from "react";
 import { useStore } from "@nanostores/react";
 import ChatPanel from "../chat/ChatPanel";
+import TracePanel from "../chat/TracePanel";
+import { $tracePanelOpen } from "../chat/tracePanelStore";
 import AddAccountDialog from "../account/AddAccountDialog";
 import {
   $accountDialog,
@@ -16,6 +18,7 @@ function MainPanel() {
   const account = useStore($accountStatus);
   const statusFailed = useStore($accountStatusFailed);
   const dialog = useStore($accountDialog);
+  const traceOpen = useStore($tracePanelOpen);
   const blocking = account !== null && account.source === null;
 
   useEffect(() => {
@@ -39,6 +42,7 @@ function MainPanel() {
               <ChatPanel />
             </div>
           </main>
+          {traceOpen && <TracePanel />}
         </div>
       </div>
       {dialog !== null && (

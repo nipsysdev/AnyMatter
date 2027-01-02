@@ -155,3 +155,5 @@
   font-size: 0.82em;
   opacity: 0.55;
 }
+.why-link { flex: 0 0 auto; align-self: flex-start; margin-top: 4px; padding: 0; border: none; background: transparent; font: inherit; font-size: 11px; color: color-mix(in srgb, var(--muted-foreground) 80%, transparent); cursor: pointer; }
+.why-link:hover { text-decoration: underline; color: var(--foreground); }

@@ -85,6 +85,7 @@ export const $phase = atom<AskPhase | null>(null);
 export const $statusText = atom<string | null>(null);
 export const $form = atom<AnswerForm | null>(null);
 export const $greeting = atom<Greeting | null>(null);
+export const $answeredRequestId = atom<number | null>(null);
 
 // The ask that owns the panel: its id gates every event and the
 // completion path, so a stopped ask's late events and errors land
@@ -117,6 +118,7 @@ function resetAnswerState(): void {
   $phase.set(null);
   $statusText.set(null);
   $form.set(null);
+  $answeredRequestId.set(null);
 }
 
 export async function send(): Promise<void> {
@@ -127,6 +129,7 @@ export async function send(): Promise<void> {
   resetAnswerState();
   const requestId = ++requestSeq;
   activeRequest = requestId;
+  $answeredRequestId.set(requestId);
   const onEvent = new Channel<AskEvent>();
   onEvent.onmessage = (msg) => {
     if (activeRequest !== requestId) return;

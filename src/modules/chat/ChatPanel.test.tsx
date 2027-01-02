@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { COMMANDS } from "../ipc";
 import { mockCommands } from "../../testing/mock-commands";
+import { queryAllByClassName, queryByClassName } from "../../testing/dom-queries";
 import ChatPanel from "./ChatPanel";
 import { $mlxStatus } from "../mlx/store";
 import { $importing } from "../account/store";
@@ -20,7 +21,8 @@ import {
   readyStatus,
   startingStatus,
 } from "../mlx/fixtures";
-import { $error, $form, $greeting, $input, $phase, $reply, $sending, $statusText, setInput } from "./store";
+import { $answeredRequestId, $error, $form, $greeting, $input, $phase, $reply, $sending, $statusText, send, setInput, stop } from "./store";
+import { $shownTraceRequestId, $tracePanelOpen } from "./tracePanelStore";
 import type { AskEvent, AnswerForm, FormRow, Greeting } from "./store";
 
 type AskInvokePayload = {
@@ -28,23 +30,6 @@ type AskInvokePayload = {
   requestId?: number;
   onEvent: { onmessage?: (msg: AskEvent) => void };
 };
-
-// Structure-only details (banner, tail, plain-line divs) carry no role or
-// accessible name; reach them through the generic-role query plus a class
-// match instead of container.querySelector.
-function queryByClassName(className: string): HTMLElement | null {
-  return (
-    screen.queryAllByRole("generic").find(
-      (el) => el.classList.contains(className),
-    ) ?? null
-  );
-}
-
-function queryAllByClassName(className: string): HTMLElement[] {
-  return screen
-    .queryAllByRole("generic")
-    .filter((el) => el.classList.contains(className));
-}
 
 beforeEach(() => {
   $mlxStatus.set(null);
@@ -59,6 +44,9 @@ beforeEach(() => {
   $statusText.set(null);
   $form.set(null);
   $greeting.set(null);
+  $answeredRequestId.set(null);
+  $shownTraceRequestId.set(null);
+  $tracePanelOpen.set(false);
 });
 
 afterEach(() => {
@@ -1578,5 +1566,48 @@ describe("ChatPanel greeting", () => {
     expect(await screen.findByText("Ask about your mail.")).toBeDefined();
     // A failed greeting never surfaces as an ask error.
     expect($error.get()).toBeNull();
+  });
+});
+
+describe("Trace link and $answeredRequestId", () => {
+  it("shows the why link after a settled answer and opens the trace panel", async () => {
+    let finish!: (value: string) => void;
+    let emit: ((message: AskEvent) => void) | null = null;
+    mockCommands((command, payload) => {
+      if (command !== COMMANDS.ask) return null;
+      emit = (payload as AskInvokePayload).onEvent.onmessage ?? null;
+      return new Promise<string>((resolve) => { finish = resolve; });
+    });
+    $mlxStatus.set(readyStatus); render(<ChatPanel />);
+    await userEvent.setup().type(await screen.findByRole<HTMLInputElement>("textbox"), "why test{Enter}");
+    expect(screen.queryByRole("button", { name: "why?" })).toBeNull();
+    act(() => { emit?.({ event: "done", data: { text: "Done." } }); finish("Done."); });
+    const mintedRequestId = $answeredRequestId.get();
+    expect(typeof mintedRequestId).toBe("number");
+    fireEvent.click(await screen.findByRole("button", { name: "why?" }));
+    expect($tracePanelOpen.get()).toBe(true);
+    expect($shownTraceRequestId.get()).toBe(mintedRequestId);
+  });
+
+  it("sets $answeredRequestId at send, keeps it after settle, and clears it on stop()", async () => {
+    let finish!: (value: string) => void;
+    mockCommands(() => new Promise<string>((resolve) => { finish = resolve; }));
+    $input.set("hello");
+    const first = send();
+    const firstRequestId = $answeredRequestId.get();
+    expect(typeof firstRequestId).toBe("number");
+    act(() => { finish("ok"); });
+    await first;
+    expect($answeredRequestId.get()).toBe(firstRequestId);
+
+    let cancelFinish!: (value: string) => void;
+    mockCommands((command) => (command === COMMANDS.ask ? new Promise<string>((resolve) => { cancelFinish = resolve; }) : null));
+    $input.set("second");
+    const second = send();
+    expect(typeof $answeredRequestId.get()).toBe("number");
+    await stop();
+    expect($answeredRequestId.get()).toBeNull();
+    act(() => { cancelFinish(""); });
+    await second;
   });
 });
