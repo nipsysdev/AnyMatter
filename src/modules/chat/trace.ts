@@ -67,6 +67,13 @@ export type AskTraceFact = {
 export type AskTraceFacts = {
   considered: AskTraceFact[];
   newer_rejected: boolean;
+  newer_rejected_fact: {
+    value: string;
+    value_date: string | null;
+    valid_from_unix_ms: number | null;
+    status: string;
+    source: string;
+  } | null;
 };
 
 export type AskTraceRead = {

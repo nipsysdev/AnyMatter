@@ -161,7 +161,7 @@ fn the_unbounded_fuse_prefix_equals_the_bounded_fuse() {
 
 #[test]
 fn the_record_serializes_the_fixed_column_shapes() {
-    use crate::ask::facts::{FactsLookup, Grain, ResolvedFact};
+    use crate::ask::facts::{FactsLookup, Grain, RejectedFact, ResolvedFact};
     use crate::ask::form::{Lang, Outcome};
     use crate::ask::router_call::{unrouted_trace, ROUTE_UNDECIDED};
     use crate::ask::trace_record::{AskTraceRecord, CandidateLane, LaneDiagnostics};
@@ -178,7 +178,13 @@ fn the_record_serializes_the_fixed_column_shapes() {
             source_date_unix_s: Some(700),
         }),
         grain: Grain::Person,
-        newer_rejected: true,
+        newer_rejected_fact: Some(RejectedFact {
+            value: "March 20".to_string(),
+            value_date: Some("2026-03-20".to_string()),
+            valid_from_unix_ms: Some(900),
+            status: "user_rejected".to_string(),
+            source: "user".to_string(),
+        }),
     };
     let lanes = LaneDiagnostics {
         fts: vec![FtsCandidate {
@@ -244,6 +250,16 @@ fn the_record_serializes_the_fixed_column_shapes() {
         })
     );
     assert_eq!(facts["newer_rejected"], serde_json::json!(true));
+    assert_eq!(
+        facts["newer_rejected_fact"],
+        serde_json::json!({
+            "value": "March 20",
+            "value_date": "2026-03-20",
+            "valid_from_unix_ms": 900,
+            "status": "user_rejected",
+            "source": "user"
+        })
+    );
     let router: serde_json::Value = serde_json::from_str(&row.router_json).unwrap();
     assert_eq!(router["provenance"], serde_json::json!("undecided"));
     assert_eq!(row.dropped_rows, 0);
@@ -274,7 +290,11 @@ fn the_record_serializes_the_fixed_column_shapes() {
     let facts: serde_json::Value = serde_json::from_str(&row.facts_json).unwrap();
     assert_eq!(
         facts,
-        serde_json::json!({"considered": [], "newer_rejected": false})
+        serde_json::json!({
+            "considered": [],
+            "newer_rejected": false,
+            "newer_rejected_fact": null
+        })
     );
     assert_eq!((row.lang, row.tool, row.outcome), (None, None, None));
 }

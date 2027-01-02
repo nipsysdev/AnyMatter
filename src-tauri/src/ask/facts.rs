@@ -51,11 +51,20 @@ pub(crate) struct ResolvedFact {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RejectedFact {
+    pub(crate) value: String,
+    pub(crate) value_date: Option<String>,
+    pub(crate) valid_from_unix_ms: Option<i64>,
+    pub(crate) status: String,
+    pub(crate) source: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FactsLookup {
     pub(crate) found: Option<ResolvedFact>,
     pub(crate) grain: Grain,
     /// Rejections never serve, but the answer's note says a newer value was dismissed.
-    pub(crate) newer_rejected: bool,
+    pub(crate) newer_rejected_fact: Option<RejectedFact>,
 }
 
 /// Under Current a grain whose anchor exists but holds no servable row falls through to the next; the first
@@ -73,7 +82,7 @@ pub(crate) fn lookup_facts(
         return Ok(FactsLookup {
             found: None,
             grain: Grain::Matter,
-            newer_rejected: false,
+            newer_rejected_fact: None,
         });
     }
     let hit = |grain,
@@ -81,17 +90,17 @@ pub(crate) fn lookup_facts(
                scope_value: i64,
                picked: PickedRow|
      -> rusqlite::Result<FactsLookup> {
-        let newer_rejected = newer_rejected_at(conn, kind, scope_sql, scope_value, &picked)?;
+        let newer_rejected_fact = rejected_newer_fact(conn, kind, scope_sql, scope_value, &picked)?;
         Ok(FactsLookup {
             found: Some(resolved(conn, kind, picked)?),
             grain,
-            newer_rejected,
+            newer_rejected_fact,
         })
     };
     let miss = |grain| FactsLookup {
         found: None,
         grain,
-        newer_rejected: false,
+        newer_rejected_fact: None,
     };
     if let Some(entity_id) = who_entity(conn, subject)? {
         match pick(conn, kind, "f.entity_id = ?2", entity_id, version)? {
@@ -202,15 +211,16 @@ fn pick(
 }
 
 /// Newer by the same ordering the pick used; rejections never serve, but the note tells the truth about them.
-fn newer_rejected_at(
+fn rejected_newer_fact(
     conn: &Connection,
     kind: &str,
     scope_sql: &str,
     scope_value: i64,
     picked: &PickedRow,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<Option<RejectedFact>> {
     let sql = format!(
-        "SELECT 1 FROM facts f
+        "SELECT f.value, f.value_date, f.valid_from_unix_ms, f.status, f.source
+           FROM facts f
           WHERE f.kind = ?1
             AND f.status = 'user_rejected'
             AND {scope_sql}
@@ -226,10 +236,17 @@ fn newer_rejected_at(
     conn.query_row(
         &sql,
         params![kind, scope_value, picked.id, picked.valid_from_unix_ms],
-        |_| Ok(()),
+        |row| {
+            Ok(RejectedFact {
+                value: row.get(0)?,
+                value_date: row.get(1)?,
+                valid_from_unix_ms: row.get(2)?,
+                status: row.get(3)?,
+                source: row.get(4)?,
+            })
+        },
     )
     .optional()
-    .map(|found| found.is_some())
 }
 
 /// The resolved fact: the picked row plus the source conversation's

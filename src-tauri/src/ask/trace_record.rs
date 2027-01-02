@@ -111,9 +111,20 @@ impl AskTraceRecord {
                 }))
                 .into_iter()
                 .collect::<Vec<_>>(),
-                "newer_rejected": lookup.newer_rejected,
+                "newer_rejected": lookup.newer_rejected_fact.is_some(),
+                "newer_rejected_fact": lookup.newer_rejected_fact.as_ref().map(|rejected| serde_json::json!({
+                    "value": rejected.value,
+                    "value_date": rejected.value_date,
+                    "valid_from_unix_ms": rejected.valid_from_unix_ms,
+                    "status": rejected.status,
+                    "source": rejected.source,
+                })),
             }),
-            None => serde_json::json!({"considered": [], "newer_rejected": false}),
+            None => serde_json::json!({
+                "considered": [],
+                "newer_rejected": false,
+                "newer_rejected_fact": null,
+            }),
         };
         let empty_lanes = serde_json::json!({
             "fts_empty": self.lanes.fts.is_empty(),

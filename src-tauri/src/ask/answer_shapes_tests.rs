@@ -1,5 +1,5 @@
 use super::*;
-use crate::ask::facts::FactsLookup;
+use crate::ask::facts::{FactsLookup, RejectedFact};
 use crate::ask::form;
 use crate::ask::router::{missing_lang_instruction, router_prompt};
 use crate::ask::router_call::{ROUTE_MODEL, ROUTE_RETRIED};
@@ -250,7 +250,7 @@ fn facts_question_fills_the_value_without_responder() {
                     source_date_unix_s: Some(1_740_000_000),
                 }),
                 grain: facts::Grain::Conversation,
-                newer_rejected: false,
+                newer_rejected_fact: None,
             }))
         },
         &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -298,7 +298,7 @@ fn facts_amount_fills_a_number_value() {
                     source_date_unix_s: None,
                 }),
                 grain: facts::Grain::Matter,
-                newer_rejected: false,
+                newer_rejected_fact: None,
             }))
         },
         &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -332,7 +332,7 @@ fn facts_miss_answers_the_no_match_sentence_without_responder() {
             Ok(Retrieval::Facts(FactsLookup {
                 found: None,
                 grain: facts::Grain::Matter,
-                newer_rejected: false,
+                newer_rejected_fact: None,
             }))
         },
         &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -375,7 +375,7 @@ fn facts_deadline_non_iso_date_falls_back_to_sanitized_text() {
                     source_date_unix_s: None,
                 }),
                 grain: facts::Grain::Person,
-                newer_rejected: false,
+                newer_rejected_fact: None,
             }))
         },
         &mut FakeRouter::new(vec![Ok(tool_reply(
@@ -413,7 +413,13 @@ fn newer_rejection_annotates_the_fact_note() {
                     source_date_unix_s: Some(1_740_000_500),
                 }),
                 grain: facts::Grain::Person,
-                newer_rejected: true,
+                newer_rejected_fact: Some(RejectedFact {
+                    value: "delayed".to_string(),
+                    value_date: None,
+                    valid_from_unix_ms: Some(1_740_001_000),
+                    status: "user_rejected".to_string(),
+                    source: "user".to_string(),
+                }),
             }))
         },
         &mut FakeRouter::new(vec![Ok(tool_reply(
