@@ -17,6 +17,8 @@ export const COMMANDS = {
   jobsStatus: "jobs_status",
   storeStatus: "store_status",
   storeReset: "store_reset",
+  askTrace: "ask_trace",
+  recentAskTraces: "recent_ask_traces",
   accountStatus: "account_status",
   accountImportMbox: "account_import_mbox",
   accountClear: "account_clear",
