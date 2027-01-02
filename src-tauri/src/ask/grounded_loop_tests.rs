@@ -53,6 +53,7 @@ fn grounded_ask_holds_the_ask_priority_lock_across_model_calls() {
         &mut form,
         Some(&door),
         None,
+        None,
     );
     assert!(result.is_ok(), "{result:?}");
     assert!(!responder.called);
@@ -114,6 +115,7 @@ fn grounded_ask_waits_out_an_in_flight_background_call() {
         &mut None,
         &mut form,
         Some(&door),
+        None,
         None,
     );
     assert!(result.is_ok(), "{result:?}");
@@ -194,6 +196,7 @@ fn grounded_ask_cancels_while_waiting_for_a_busy_model() {
         &mut form,
         Some(&door),
         Some(&abort),
+        None,
     );
     // A degraded busy probe reports not-busy, so the ask may have dialed the dead port
     // instead — the cancellation is then unobservable.
@@ -277,6 +280,7 @@ fn grounded_ask_returns_cancelled_when_pre_armed() {
         &mut form,
         None,
         Some(&abort),
+        None,
     );
     assert_eq!(result.unwrap_err(), ERR_ASK_CANCELLED);
     assert!(!responder.called);
@@ -307,4 +311,234 @@ fn loopback_gate_rejects_lookalikes_and_https() {
     assert!(!is_loopback_base_url("http://[::2]:1"));
     assert!(!is_loopback_base_url("https://127.0.0.1:8080"));
     assert!(!is_loopback_base_url("localhost:8080"));
+}
+
+const ROUTER_COUNTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"count_mail","arguments":"{\"lang\":\"en\",\"conversation\":true}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_FACTS_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"lookup_facts","arguments":"{\"kind\":\"deadline\",\"subject\":\"Camille Four\",\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+const ROUTER_PROSE_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":"prose only"},"finish_reason":"stop"}]}"#;
+const ROUTER_CONVERSATION_REPLY: &str = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c0","type":"function","function":{"name":"search_mail","arguments":"{\"terms\":[],\"sender\":\"someone@x.test\",\"conversation\":true,\"lang\":\"en\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+
+fn router(body: &'static str) -> u16 {
+    crate::testhttp::spawn_responder(move |_| ("HTTP/1.1 200 OK".to_string(), body.to_string()))
+}
+
+fn traced_ask(
+    store: &crate::store::Store,
+    port: u16,
+    question: &str,
+    request_id: u64,
+) -> Result<String, String> {
+    let mut responder = unused_responder();
+    let mut form = None;
+    grounded_ask(
+        store,
+        &format!("http://127.0.0.1:{port}"),
+        "test-model",
+        question,
+        None,
+        None,
+        &mut responder,
+        &mut |_| {},
+        &mut None,
+        &mut form,
+        None,
+        None,
+        Some(request_id),
+    )
+}
+
+fn trace_rows(store: &crate::store::Store) -> Vec<(i64, String, String, String, String)> {
+    store
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT request_id, tool, outcome, facts_json, empty_lanes_json FROM ask_traces")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                })
+                .unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_completed_ask_writes_one_trace_row_keyed_by_request_id() {
+    let port = router(ROUTER_COUNTS_REPLY);
+    let store_dir = crate::store::testutil::scratch("ask-trace-row");
+    let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+    store.ensure_open(1_000).unwrap();
+    traced_ask(&store, port, "how many messages do I have?", 42).unwrap();
+    let rows = trace_rows(&store);
+    assert_eq!(rows.len(), 1, "one row per ask");
+    let (request_id, tool, outcome, facts_json, empty_lanes_json) = &rows[0];
+    assert_eq!(*request_id, 42);
+    assert_eq!(tool, "count_mail");
+    assert_eq!(outcome, "answered");
+    let facts: serde_json::Value = serde_json::from_str(facts_json).unwrap();
+    assert_eq!(facts["considered"], serde_json::json!([]));
+    assert_eq!(facts["newer_rejected"], serde_json::json!(false));
+    let empty_lanes: serde_json::Value = serde_json::from_str(empty_lanes_json).unwrap();
+    assert_eq!(empty_lanes["conversation_thread"], serde_json::json!(false));
+    drop(store);
+    std::fs::remove_dir_all(&store_dir).unwrap();
+}
+
+#[test]
+fn a_facts_ask_records_the_winner_and_newer_rejected() {
+    let port = router(ROUTER_FACTS_REPLY);
+    let store_dir = crate::store::testutil::scratch("ask-trace-facts");
+    let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+    store.ensure_open(1_000).unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO entities (entity_id, type, created_at_unix_ms, updated_at_unix_ms)
+                 VALUES (1, 'person', 1, 1)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO persons (entity_id, display_name, display_source)
+                 VALUES (1, 'Camille Four', 'user')",
+                [],
+            )
+            .unwrap();
+            for (id, status, source, value, date, valid_from) in [
+                (1, "auto_accepted", "model", "March 6", "2026-03-06", 500),
+                (2, "user_rejected", "user", "March 20", "2026-03-20", 900),
+            ] {
+                conn.execute(
+                    "INSERT INTO facts (id, kind, subject, predicate, value, status, source,
+                                        extraction_version, created_at_unix_ms, entity_id,
+                                        value_date, valid_from_unix_ms)
+                     VALUES (?1, 'deadline', 'Camille Four', 'due', ?2, ?3, ?4, 1, 1, 1, ?5, ?6)",
+                    rusqlite::params![id, value, status, source, date, valid_from],
+                )
+                .unwrap();
+            }
+        })
+        .unwrap();
+    traced_ask(&store, port, "when is Camille's deadline?", 7).unwrap();
+    let rows = trace_rows(&store);
+    assert_eq!(rows.len(), 1);
+    let (_, tool, outcome, facts_json, _) = &rows[0];
+    assert_eq!(tool, "lookup_facts");
+    assert_eq!(outcome, "answered");
+    let facts: serde_json::Value = serde_json::from_str(facts_json).unwrap();
+    let considered = facts["considered"].as_array().unwrap();
+    assert_eq!(
+        considered.len(),
+        1,
+        "the winner is the only considered fact"
+    );
+    assert_eq!(considered[0]["kind"], serde_json::json!("deadline"));
+    assert_eq!(considered[0]["value"], serde_json::json!("March 6"));
+    assert_eq!(considered[0]["value_date"], serde_json::json!("2026-03-06"));
+    assert_eq!(considered[0]["won"], serde_json::json!(true));
+    assert_eq!(facts["newer_rejected"], serde_json::json!(true));
+    drop(store);
+    std::fs::remove_dir_all(&store_dir).unwrap();
+}
+
+#[test]
+fn an_unrouted_ask_records_a_degraded_row() {
+    let port = router(ROUTER_PROSE_REPLY);
+    let store_dir = crate::store::testutil::scratch("ask-trace-unrouted");
+    let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+    store.ensure_open(1_000).unwrap();
+    traced_ask(&store, port, "anything?", 11).unwrap();
+    let rows = trace_rows(&store);
+    assert_eq!(rows.len(), 1);
+    let (_, tool, outcome, _, _) = &rows[0];
+    assert_eq!(tool, "");
+    assert_eq!(outcome, "undecided");
+    let router_json: String = store
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT router_json FROM ask_traces WHERE request_id = 11",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let router: serde_json::Value = serde_json::from_str(&router_json).unwrap();
+    assert_eq!(router["action"], serde_json::json!("undecided"));
+    assert_eq!(router["degraded"], serde_json::json!(true));
+    drop(store);
+    std::fs::remove_dir_all(&store_dir).unwrap();
+}
+
+#[test]
+fn a_trace_write_failure_leaves_the_answer_unchanged() {
+    let port = router(ROUTER_COUNTS_REPLY);
+    let store_dir = crate::store::testutil::scratch("ask-trace-fail");
+    let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+    store.ensure_open(1_000).unwrap();
+    store
+        .with_conn(|conn| conn.execute("DROP TABLE ask_traces", []))
+        .unwrap()
+        .unwrap();
+    let answer = traced_ask(&store, port, "how many messages do I have?", 42).unwrap();
+    assert!(
+        answer.contains("in your indexed mail"),
+        "the counts answer stands: {answer}"
+    );
+    drop(store);
+    std::fs::remove_dir_all(&store_dir).unwrap();
+}
+
+#[test]
+fn a_conversation_ask_records_the_conversation_thread_flag() {
+    let port = router(ROUTER_CONVERSATION_REPLY);
+    let store_dir = crate::store::testutil::scratch("ask-trace-conversation");
+    let store = crate::store::Store::new(store_dir.join("anymatter.db"));
+    store.ensure_open(1_000).unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO mailboxes (mail_rowid, url, account_uuid, path, kind, origin)
+                 VALUES (1, 'imap://t/INBOX', 'acct', 'INBOX', 'inbox', 'import')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (mail_rowid, mailbox_id, message_id, sender, subject,
+                                       body_text, body_state, body_version, conversation_id)
+                 VALUES (1, 1, 10, 'someone@x.test', 'Thread update', 'Latest news.', 'ready', 1, 7),
+                        (2, 1, 11, 'someone@x.test', 'Thread update', 'Latest news.', 'ready', 1, 7)",
+                [],
+            )
+            .unwrap();
+        })
+        .unwrap();
+    traced_ask(&store, port, "what is the latest in that thread?", 21).unwrap();
+    let empty_lanes_json: String = store
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT empty_lanes_json FROM ask_traces WHERE request_id = 21",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let empty_lanes: serde_json::Value = serde_json::from_str(&empty_lanes_json).unwrap();
+    assert_eq!(
+        empty_lanes,
+        serde_json::json!({
+            "fts_empty": true, "knn_empty": true,
+            "vector_degraded": false, "conversation_thread": true
+        })
+    );
+    drop(store);
+    std::fs::remove_dir_all(&store_dir).unwrap();
 }

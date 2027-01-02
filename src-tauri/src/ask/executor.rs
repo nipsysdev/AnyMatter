@@ -8,11 +8,43 @@ use rusqlite::{params_from_iter, types::Value, Connection};
 use crate::ask::hybrid::{self, FusedCandidate};
 use crate::ask::router::{Mailbox, RouterDecision};
 use crate::ask::senders::{effective_sender_classes, SenderClassifier, SenderKind};
+use crate::ask::trace_record::{
+    CandidateLane, FtsCandidate, KnnCandidate, LaneDiagnostics, RerankCandidate,
+};
 use crate::store::search::{
     dedup_keep_first, map_hit, SearchHit, FTS_MATCH_SQL, FTS_MATCH_SQL_NORMALIZED,
 };
 use crate::store::stem::stem_normalized;
 use crate::store::vec::{knn_search, KnnHit};
+
+// Asks never overlap on one thread.
+thread_local! {
+    static SEARCH_LANES: std::cell::RefCell<Option<LaneDiagnostics>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn take_search_lanes() -> LaneDiagnostics {
+    SEARCH_LANES
+        .with(|cell| cell.borrow_mut().take())
+        .unwrap_or_default()
+}
+
+fn record_search_lanes(lanes: LaneDiagnostics) {
+    SEARCH_LANES.with(|cell| *cell.borrow_mut() = Some(lanes));
+}
+
+/// above_cut marks the reranker entries that made the displayed set.
+fn mark_displayed(lanes: &mut LaneDiagnostics, hits: &[SearchHit]) {
+    let displayed: std::collections::HashSet<&str> =
+        hits.iter().map(|hit| hit.message_id.as_str()).collect();
+    for candidate in &mut lanes.reranker {
+        candidate.above_cut = displayed.contains(candidate.message_id.as_str());
+    }
+}
+
+/// The full fused list feeds the diagnostics.
+/// Hydration takes the first CATCH_SIZE.
+const UNBOUNDED_CATCH: usize = usize::MAX;
 
 pub(crate) struct CountsSummary {
     pub(crate) total: i64,
@@ -21,6 +53,7 @@ pub(crate) struct CountsSummary {
 
 /// Non-empty means the question named someone; the values are the addresses (or raw passthrough
 /// value) to filter by.
+#[derive(Default)]
 pub(crate) struct ContactScopes {
     pub(crate) senders: Vec<String>,
     pub(crate) recipients: Vec<String>,
@@ -55,26 +88,27 @@ pub(crate) fn search_decision(
 ) -> Result<SearchOutcome, rusqlite::Error> {
     let cutoff = since_cutoff(decision, now_unix);
     let query = match_query(decision, scopes);
-    let rows = if query.is_empty() {
-        recent_rows(conn, cutoff, decision)?
+    let (unique, mut lanes) = if query.is_empty() {
+        let rows = recent_rows(conn, cutoff, decision)?;
+        (dedup_keep_first(rows), LaneDiagnostics::default())
     } else {
-        hybrid_rows(conn, &query, cutoff, decision, scopes, query_vector)?
+        let (rows, lanes) = hybrid_rows(conn, &query, cutoff, decision, scopes, query_vector)?;
+        (dedup_keep_first(rows), lanes)
     };
-    let unique = dedup_keep_first(rows);
     let total_matched = unique.len();
-    if query.is_empty() {
+    let hits = if query.is_empty() {
         // Listing questions want breadth: one record per sender (the sender's newest) so a day
         // of automated mail cannot bury the only human message.
-        Ok(SearchOutcome {
-            hits: diverse_take(conn, unique, now_unix, limit)?,
-            total_matched,
-        })
+        diverse_take(conn, unique, now_unix, limit)?
     } else {
-        Ok(SearchOutcome {
-            hits: unique.into_iter().take(limit as usize).collect(),
-            total_matched,
-        })
-    }
+        unique.into_iter().take(limit as usize).collect()
+    };
+    mark_displayed(&mut lanes, &hits);
+    record_search_lanes(lanes);
+    Ok(SearchOutcome {
+        hits,
+        total_matched,
+    })
 }
 
 /// The newest conversation involving the scoped contact, capped and chronological. Unthreaded
@@ -356,18 +390,47 @@ fn hybrid_rows(
     decision: &RouterDecision,
     scopes: &ContactScopes,
     query_vector: Option<&[f32]>,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<(Vec<SearchHit>, LaneDiagnostics), rusqlite::Error> {
     let raw = fts_rows(conn, query, cutoff, decision)?;
     let twin = twin_rows(conn, decision, scopes, cutoff)?;
     let keyword = merge_keyword_pool(raw, twin);
+    // The fts arm is the merged keyword pool: raw FTS rows plus twin-only rows.
+    let fts_candidates: Vec<FtsCandidate> = keyword
+        .iter()
+        .enumerate()
+        .map(|(rank, hit)| FtsCandidate {
+            message_id: hit.message_id.clone(),
+            rank,
+            snippet: hit.snippet.clone(),
+        })
+        .collect();
     let Some(query_vector) = query_vector else {
-        return Ok(keyword);
+        return Ok((
+            keyword,
+            LaneDiagnostics {
+                fts: fts_candidates,
+                ..LaneDiagnostics::default()
+            },
+        ));
     };
     match fused_rows(conn, &keyword, query_vector, cutoff, decision, scopes) {
-        Ok(rows) => Ok(rows),
+        Ok((rows, lanes)) => Ok((
+            rows,
+            LaneDiagnostics {
+                fts: fts_candidates,
+                ..lanes
+            },
+        )),
         Err(_) => {
             eprintln!("[anymatter:ask] hybrid vector arm failed (code=ask-knn); keyword-only");
-            Ok(keyword)
+            Ok((
+                keyword,
+                LaneDiagnostics {
+                    fts: fts_candidates,
+                    vector_degraded: true,
+                    ..LaneDiagnostics::default()
+                },
+            ))
         }
     }
 }
@@ -419,7 +482,7 @@ fn fused_rows(
     cutoff: Option<i64>,
     decision: &RouterDecision,
     scopes: &ContactScopes,
-) -> Result<Vec<SearchHit>, rusqlite::Error> {
+) -> Result<(Vec<SearchHit>, LaneDiagnostics), rusqlite::Error> {
     // Keyword ids arrive in merged arm order — raw ranks first, copy-only hits behind; the
     // integer parse is exact because the column holds integers.
     let fts_ids = keyword
@@ -436,8 +499,9 @@ fn fused_rows(
         .filter(|hit| hit.distance <= hybrid::KNN_MAX_DISTANCE)
         .collect();
 
-    let catch = hybrid::fuse(&fts_ids, &knn_in_scope, hybrid::CATCH_SIZE);
-    let mut rows = hydrate_catch(conn, &catch, cutoff, decision)?;
+    let fused = hybrid::fuse(&fts_ids, &knn_in_scope, UNBOUNDED_CATCH);
+    let catch_len = fused.len().min(hybrid::CATCH_SIZE);
+    let mut rows = hydrate_catch(conn, &fused[..catch_len], cutoff, decision)?;
     let keyword_row: std::collections::HashMap<&str, (&str, f64)> = keyword
         .iter()
         .map(|hit| (hit.message_id.as_str(), (hit.snippet.as_str(), hit.rank)))
@@ -448,7 +512,42 @@ fn fused_rows(
             row.rank = *rank;
         }
     }
-    Ok(rows)
+    let knn_candidates: Vec<KnnCandidate> = knn_in_scope
+        .iter()
+        .enumerate()
+        .map(|(rank, hit)| KnnCandidate {
+            message_id: hit.message_id.to_string(),
+            chunk_index: hit.chunk_index,
+            rank,
+            distance: f64::from(hit.distance),
+        })
+        .collect();
+    let reranker: Vec<RerankCandidate> = fused
+        .iter()
+        .filter_map(|candidate| {
+            let lane = match (candidate.fts_rank, candidate.knn_rank) {
+                (Some(_), Some(_)) => CandidateLane::Both,
+                (Some(_), None) => CandidateLane::Fts,
+                (None, Some(_)) => CandidateLane::Knn,
+                // fuse never emits a candidate without a rank.
+                (None, None) => return None,
+            };
+            Some(RerankCandidate {
+                message_id: candidate.message_id.to_string(),
+                lane,
+                fts_rank: candidate.fts_rank,
+                knn_rank: candidate.knn_rank,
+                score: candidate.score,
+                above_cut: false,
+            })
+        })
+        .collect();
+    let lanes = LaneDiagnostics {
+        knn: knn_candidates,
+        reranker,
+        ..LaneDiagnostics::default()
+    };
+    Ok((rows, lanes))
 }
 
 /// KNN message ids that survive the SAME predicates the keyword arm applies — deleted = 0, the
@@ -875,3 +974,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "executor_tests.rs"]
+mod executor_tests;

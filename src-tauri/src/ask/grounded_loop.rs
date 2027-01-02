@@ -1,5 +1,7 @@
 use crate::ask::answer_shapes::{ask_once, bare_form, deliver_form, execute};
 use crate::ask::embedder::AskEmbedder;
+use crate::ask::executor;
+use crate::ask::facts::FactsLookup;
 use crate::ask::fixed;
 use crate::ask::fixed_now::ask_now_unix;
 use crate::ask::form::{AnswerForm, Lang, Outcome};
@@ -7,6 +9,7 @@ use crate::ask::oneliner;
 use crate::ask::picker;
 use crate::ask::router::RouterDecision;
 use crate::ask::router_call::{Responder, Retrieval, RouterTrace, ToolsRouter};
+use crate::ask::trace_record::{AskTraceRecord, LaneDiagnostics};
 use crate::ask::{
     ask_cancelled, AskEvent, AskPhase, ERR_ASK_CANCELLED, ERR_EMPTY_QUESTION, ERR_LOCAL_MODEL,
     ERR_SEARCH_FAILED, ERR_STORE_INACTIVE, MAX_QUESTION_CHARS, WAIT_MODEL_FREE_CAP,
@@ -15,9 +18,14 @@ use crate::mlx::priority::{
     model_call_in_flight, wait_model_free, AskPriorityGuard, ModelFreeWait,
 };
 use crate::mlx::runtime::FrontDoor;
+use crate::store::trace::insert_ask_trace;
+use crate::store::Store;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+/// No question text, terms, or contact names.
+const TRACE_WRITE_FAILURE_LOG: &str = "[anymatter:ask] trace write failed (code=ask-trace)";
 
 /// Shared ask wiring (app command + headless CLI): loopback gate, truncation, store check, router/retrieval,
 /// ask_once. resource/cache roots locate the embedding model (env → bundled → app-data cache, read-only — never
@@ -27,7 +35,7 @@ use std::time::Duration;
 /// transport text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grounded_ask(
-    store: &crate::store::Store,
+    store: &Store,
     base_url: &str,
     model: &str,
     question: &str,
@@ -39,6 +47,7 @@ pub(crate) fn grounded_ask(
     form: &mut Option<AnswerForm>,
     ask_door: Option<&FrontDoor>,
     abort: Option<&AtomicBool>,
+    request_id: Option<u64>,
 ) -> Result<String, String> {
     if ask_cancelled(abort) {
         return Err(ERR_ASK_CANCELLED.to_string());
@@ -61,13 +70,23 @@ pub(crate) fn grounded_ask(
     let mut selector = picker::MlxSectionSelector::new(base_url, model);
     let mut oneliner = oneliner::MlxOneLinerSelector::new(base_url, model);
     let mut ask_embedder = AskEmbedder::new(resource_root, cache_root);
+    let lanes = std::cell::RefCell::new(None);
+    let facts = std::cell::RefCell::new(None);
     let mut exec = |decision: &RouterDecision| -> Result<Retrieval, String> {
         // The ONNX embed runs outside the store hold; knn and hydration run inside it (short-hold contract).
         let query_vector = ask_embedder.query_vector(decision);
-        store
+        let retrieved = store
             .with_conn(|conn| execute(conn, decision, now_unix, query_vector.as_deref()))
             .ok_or_else(|| ERR_STORE_INACTIVE.to_string())?
-            .map_err(|_| ERR_SEARCH_FAILED.to_string())
+            .map_err(|_| ERR_SEARCH_FAILED.to_string());
+        *lanes.borrow_mut() = Some(LaneDiagnostics {
+            conversation_thread: decision.conversation,
+            ..executor::take_search_lanes()
+        });
+        if let Ok(Retrieval::Facts(lookup)) = &retrieved {
+            *facts.borrow_mut() = Some(lookup.clone());
+        }
+        retrieved
     };
     let _ask_priority = ask_door.and_then(|door| AskPriorityGuard::acquire_responsive(door, abort));
     if ask_cancelled(abort) {
@@ -78,7 +97,7 @@ pub(crate) fn grounded_ask(
     {
         return result;
     }
-    ask_once(
+    let outcome = ask_once(
         &question,
         &mut exec,
         &mut router,
@@ -88,7 +107,49 @@ pub(crate) fn grounded_ask(
         emit,
         trace,
         form,
-    )
+    );
+    write_ask_trace(store, request_id, &question, trace, &lanes, &facts, form);
+    outcome
+}
+
+/// An instrument must never fail the ask.
+/// Every failure here is one log line.
+fn write_ask_trace(
+    store: &Store,
+    request_id: Option<u64>,
+    question: &str,
+    trace: &Option<RouterTrace>,
+    lanes: &std::cell::RefCell<Option<LaneDiagnostics>>,
+    facts: &std::cell::RefCell<Option<FactsLookup>>,
+    form: &Option<AnswerForm>,
+) {
+    let (Some(request_id), Some(router)) = (request_id, trace.as_ref()) else {
+        return;
+    };
+    let Some(created_at_unix_ms) = i64::try_from(crate::store::now_unix_ms()).ok() else {
+        eprintln!("{TRACE_WRITE_FAILURE_LOG}");
+        return;
+    };
+    let lanes = lanes.borrow_mut().take().unwrap_or_default();
+    let record = AskTraceRecord::new(
+        request_id,
+        created_at_unix_ms,
+        question,
+        router.clone(),
+        lanes,
+        facts.borrow().as_ref(),
+        form.as_ref(),
+    );
+    let row = match record.to_row() {
+        Ok(row) => row,
+        Err(_) => {
+            eprintln!("{TRACE_WRITE_FAILURE_LOG}");
+            return;
+        }
+    };
+    if store.with_conn(|conn| insert_ask_trace(conn, &row)) != Some(Ok(())) {
+        eprintln!("{TRACE_WRITE_FAILURE_LOG}");
+    }
 }
 
 /// The ask-side busy wait: the ask lock stops background loops from STARTING new calls, but the single-slot
