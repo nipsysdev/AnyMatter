@@ -3,13 +3,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { COMMANDS } from "../ipc";
 import { mockCommands } from "../../testing/mock-commands";
+import { queryAllByClassName } from "../../testing/dom-queries";
 import type { AskTraceRead } from "./trace";
 import TracePanel from "./TracePanel";
 import { $answeredRequestId } from "./store";
 import { $shownTraceRequestId, $tracePanelOpen, openTrace } from "./tracePanelStore";
-
-const queryByClass = (cls: string) =>
-  screen.queryAllByRole("generic").find((el) => el.classList.contains(cls)) ?? null;
 
 const makeTrace = (overrides?: Partial<AskTraceRead>): AskTraceRead => ({
   requestId: 42, createdAtUnixMs: 1_789_214_400_000,
@@ -39,44 +37,52 @@ beforeEach(() => { $answeredRequestId.set(null); $shownTraceRequestId.set(null);
 afterEach(() => { clearMocks(); });
 
 describe("TracePanel", () => {
-  it("renders header question, meta, and the five folds with agreed open/closed defaults", async () => {
-    mockCommands((cmd) => (cmd === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
+  it("renders header question, meta, and the five folds with the default open and closed folds", async () => {
+    mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
     expect(await screen.findByText("What did Sarah send about the loft?")).toBeDefined();
-    expect(screen.getByText(/search_mail · answered · \d{2}:\d{2}/)).toBeDefined();
+    expect(screen.getByText(/search mail · answered · \d{2}:\d{2}/)).toBeDefined();
     const folds = screen.getAllByRole("group");
     expect(folds).toHaveLength(5);
-    expect(folds.map((el) => (el as HTMLDetailsElement).open)).toEqual([false, true, true, false, false]);
+    expect(folds.map((fold) => (fold as HTMLDetailsElement).open)).toEqual([false, true, true, false, false]);
   });
 
   it("places the cut line between the last above-cut row and first below-cut row with both counts", async () => {
-    mockCommands((cmd) => (cmd === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
+    mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
-    expect(await screen.findByText("cut - 3 shown of 6 ranked")).toBeDefined();
-    const cut = queryByClass("trace-panel-cut");
-    expect(cut?.nextElementSibling?.classList.contains("trace-panel-below-cut")).toBe(true);
-    expect(cut?.previousElementSibling?.classList.contains("trace-panel-below-cut")).toBe(false);
+    const cutCaption = await screen.findByText("cut - 3 shown of 6 ranked");
+    const rankRows = queryAllByClassName("trace-panel-rank-row");
+    const rowTexts = rankRows.map((row) => row.textContent);
+    const lastAboveCutIndex = rowTexts.findIndex((rowText) => rowText.includes("score 0.0271"));
+    const firstBelowCutIndex = rowTexts.findIndex((rowText) => rowText.includes("score 0.0154"));
+    expect(lastAboveCutIndex).toBe(2);
+    expect(firstBelowCutIndex).toBe(3);
+    const lastAboveCutRow = rankRows[lastAboveCutIndex];
+    const firstBelowCutRow = rankRows[firstBelowCutIndex];
+    if (!lastAboveCutRow || !firstBelowCutRow) throw new Error("expected rank rows");
+    expect(cutCaption.compareDocumentPosition(lastAboveCutRow) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(cutCaption.compareDocumentPosition(firstBelowCutRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("renders the rejected newer fact line dimmed when present and omits it when null", async () => {
-    let cur: AskTraceRead | null = makeTrace({
+    let currentTrace: AskTraceRead | null = makeTrace({
       facts: {
         considered: [{ kind: "deadline", value: "Nov 15", value_date: "2026-11-15", source_subject: "Delivery plan", source_date_unix_s: 1_789_214_400, won: true }],
         newer_rejected_fact: { value: "Nov 22", value_date: "2026-11-22", valid_from_unix_ms: null, status: "superseded", source: "mail" },
       },
     });
-    mockCommands((cmd) => (cmd === COMMANDS.askTrace ? Promise.resolve(cur) : null));
+    mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(currentTrace) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
-    const rej = await screen.findByText(/Rejected newer fact: Nov 22 \(2026-11-22\)/);
-    expect(rej.classList.contains("trace-panel-rejected")).toBe(true);
-    cur = makeTrace();
+    const rejectedLine = await screen.findByText(/Rejected newer fact: Nov 22 \(2026-11-22\)/);
+    expect(rejectedLine.classList.contains("trace-panel-rejected")).toBe(true);
+    currentTrace = makeTrace();
     act(() => { openTrace(43); });
     expect(await screen.findByText("No facts consulted.")).toBeDefined();
     expect(screen.queryByText(/Rejected newer fact:/)).toBeNull();
   });
 
   it("omits the dropped fold when droppedRows is 0", async () => {
-    mockCommands((cmd) => (cmd === COMMANDS.askTrace ? Promise.resolve(makeTrace({ droppedRows: 0 })) : null));
+    mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace({ droppedRows: 0 })) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
     await screen.findByText("What did Sarah send about the loft?");
     expect(screen.queryByText("What was dropped")).toBeNull();
@@ -84,7 +90,7 @@ describe("TracePanel", () => {
   });
 
   it("shows the older-ask marker only when the shown id differs from $answeredRequestId", async () => {
-    mockCommands((cmd, p) => (cmd === COMMANDS.askTrace ? Promise.resolve(makeTrace({ requestId: (p as { requestId: number }).requestId })) : null));
+    mockCommands((command, payload) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace({ requestId: (payload as { requestId: number }).requestId })) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
     await screen.findByText("What did Sarah send about the loft?");
     expect(screen.queryByText("Older ask")).toBeNull();
@@ -93,17 +99,17 @@ describe("TracePanel", () => {
   });
 
   it("closes the panel when the close button is clicked", async () => {
-    mockCommands((cmd) => (cmd === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
+    mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
     await screen.findByText("What did Sarah send about the loft?");
     fireEvent.click(screen.getByRole("button", { name: "Close the trace panel" }));
-    expect($tracePanelOpen.get()).toBe(false);
+    expect(screen.queryByRole("complementary", { name: "Trace" })).toBeNull();
   });
 
   it("renders the not-found and error states", async () => {
     let fail = false;
-    mockCommands((cmd) => {
-      if (cmd !== COMMANDS.askTrace) return null;
+    mockCommands((command) => {
+      if (command !== COMMANDS.askTrace) return null;
       return fail ? Promise.reject(new Error("trace store unavailable")) : Promise.resolve(null);
     });
     openTrace(42); render(<TracePanel />);
@@ -114,7 +120,7 @@ describe("TracePanel", () => {
   });
 
   it("calls fetchAskTrace once per shown request id change", async () => {
-    const spy = vi.fn((cmd: string) => (cmd === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
+    const spy = vi.fn((command: string) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
     mockCommands(spy);
     $answeredRequestId.set(42); openTrace(42);
     const { rerender } = render(<TracePanel />);
