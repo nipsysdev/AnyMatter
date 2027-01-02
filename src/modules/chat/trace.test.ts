@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { mockCommands } from "../../testing/mock-commands";
 import { COMMANDS } from "../ipc";
-import { fetchAskTrace, fetchRecentAskTraces, type AskTrace } from "./trace";
+import { fetchAskTrace, fetchRecentAskTraces, type AskTraceRead } from "./trace";
 
 afterEach(() => {
   clearMocks();
@@ -25,16 +25,25 @@ describe("fetchAskTrace", () => {
   });
 
   it("passes a resolved trace through unchanged", async () => {
-    const trace = { requestId: 7 } as AskTrace;
+    const trace = { requestId: 7 } as AskTraceRead;
     mockCommands(() => Promise.resolve(trace));
 
     expect(await fetchAskTrace(7)).toBe(trace);
   });
 
-  it("surfaces a rejection as the mapped error", async () => {
-    mockCommands(() => Promise.reject(new Error("store inactive")));
+  it("passes a resolved null through unchanged", async () => {
+    mockCommands(() => Promise.resolve(null));
 
-    await expect(fetchAskTrace(7)).rejects.toThrow("store inactive");
+    expect(await fetchAskTrace(7)).toBeNull();
+  });
+
+  it("surfaces a rejection as the mapped error carrying its cause", async () => {
+    const rejection = new Error("store inactive");
+    mockCommands(() => Promise.reject(rejection));
+
+    const caught = await fetchAskTrace(7).then(() => null, (error: unknown) => error as Error);
+    expect(caught?.message).toBe("store inactive");
+    expect(caught?.cause).toBe(rejection);
   });
 });
 
@@ -55,17 +64,18 @@ describe("fetchRecentAskTraces", () => {
   });
 
   it("passes the resolved summaries through", async () => {
-    const summaries = [
-      { requestId: 3, createdAtUnixMs: 20, question: "q", lang: null, tool: null, outcome: null },
-    ];
+    const summaries = [{ requestId: 3, createdAtUnixMs: 20, question: "q", lang: null, tool: null, outcome: null }];
     mockCommands(() => Promise.resolve(summaries));
 
     expect(await fetchRecentAskTraces()).toBe(summaries);
   });
 
-  it("surfaces a rejection as the mapped error", async () => {
-    mockCommands(() => Promise.reject(new Error("store inactive")));
+  it("surfaces a rejection as the mapped error carrying its cause", async () => {
+    const rejection = new Error("store inactive");
+    mockCommands(() => Promise.reject(rejection));
 
-    await expect(fetchRecentAskTraces()).rejects.toThrow("store inactive");
+    const caught = await fetchRecentAskTraces().then(() => null, (error: unknown) => error as Error);
+    expect(caught?.message).toBe("store inactive");
+    expect(caught?.cause).toBe(rejection);
   });
 });

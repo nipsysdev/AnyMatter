@@ -80,7 +80,7 @@ fn summaries_order_created_desc_then_request_id_desc() {
         .unwrap()
         .unwrap();
 
-    let order: Vec<i64> = summaries.iter().map(|s| s.request_id).collect();
+    let order: Vec<i64> = summaries.iter().map(|summary| summary.request_id).collect();
     assert_eq!(order, vec![3, 2, 1]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -102,7 +102,7 @@ fn summaries_respect_the_limit() {
         .unwrap();
 
     assert_eq!(summaries.len(), 2);
-    let order: Vec<i64> = summaries.iter().map(|s| s.request_id).collect();
+    let order: Vec<i64> = summaries.iter().map(|summary| summary.request_id).collect();
     assert_eq!(order, vec![3, 2]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -123,8 +123,9 @@ fn corrupt_json_column_fails_the_whole_row() {
         .unwrap()
         .unwrap();
 
-    let result = store.with_conn(|conn| read_ask_trace(conn, 9)).unwrap();
-
-    assert!(result.is_err());
+    assert!(matches!(
+        store.with_conn(|conn| read_ask_trace(conn, 9)),
+        Some(Err(rusqlite::Error::FromSqlConversionFailure(..)))
+    ));
     std::fs::remove_dir_all(&dir).unwrap();
 }

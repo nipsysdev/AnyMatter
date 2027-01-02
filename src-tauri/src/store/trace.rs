@@ -41,7 +41,7 @@ pub(crate) fn insert_ask_trace(conn: &Connection, row: &AskTraceRow) -> rusqlite
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AskTraceRead {
     pub(crate) request_id: i64,
@@ -68,7 +68,8 @@ pub(crate) struct AskTraceSummary {
     pub(crate) outcome: Option<String>,
 }
 
-// A corrupt JSON column fails the whole row — the panel must never read a half-trace.
+// A corrupt JSON column fails the whole row.
+// The panel must never read a half-trace.
 fn parsed_json_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value> {
     let raw: String = row.get(index)?;
     serde_json::from_str(&raw).map_err(|error| {

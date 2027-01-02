@@ -66,3 +66,7 @@ export function toError(e: unknown): string {
     return String(e);
   }
 }
+
+export function toErrorWithCause(cause: unknown): Error {
+  return new Error(toError(cause), { cause });
+}

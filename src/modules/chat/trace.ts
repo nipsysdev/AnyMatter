@@ -1,8 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { COMMANDS, toError } from "../ipc";
+import { COMMANDS, toErrorWithCause } from "../ipc";
 
-// Typed mirror of the Rust trace-read DTOs (store/trace.rs, camelCase); nested objects keep the
-// recorded snake_case keys. picked/verified/filtered use serde skip_serializing_if: absent, not null.
 export type RouterTrace = {
   action: string;
   sender: string | null;
@@ -17,6 +15,7 @@ export type RouterTrace = {
   backstop: boolean;
   degraded: boolean;
   hit_count: number | null;
+  // picked, verified and filtered are absent when None (serde skip_serializing_if).
   picked?: number;
   verified?: number;
   filtered?: number;
@@ -70,7 +69,7 @@ export type AskTraceFacts = {
   newer_rejected: boolean;
 };
 
-export type AskTrace = {
+export type AskTraceRead = {
   requestId: number;
   createdAtUnixMs: number;
   question: string;
@@ -93,13 +92,11 @@ export type AskTraceSummary = {
   outcome: string | null;
 };
 
-export async function fetchAskTrace(requestId: number): Promise<AskTrace | null> {
+export async function fetchAskTrace(requestId: number): Promise<AskTraceRead | null> {
   try {
-    return await invoke<AskTrace | null>(COMMANDS.askTrace, { requestId });
+    return await invoke<AskTraceRead | null>(COMMANDS.askTrace, { requestId });
   } catch (e) {
-    const error = new Error(toError(e));
-    (error as { cause?: unknown }).cause = e;
-    throw error;
+    throw toErrorWithCause(e);
   }
 }
 
@@ -107,8 +104,6 @@ export async function fetchRecentAskTraces(): Promise<AskTraceSummary[]> {
   try {
     return await invoke<AskTraceSummary[]>(COMMANDS.recentAskTraces);
   } catch (e) {
-    const error = new Error(toError(e));
-    (error as { cause?: unknown }).cause = e;
-    throw error;
+    throw toErrorWithCause(e);
   }
 }
