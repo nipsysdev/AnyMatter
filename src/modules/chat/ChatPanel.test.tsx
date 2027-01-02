@@ -20,7 +20,8 @@ import {
   readyStatus,
   startingStatus,
 } from "../mlx/fixtures";
-import { $error, $form, $greeting, $input, $phase, $reply, $sending, $statusText, setInput } from "./store";
+import { $answeredRequestId, $error, $form, $greeting, $input, $phase, $reply, $sending, $statusText, send, setInput, stop } from "./store";
+import { $shownTraceRequestId, $tracePanelOpen } from "./tracePanelStore";
 import type { AskEvent, AnswerForm, FormRow, Greeting } from "./store";
 
 type AskInvokePayload = {
@@ -59,6 +60,9 @@ beforeEach(() => {
   $statusText.set(null);
   $form.set(null);
   $greeting.set(null);
+  $answeredRequestId.set(null);
+  $shownTraceRequestId.set(null);
+  $tracePanelOpen.set(false);
 });
 
 afterEach(() => {
@@ -1578,5 +1582,48 @@ describe("ChatPanel greeting", () => {
     expect(await screen.findByText("Ask about your mail.")).toBeDefined();
     // A failed greeting never surfaces as an ask error.
     expect($error.get()).toBeNull();
+  });
+});
+
+describe("Trace link and $answeredRequestId", () => {
+  it("shows the why link after a settled answer and opens the trace panel", async () => {
+    let finish!: (v: string) => void;
+    let emit: ((m: AskEvent) => void) | null = null;
+    mockCommands((cmd, p) => {
+      if (cmd !== COMMANDS.ask) return null;
+      emit = (p as AskInvokePayload).onEvent.onmessage ?? null;
+      return new Promise<string>((r) => { finish = r; });
+    });
+    $mlxStatus.set(readyStatus); render(<ChatPanel />);
+    await userEvent.setup().type(await screen.findByRole<HTMLInputElement>("textbox"), "why test{Enter}");
+    expect(screen.queryByRole("button", { name: "why?" })).toBeNull();
+    act(() => { emit?.({ event: "done", data: { text: "Done." } }); finish("Done."); });
+    const mintedId = $answeredRequestId.get();
+    expect(typeof mintedId).toBe("number");
+    fireEvent.click(await screen.findByRole("button", { name: "why?" }));
+    expect($tracePanelOpen.get()).toBe(true);
+    expect($shownTraceRequestId.get()).toBe(mintedId);
+  });
+
+  it("sets $answeredRequestId at send, keeps it after settle, and clears it on stop()", async () => {
+    let finish!: (v: string) => void;
+    mockCommands(() => new Promise<string>((r) => { finish = r; }));
+    $input.set("hello");
+    const first = send();
+    const minted = $answeredRequestId.get();
+    expect(typeof minted).toBe("number");
+    act(() => { finish("ok"); });
+    await first;
+    expect($answeredRequestId.get()).toBe(minted);
+
+    let cancelFinish!: (v: string) => void;
+    mockCommands((cmd) => (cmd === COMMANDS.ask ? new Promise<string>((r) => { cancelFinish = r; }) : null));
+    $input.set("second");
+    const second = send();
+    expect(typeof $answeredRequestId.get()).toBe("number");
+    await stop();
+    expect($answeredRequestId.get()).toBeNull();
+    act(() => { cancelFinish(""); });
+    await second;
   });
 });

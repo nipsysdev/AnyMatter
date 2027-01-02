@@ -14,6 +14,7 @@ import { $jobs } from "../jobs/store";
 import { $storeStatus } from "../store/store";
 import { isPipelineBusy } from "../pipeline-status";
 import {
+  $answeredRequestId,
   $error,
   $form,
   $greeting,
@@ -27,6 +28,7 @@ import {
   setInput,
   stop,
 } from "./store";
+import { openTrace } from "./tracePanelStore";
 import type { AskErrorCopy } from "./errors";
 import type { AnswerForm, AskPhase } from "./store";
 import AnswerFormView from "./AnswerFormView";
@@ -104,6 +106,7 @@ function ChatPanel() {
   const phase = useStore($phase);
   const statusText = useStore($statusText);
   const form = useStore($form);
+  const answeredRequestId = useStore($answeredRequestId);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const ready = !!status?.ready;
@@ -168,6 +171,9 @@ function ChatPanel() {
           <div className="response">
             {responseBody({ error, form, reply, sending, statusText, phase, failed })}
           </div>
+          {answeredRequestId !== null && !sending && !error && (form !== null || reply !== "") && (
+            <button type="button" className="why-link" onClick={() => { openTrace(answeredRequestId); }}>why?</button>
+          )}
           {reply && !form && sending && (
             <div className="generating" role="status">
               {statusText ?? "Generating…"}
