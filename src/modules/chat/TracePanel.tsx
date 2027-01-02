@@ -84,7 +84,7 @@ function TraceBody({ trace }: { readonly trace: AskTraceRead }) {
               {reranker.map((candidate, index) => (
                 <Fragment key={`reranker-${candidate.message_id}-${String(index)}`}>
                   {firstBelowCut > 0 && index === firstBelowCut && <div className="trace-panel-cut"><span className="trace-panel-cut-caption">cut: {shownAboveCut} shown of {reranker.length} ranked</span></div>}
-                  <div className={`trace-panel-rank-row${candidate.above_cut ? "" : " trace-panel-below-cut"}`}><span className="trace-panel-col-lane">{LANE_NAMES[candidate.lane]}</span><span className="trace-panel-col-rank">keyword {formatValue(candidate.fts_rank)}</span><span className="trace-panel-col-rank">vector {formatValue(candidate.knn_rank)}</span><span className="trace-panel-col-score">score {candidate.score.toFixed(4)}</span></div>
+                  <div className={`trace-panel-rank-row${candidate.above_cut ? "" : " trace-panel-below-cut"}`}><span className="trace-panel-col-lane">{LANE_NAMES[candidate.lane]}</span><span className="trace-panel-col-rank">keyword {formatValue(candidate.fts_rank)}</span><span className="trace-panel-col-rank">semantic {formatValue(candidate.knn_rank)}</span><span className="trace-panel-col-score">score {candidate.score.toFixed(4)}</span></div>
                 </Fragment>
               ))}
             </div>
