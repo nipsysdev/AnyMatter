@@ -68,7 +68,6 @@ pub(crate) struct AskTraceSummary {
     pub(crate) outcome: Option<String>,
 }
 
-// A corrupt JSON column fails the whole row.
 // The panel must never read a half-trace.
 fn parsed_json_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value> {
     let raw: String = row.get(index)?;

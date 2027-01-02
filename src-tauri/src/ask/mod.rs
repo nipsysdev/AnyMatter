@@ -293,7 +293,7 @@ pub async fn ask(
     .await
     .map_err(|e| format!("stream task failed: {e}"))?
 }
-/// The recent list is capped here. The webview cannot widen it.
+/// The webview cannot widen it.
 pub(crate) const RECENT_ASK_TRACES_LIMIT: i64 = 20;
 
 #[tauri::command]
@@ -303,7 +303,7 @@ pub async fn ask_trace(
 ) -> Result<Option<AskTraceRead>, String> {
     let request_id = i64::try_from(request_id).map_err(|_| "request id out of range")?;
     state.reopen_if_closed_on_disk(crate::store::now_unix_ms());
-    // A failed reopen leaves the store closed. The read then degrades to no trace, as store_status degrades to zeros.
+    // A failed reopen leaves the store closed. The read then degrades to no trace.
     match state.with_conn(|conn| crate::store::trace::read_ask_trace(conn, request_id)) {
         Some(result) => result.map_err(|error| error.to_string()),
         None => Ok(None),
