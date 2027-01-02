@@ -50,7 +50,7 @@ describe("TracePanel", () => {
   it("places the cut line between the last above-cut row and first below-cut row with both counts", async () => {
     mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace()) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
-    const cutCaption = await screen.findByText("cut - 3 shown of 6 ranked");
+    const cutCaption = await screen.findByText("cut: 3 shown of 6 ranked");
     const rankRows = queryAllByClassName("trace-panel-rank-row");
     const rowTexts = rankRows.map((row) => row.textContent);
     const lastAboveCutIndex = rowTexts.findIndex((rowText) => rowText.includes("score 0.0271"));
@@ -73,12 +73,12 @@ describe("TracePanel", () => {
     });
     mockCommands((command) => (command === COMMANDS.askTrace ? Promise.resolve(currentTrace) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
-    const rejectedLine = await screen.findByText(/Rejected newer fact: Nov 22 \(2026-11-22\)/);
+    const rejectedLine = await screen.findByText(/Newer fact, not used: Nov 22 \(2026-11-22\) - superseded/);
     expect(rejectedLine.classList.contains("trace-panel-rejected")).toBe(true);
     currentTrace = makeTrace();
     act(() => { openTrace(43); });
     expect(await screen.findByText("No facts consulted.")).toBeDefined();
-    expect(screen.queryByText(/Rejected newer fact:/)).toBeNull();
+    expect(screen.queryByText(/Newer fact, not used:/)).toBeNull();
   });
 
   it("omits the dropped fold when droppedRows is 0", async () => {
@@ -89,13 +89,13 @@ describe("TracePanel", () => {
     expect(screen.getAllByRole("group")).toHaveLength(4);
   });
 
-  it("shows the older-ask marker only when the shown id differs from $answeredRequestId", async () => {
+  it("shows the older question marker only when the shown id differs from $answeredRequestId", async () => {
     mockCommands((command, payload) => (command === COMMANDS.askTrace ? Promise.resolve(makeTrace({ requestId: (payload as { requestId: number }).requestId })) : null));
     $answeredRequestId.set(42); openTrace(42); render(<TracePanel />);
     await screen.findByText("What did Sarah send about the loft?");
-    expect(screen.queryByText("Older ask")).toBeNull();
+    expect(screen.queryByText("Older question")).toBeNull();
     act(() => { openTrace(41); });
-    expect(await screen.findByText("Older ask")).toBeDefined();
+    expect(await screen.findByText("Older question")).toBeDefined();
   });
 
   it("closes the panel when the close button is clicked", async () => {
@@ -113,7 +113,7 @@ describe("TracePanel", () => {
       return fail ? Promise.reject(new Error("trace store unavailable")) : Promise.resolve(null);
     });
     openTrace(42); render(<TracePanel />);
-    expect(await screen.findByText("No trace was recorded for this ask.")).toBeDefined();
+    expect(await screen.findByText("No trace was recorded for this question.")).toBeDefined();
     fail = true;
     act(() => { openTrace(43); });
     expect(await screen.findByText("trace store unavailable")).toBeDefined();

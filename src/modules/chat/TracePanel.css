@@ -16,7 +16,7 @@
 .trace-panel-summary svg { width: 12px; height: 12px; flex: 0 0 auto; color: color-mix(in srgb, var(--muted-foreground) 80%, transparent); }
 .trace-panel-fold[open] > .trace-panel-summary svg { transform: rotate(90deg); transition: none; }
 .trace-panel-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
-.trace-panel-defs { margin: 0; display: flex; flex-direction: column; gap: 3px; }
+.trace-panel-definitions { margin: 0; display: flex; flex-direction: column; gap: 3px; }
 .trace-panel-definition { display: flex; align-items: baseline; gap: 8px; }
 .trace-panel-definition-label { flex: 0 0 45%; font-size: 12px; color: color-mix(in srgb, var(--muted-foreground) 85%, transparent); }
 .trace-panel-definition-value { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
@@ -38,7 +38,7 @@
 .trace-panel-cut-caption { font-size: 11px; color: color-mix(in srgb, var(--muted-foreground) 90%, transparent); white-space: nowrap; }
 .trace-panel-fact { display: flex; flex-direction: column; gap: 2px; }
 .trace-panel-fact-head { display: flex; align-items: baseline; gap: 6px; }
-.trace-panel-fact-val { font-size: 13px; }
+.trace-panel-fact-value { font-size: 13px; }
 .trace-panel-won { font-size: 11px; font-weight: 600; color: color-mix(in srgb, var(--foreground) 75%, transparent); margin-left: auto; }
 .trace-panel-provenance { font-size: 11px; color: color-mix(in srgb, var(--muted-foreground) 85%, transparent); }
 .trace-panel-rejected { font-size: 0.85em; padding-top: 2px; }

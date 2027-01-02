@@ -21,11 +21,11 @@ function formatValue(value: string | number | boolean | null): string {
   if (typeof value === "boolean") return value ? "yes" : "no";
   return String(value);
 }
-const LANE_NAMES: Record<RerankCandidate["lane"], string> = { fts: "keyword", knn: "vector", both: "both" };
+const LANE_NAMES: Record<RerankCandidate["lane"], string> = { fts: "keyword", knn: "semantic", both: "both" };
 
 function DefinitionList({ rows }: { readonly rows: readonly DefinitionRow[] }) {
   return (
-    <dl className="trace-panel-defs">
+    <dl className="trace-panel-definitions">
       {rows.map(([label, value]) => <div className="trace-panel-definition" key={label}><dt className="trace-panel-definition-label">{label}</dt><dd className="trace-panel-definition-value">{formatValue(value)}</dd></div>)}
     </dl>
   );
@@ -38,6 +38,8 @@ function TraceBody({ trace }: { readonly trace: AskTraceRead }) {
   const shownAboveCut = reranker.filter((candidate) => candidate.above_cut).length;
   const firstBelowCut = reranker.findIndex((candidate) => !candidate.above_cut);
   const rejected = facts.newer_rejected_fact;
+  const rejectedDate = rejected?.value_date ? ` (${rejected.value_date})` : "";
+  const rejectedStatus = rejected?.status ? ` - ${plainCode(rejected.status) ?? ""}` : "";
   return (
     <div className="trace-panel-folds">
       <details className="trace-panel-fold">
@@ -45,7 +47,7 @@ function TraceBody({ trace }: { readonly trace: AskTraceRead }) {
         <div className="trace-panel-body">
           <DefinitionList rows={[
             ["Read as", plainCode(router.action)], ["From", router.sender], ["To", router.to],
-            ["Mailbox", router.mailbox], ["Order", router.order], ["Within (days)", router.since_days],
+            ["Mailbox", router.mailbox], ["Order", router.order], ["Look back", router.since_days === null ? null : `${String(router.since_days)} days`],
             ["Unread only", router.unread_only], ["Conversation thread", router.conversation],
           ]} />
           {router.terms.length > 0 && (
@@ -55,8 +57,8 @@ function TraceBody({ trace }: { readonly trace: AskTraceRead }) {
           )}
           <div className="trace-panel-status">
             <span>{plainCode(router.provenance)}</span>
-            {router.backstop && <span className="trace-panel-chip">backstop</span>}
-            {router.degraded && <span className="trace-panel-chip">degraded</span>}
+            {router.backstop && <span className="trace-panel-chip">fallback</span>}
+            {router.degraded && <span className="trace-panel-chip">partial</span>}
           </div>
         </div>
       </details>
@@ -66,22 +68,22 @@ function TraceBody({ trace }: { readonly trace: AskTraceRead }) {
           {emptyLanes.conversation_thread && <div className="trace-panel-micro">Conversation thread</div>}
           {(fts.length > 0 || emptyLanes.fts_empty) && (
             <div className="trace-panel-block">
-              <div className="trace-panel-micro">Keyword lane</div>
-              {fts.length === 0 ? <div className="trace-panel-muted">No keyword hits</div> : fts.map((candidate) => <div className="trace-panel-lane-row" key={`fts-${candidate.message_id}`}><span className="trace-panel-chip">rank {String(candidate.rank)}</span><span className="trace-panel-snippet">{candidate.snippet}</span></div>)}
+              <div className="trace-panel-micro">Keyword matches</div>
+              {fts.length === 0 ? <div className="trace-panel-muted">No keyword matches</div> : fts.map((candidate) => <div className="trace-panel-lane-row" key={`fts-${candidate.message_id}`}><span className="trace-panel-chip">rank {String(candidate.rank)}</span><span className="trace-panel-snippet">{candidate.snippet}</span></div>)}
             </div>
           )}
           {(knn.length > 0 || emptyLanes.knn_empty || emptyLanes.vector_degraded) && (
             <div className="trace-panel-block">
-              <div className="trace-panel-micro">Vector lane</div>
-              {knn.length === 0 ? <div className="trace-panel-muted">{emptyLanes.vector_degraded ? "Vector lane degraded" : "No vector hits"}</div> : knn.map((candidate) => <div className="trace-panel-lane-row" key={`knn-${candidate.message_id}-${String(candidate.chunk_index)}`}><span className="trace-panel-chip">rank {String(candidate.rank)}</span><span className="trace-panel-stat">distance {candidate.distance.toFixed(2)} · part {String(candidate.chunk_index)}</span></div>)}
+              <div className="trace-panel-micro">Semantic matches</div>
+              {knn.length === 0 ? <div className="trace-panel-muted">{emptyLanes.vector_degraded ? "Semantic search was partial" : "No semantic matches"}</div> : knn.map((candidate) => <div className="trace-panel-lane-row" key={`knn-${candidate.message_id}-${String(candidate.chunk_index)}`}><span className="trace-panel-chip">rank {String(candidate.rank)}</span><span className="trace-panel-stat">distance {candidate.distance.toFixed(2)} · part {String(candidate.chunk_index + 1)}</span></div>)}
             </div>
           )}
           {reranker.length > 0 && (
             <div className="trace-panel-block">
-              <div className="trace-panel-micro">Fused ranking</div>
+              <div className="trace-panel-micro">Combined ranking</div>
               {reranker.map((candidate, index) => (
-                <Fragment key={`rr-${candidate.message_id}-${String(index)}`}>
-                  {firstBelowCut > 0 && index === firstBelowCut && <div className="trace-panel-cut"><span className="trace-panel-cut-caption">cut - {shownAboveCut} shown of {reranker.length} ranked</span></div>}
+                <Fragment key={`reranker-${candidate.message_id}-${String(index)}`}>
+                  {firstBelowCut > 0 && index === firstBelowCut && <div className="trace-panel-cut"><span className="trace-panel-cut-caption">cut: {shownAboveCut} shown of {reranker.length} ranked</span></div>}
                   <div className={`trace-panel-rank-row${candidate.above_cut ? "" : " trace-panel-below-cut"}`}><span className="trace-panel-col-lane">{LANE_NAMES[candidate.lane]}</span><span className="trace-panel-col-rank">keyword {formatValue(candidate.fts_rank)}</span><span className="trace-panel-col-rank">vector {formatValue(candidate.knn_rank)}</span><span className="trace-panel-col-score">score {candidate.score.toFixed(4)}</span></div>
                 </Fragment>
               ))}
@@ -96,16 +98,16 @@ function TraceBody({ trace }: { readonly trace: AskTraceRead }) {
             const sourceDate = fact.source_date_unix_s != null ? formatDate(fact.source_date_unix_s) : null;
             return (
               <div className="trace-panel-fact" key={`${fact.kind}-${String(index)}`}>
-                <div className="trace-panel-fact-head"><span className="trace-panel-chip">{fact.kind}</span><span className="trace-panel-fact-val">{fact.value}</span>{fact.won && <span className="trace-panel-won">won</span>}</div>
+                <div className="trace-panel-fact-head"><span className="trace-panel-chip">{plainCode(fact.kind)}</span><span className="trace-panel-fact-value">{fact.value}</span>{fact.won && <span className="trace-panel-won">won</span>}</div>
                 {fact.source_subject && <div className="trace-panel-provenance">from &quot;{fact.source_subject}&quot;{sourceDate ? ` (${sourceDate})` : ""}</div>}
               </div>
             );
           })}
-          {rejected && <div className="trace-panel-rejected">Rejected newer fact: {rejected.value}{rejected.value_date ? ` (${rejected.value_date})` : ""}{rejected.status ? ` · ${plainCode(rejected.status) ?? ""}` : ""}</div>}
+          {rejected && <div className="trace-panel-rejected">Newer fact, not used: {rejected.value}{rejectedDate}{rejectedStatus}</div>}
         </div>
       </details>
       {trace.droppedRows > 0 && <details className="trace-panel-fold"><summary className="trace-panel-summary"><ChevronRightIcon aria-hidden="true" />What was dropped</summary><div className="trace-panel-body"><div className="trace-panel-muted">{String(trace.droppedRows)} invalid entries discarded.</div></div></details>}
-      <details className="trace-panel-fold"><summary className="trace-panel-summary"><ChevronRightIcon aria-hidden="true" />The answer</summary><div className="trace-panel-body"><DefinitionList rows={[["Tool", plainCode(trace.tool)], ["Outcome", plainCode(trace.outcome)], ["Language", plainCode(trace.lang)]]} /></div></details>
+      <details className="trace-panel-fold"><summary className="trace-panel-summary"><ChevronRightIcon aria-hidden="true" />The answer</summary><div className="trace-panel-body"><DefinitionList rows={[["Used", plainCode(trace.tool)], ["Outcome", plainCode(trace.outcome)], ["Language", plainCode(trace.lang)]]} /></div></details>
     </div>
   );
 }
@@ -133,7 +135,7 @@ function TraceContent({ requestId }: { readonly requestId: number }) {
           {state.kind === "ready" && (
             <>
               <div className="trace-panel-meta">{metaLine}</div>
-              {isOlderAsk && <div className="trace-panel-older">Older ask</div>}
+              {isOlderAsk && <div className="trace-panel-older">Older question</div>}
             </>
           )}
         </div>
@@ -141,7 +143,7 @@ function TraceContent({ requestId }: { readonly requestId: number }) {
       </header>
       <div className="trace-panel-scroll">
         {state.kind === "loading" && <div className="trace-panel-state">Reading the trace...</div>}
-        {state.kind === "not_found" && <div className="trace-panel-state">No trace was recorded for this ask.</div>}
+        {state.kind === "not_found" && <div className="trace-panel-state">No trace was recorded for this question.</div>}
         {state.kind === "error" && <div className="trace-panel-state">{state.message}</div>}
         {state.kind === "ready" && <TraceBody trace={state.trace} />}
       </div>
